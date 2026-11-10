@@ -1,0 +1,56 @@
+use crate::client_common::{Prompt, ResponseStream};
+use axhub_native::{NativeEvent, NativeRequest};
+use codex_api::ResponseEvent;
+use codex_protocol::error::{CodexErr, Result};
+use codex_protocol::models::ResponseItem;
+use codex_protocol::protocol::TokenUsage;
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+
+pub(crate) async fn stream(thread_id: &str, model: &str, prompt: &Prompt) -> Result<ResponseStream> {
+    let route = axhub_native::config::resolve(thread_id, model)
+        .await
+        .map_err(|e| CodexErr::InvalidRequest(e.to_string()))?;
+    let cwd = axhub_native::config::workspace(thread_id);
+    let instructions = axhub_native::kernels::prompt(&route, &prompt.base_instructions.text, &cwd);
+    let mut tools = codex_tools::create_tools_json_for_responses_api(&prompt.tools)?;
+    if !matches!(route.model.kernel, axhub_native::Kernel::Codex | axhub_native::Kernel::Custom) {
+        let native = axhub_native::kernels::schemas(route.model.kernel);
+        // Preserve user-installed MCP tools while changing only the built-in harness.
+        tools.retain(|tool| tool["name"].as_str().is_some_and(|n| n.starts_with("mcp")));
+        tools.extend(native);
+    }
+    let input = prompt.input.iter().map(serde_json::to_value).collect::<std::result::Result<Vec<_>,_>>()?;
+    let request = NativeRequest {route,instructions,input,tools};
+    let (tx_native,mut rx_native) = mpsc::channel(64);
+    let (tx,rx_event) = mpsc::channel(64);
+    let consumer_dropped = CancellationToken::new();
+    let cancellation = consumer_dropped.clone();
+    let worker = tokio::spawn(axhub_native::protocols::stream(request,tx_native));
+    tokio::spawn(async move {
+        loop {
+            let next = tokio::select! {
+                _ = cancellation.cancelled() => break,
+                item = rx_native.recv() => item,
+            };
+            let Some(next) = next else {break};
+            let event = match next {
+                Ok(NativeEvent::Created(id))=>Ok(ResponseEvent::Created{response_id:Some(id)}),
+                Ok(NativeEvent::ItemAdded(item))=>serde_json::from_value::<ResponseItem>(item).map(ResponseEvent::OutputItemAdded).map_err(CodexErr::from),
+                Ok(NativeEvent::Item(item))=>serde_json::from_value::<ResponseItem>(item).map(ResponseEvent::OutputItemDone).map_err(CodexErr::from),
+                Ok(NativeEvent::Text(text))=>Ok(ResponseEvent::OutputTextDelta(text)),
+                Ok(NativeEvent::Thinking(delta))=>Ok(ResponseEvent::ReasoningSummaryDelta{delta,summary_index:0}),
+                Ok(NativeEvent::ToolDelta{id,delta})=>Ok(ResponseEvent::ToolCallInputDelta{item_id:id.clone(),call_id:Some(id),delta}),
+                Ok(NativeEvent::Completed{id,input_tokens,output_tokens,cached_tokens})=>Ok(ResponseEvent::Completed{
+                    response_id:id,
+                    token_usage:Some(TokenUsage{input_tokens,output_tokens,cached_input_tokens:cached_tokens,total_tokens:input_tokens+output_tokens,..Default::default()}),
+                    usage_metadata:None,end_turn:None,
+                }),
+                Err(error)=>Err(CodexErr::Stream(error.to_string())),
+            };
+            if tx.send(event).await.is_err(){break;}
+        }
+        worker.abort();
+    });
+    Ok(ResponseStream {routing_affinity:None,rx_event,interrupt:None,consumer_dropped})
+}

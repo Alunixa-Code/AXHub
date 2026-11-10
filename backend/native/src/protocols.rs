@@ -1,0 +1,1139 @@
+use crate::config::{NativeProtocol, Route, validate_endpoint};
+use anyhow::{Context, Result, bail};
+use base64::Engine;
+use eventsource_stream::Eventsource;
+use futures::StreamExt;
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, time::Duration};
+use tokio::sync::mpsc;
+
+const NATIVE_META: &str = "axhub-native:";
+
+#[derive(Debug, Clone)]
+pub struct NativeRequest {
+    pub route: Route,
+    pub instructions: String,
+    pub input: Vec<Value>,
+    pub tools: Vec<Value>,
+}
+
+#[derive(Debug, Clone)]
+pub enum NativeEvent {
+    Created(String),
+    ItemAdded(Value),
+    Text(String),
+    Thinking(String),
+    ToolDelta {
+        id: String,
+        delta: String,
+    },
+    Item(Value),
+    Completed {
+        id: String,
+        input_tokens: i64,
+        output_tokens: i64,
+        cached_tokens: i64,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct PreparedRequest {
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+    pub body: Value,
+}
+
+#[derive(Debug, Clone)]
+struct ToolName {
+    name: String,
+    namespace: Option<String>,
+    custom: bool,
+}
+
+fn tool_names(tools: &[Value]) -> (Vec<Value>, BTreeMap<String, ToolName>) {
+    let mut flat = Vec::new();
+    let mut names = BTreeMap::new();
+    for tool in tools {
+        let namespace = (tool["type"] == "namespace")
+            .then(|| tool["name"].as_str().unwrap_or("functions").to_owned());
+        let members = if namespace.is_some() {
+            tool["tools"].as_array().cloned().unwrap_or_default()
+        } else {
+            vec![tool.clone()]
+        };
+        for mut member in members {
+            let Some(name) = member["name"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            let custom = member["type"] == "custom";
+            let wire = if let Some(ns) = &namespace {
+                format!("{ns}__{name}")
+            } else {
+                name.clone()
+            };
+            member["name"] = json!(wire);
+            if custom {
+                member["type"] = json!("function");
+                member["parameters"] = json!({"type":"object","properties":{"input":{"type":"string"}},"required":["input"],"additionalProperties":false});
+            }
+            names.insert(
+                wire,
+                ToolName {
+                    name,
+                    namespace: namespace.clone(),
+                    custom,
+                },
+            );
+            flat.push(member);
+        }
+    }
+    (flat, names)
+}
+
+fn text_content(content: &Value) -> String {
+    if let Some(s) = content.as_str() {
+        return s.to_owned();
+    }
+    content
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|i| i["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+fn output_content(item: &Value) -> Value {
+    if !item["output"].is_null() {
+        item["output"].clone()
+    } else {
+        json!("")
+    }
+}
+
+fn meta(item: &Value, protocol: &str) -> Option<Value> {
+    let raw = item["encrypted_content"]
+        .as_str()?
+        .strip_prefix(NATIVE_META)?;
+    let value: Value = serde_json::from_str(raw).ok()?;
+    (value["protocol"] == protocol).then(|| value["data"].clone())
+}
+
+fn encode_meta(protocol: &str, data: &Value) -> String {
+    format!("{NATIVE_META}{}", json!({"protocol":protocol,"data":data}))
+}
+
+fn image_part(item: &Value, protocol: NativeProtocol) -> Result<Value> {
+    let url = item["image_url"]
+        .as_str()
+        .context("Unsupported image reference; expected a URL")?;
+    if protocol == NativeProtocol::ChatCompletions {
+        return Ok(json!({"type":"image_url","image_url":{"url":url}}));
+    }
+    if let Some(data) = url.strip_prefix("data:") {
+        let (mime, payload) = data.split_once(";base64,").context("Invalid data image")?;
+        if protocol == NativeProtocol::AnthropicMessages {
+            return Ok(
+                json!({"type":"image","source":{"type":"base64","media_type":mime,"data":payload}}),
+            );
+        }
+        return Ok(json!({"inlineData":{"mimeType":mime,"data":payload}}));
+    }
+    if protocol == NativeProtocol::AnthropicMessages {
+        return Ok(json!({"type":"image","source":{"type":"url","url":url}}));
+    }
+    Ok(json!({"fileData":{"mimeType":"image/png","fileUri":url}}))
+}
+
+fn call_name(item: &Value) -> String {
+    let name = item["name"].as_str().unwrap_or("tool");
+    match item["namespace"].as_str() {
+        Some(ns) => format!("{ns}__{name}"),
+        None => name.to_owned(),
+    }
+}
+
+fn call_arguments(item: &Value) -> Value {
+    if item["type"] == "custom_tool_call" {
+        return json!({"input":item["input"]});
+    }
+    item["arguments"]
+        .as_str()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_else(|| json!({}))
+}
+
+fn append_message(messages: &mut Vec<Value>, role: &str, content: Vec<Value>, key: &str) {
+    if content.is_empty() {
+        return;
+    }
+    if let Some(last) = messages.last_mut() {
+        if last["role"] == role {
+            if let Some(parts) = last[key].as_array_mut() {
+                parts.extend(content);
+                return;
+            }
+        }
+    }
+    messages.push(json!({"role":role,key:content}));
+}
+
+fn chat_messages(request: &NativeRequest) -> Result<Vec<Value>> {
+    let mut messages = vec![json!({"role":"system","content":request.instructions})];
+    let mut reasoning = String::new();
+    for item in &request.input {
+        match item["type"].as_str().unwrap_or("") {
+            "message" => {
+                let role=item["role"].as_str().unwrap_or("user");
+                let mut content=Vec::new();
+                for part in item["content"].as_array().into_iter().flatten() {
+                    match part["type"].as_str() {
+                        Some("input_text"|"output_text")=>content.push(json!({"type":"text","text":part["text"]})),
+                        Some("input_image")=>content.push(image_part(part,NativeProtocol::ChatCompletions)?),
+                        _=>{}
+                    }
+                }
+                let mut message=json!({"role":if role=="developer" {"system"} else {role},"content":content});
+                if role=="assistant" && !reasoning.is_empty() {message["reasoning_content"]=json!(std::mem::take(&mut reasoning));}
+                messages.push(message);
+            }
+            "reasoning" => {
+                if let Some(raw)=meta(item,"chat") {reasoning.push_str(raw["reasoning_content"].as_str().unwrap_or(""));}
+            }
+            "function_call"|"custom_tool_call" => {
+                let call=json!({"id":item["call_id"],"type":"function","function":{"name":call_name(item),"arguments":call_arguments(item).to_string()}});
+                if let Some(last)=messages.last_mut().filter(|m|m["role"]=="assistant") {
+                    if last["tool_calls"].is_null() {last["tool_calls"]=json!([]);}
+                    last["tool_calls"].as_array_mut().unwrap().push(call);
+                    if !reasoning.is_empty() {last["reasoning_content"]=json!(std::mem::take(&mut reasoning));}
+                } else {
+                    let mut message=json!({"role":"assistant","content":null,"tool_calls":[call]});
+                    if !reasoning.is_empty() {message["reasoning_content"]=json!(std::mem::take(&mut reasoning));}
+                    messages.push(message);
+                }
+            }
+            "function_call_output"|"custom_tool_call_output" => messages.push(json!({"role":"tool","tool_call_id":item["call_id"],"content":text_content(&output_content(item))})),
+            "compaction" => messages.push(json!({"role":"system","content":item["summary"].as_str().unwrap_or("")})),
+            _=>{}
+        }
+    }
+    Ok(messages)
+}
+
+fn anthropic_messages(request: &NativeRequest) -> Result<Vec<Value>> {
+    let mut messages = Vec::new();
+    let mut thinking = Vec::new();
+    for item in &request.input {
+        match item["type"].as_str().unwrap_or("") {
+            "reasoning" => {
+                if let Some(raw) = meta(item, "anthropic") {
+                    thinking.extend(raw.as_array().cloned().unwrap_or_default());
+                }
+            }
+            "message" => {
+                let role = if item["role"] == "assistant" {
+                    "assistant"
+                } else {
+                    "user"
+                };
+                let mut parts = Vec::new();
+                if role == "assistant" {
+                    parts.append(&mut thinking);
+                }
+                for part in item["content"].as_array().into_iter().flatten() {
+                    match part["type"].as_str() {
+                        Some("input_text" | "output_text") => {
+                            parts.push(json!({"type":"text","text":part["text"]}))
+                        }
+                        Some("input_image") => {
+                            parts.push(image_part(part, NativeProtocol::AnthropicMessages)?)
+                        }
+                        _ => {}
+                    }
+                }
+                append_message(&mut messages, role, parts, "content");
+            }
+            "function_call" | "custom_tool_call" => {
+                let mut parts = std::mem::take(&mut thinking);
+                parts.push(json!({"type":"tool_use","id":item["call_id"],"name":call_name(item),"input":call_arguments(item)}));
+                append_message(&mut messages, "assistant", parts, "content");
+            }
+            "function_call_output" | "custom_tool_call_output" => {
+                let output = output_content(item);
+                let content = if output.is_string() {
+                    output
+                } else {
+                    json!(text_content(&output))
+                };
+                append_message(
+                    &mut messages,
+                    "user",
+                    vec![
+                        json!({"type":"tool_result","tool_use_id":item["call_id"],"content":content}),
+                    ],
+                    "content",
+                );
+            }
+            _ => {}
+        }
+    }
+    // Cache the stable prefix without changing the native content blocks.
+    if messages.len() > 1 {
+        let index = messages.len() - 2;
+        if let Some(last) = messages[index]["content"]
+            .as_array_mut()
+            .and_then(|p| p.last_mut())
+        {
+            if matches!(
+                last["type"].as_str(),
+                Some("text" | "tool_result" | "tool_use")
+            ) {
+                last["cache_control"] = json!({"type":"ephemeral"});
+            }
+        }
+    }
+    Ok(messages)
+}
+
+fn gemini_contents(request: &NativeRequest) -> Result<Vec<Value>> {
+    let mut messages = Vec::new();
+    let mut calls = BTreeMap::<String, String>::new();
+    for item in &request.input {
+        match item["type"].as_str().unwrap_or("") {
+            "reasoning" => {
+                if let Some(raw) = meta(item, "gemini") {
+                    append_message(
+                        &mut messages,
+                        "model",
+                        raw.as_array().cloned().unwrap_or_default(),
+                        "parts",
+                    );
+                }
+            }
+            "message" => {
+                let role = if item["role"] == "assistant" {
+                    "model"
+                } else {
+                    "user"
+                };
+                let mut parts = Vec::new();
+                for part in item["content"].as_array().into_iter().flatten() {
+                    match part["type"].as_str() {
+                        Some("input_text" | "output_text") => {
+                            parts.push(json!({"text":part["text"]}))
+                        }
+                        Some("input_image") => {
+                            parts.push(image_part(part, NativeProtocol::GeminiNative)?)
+                        }
+                        _ => {}
+                    }
+                }
+                append_message(&mut messages, role, parts, "parts");
+            }
+            "function_call" | "custom_tool_call" => {
+                let id = item["call_id"].as_str().unwrap_or("");
+                let name = call_name(item);
+                calls.insert(id.to_owned(), name.clone());
+                let mut part = json!({"functionCall":{"name":name,"args":call_arguments(item)}});
+                if let Some(raw) = meta(item, "gemini-call") {
+                    if !raw["thoughtSignature"].is_null() {
+                        part["thoughtSignature"] = raw["thoughtSignature"].clone();
+                    }
+                }
+                append_message(&mut messages, "model", vec![part], "parts");
+            }
+            "function_call_output" | "custom_tool_call_output" => {
+                let id = item["call_id"].as_str().unwrap_or("");
+                let name = calls
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| item["name"].as_str().unwrap_or("tool").to_owned());
+                append_message(
+                    &mut messages,
+                    "user",
+                    vec![
+                        json!({"functionResponse":{"name":name,"response":{"result":output_content(item)}}}),
+                    ],
+                    "parts",
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(messages)
+}
+
+pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
+    validate_endpoint(&request.route.provider.base_url)?;
+    let route = &request.route;
+    let base = route.provider.base_url.trim_end_matches('/');
+    let model = &route.model.model;
+    let (tools, _) = tool_names(&request.tools);
+    let mut headers = route.provider.headers.clone();
+    headers.insert("content-type".into(), "application/json".into());
+    let max = route.model.max_output_tokens.unwrap_or(8192);
+    let (url, mut body) = match route.provider.protocol {
+        NativeProtocol::Responses => {
+            let mut body = json!({"model":model,"instructions":request.instructions,"input":request.input,"tools":request.tools,"stream":true,"store":false,"parallel_tool_calls":true});
+            if let Some(effort) = &route.model.reasoning_effort {
+                body["reasoning"] = json!({"effort":effort,"summary":"auto"});
+            }
+            (format!("{base}/responses"), body)
+        }
+        NativeProtocol::ChatCompletions => {
+            let tools=tools.iter().map(|t|json!({"type":"function","function":{"name":t["name"],"description":t["description"],"parameters":t["parameters"]}})).collect::<Vec<_>>();
+            let mut body = json!({"model":model,"messages":chat_messages(request)?,"stream":true,"stream_options":{"include_usage":true},"max_tokens":max});
+            if !tools.is_empty() {
+                body["tools"] = json!(tools);
+            }
+            if let Some(effort) = &route.model.reasoning_effort {
+                body["reasoning_effort"] = json!(effort);
+            }
+            (format!("{base}/chat/completions"), body)
+        }
+        NativeProtocol::AnthropicMessages => {
+            headers.insert("anthropic-version".into(), "2023-06-01".into());
+            if !route.api_key.is_empty() {
+                headers.insert("x-api-key".into(), route.api_key.clone());
+            }
+            let tools=tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"input_schema":t["parameters"]})).collect::<Vec<_>>();
+            let mut body = json!({"model":model,"system":[{"type":"text","text":request.instructions,"cache_control":{"type":"ephemeral"}}],"messages":anthropic_messages(request)?,"max_tokens":max,"stream":true});
+            if !tools.is_empty() {
+                body["tools"] = json!(tools);
+                body["tools"].as_array_mut().unwrap().last_mut().unwrap()["cache_control"] =
+                    json!({"type":"ephemeral"});
+            }
+            if let Some(budget) = route.model.thinking_budget {
+                if budget < 1024 || budget >= max {
+                    bail!(
+                        "Anthropic thinking budget must be at least 1024 and below max output tokens"
+                    );
+                }
+                body["thinking"] = json!({"type":"enabled","budget_tokens":budget});
+            }
+            (format!("{base}/messages"), body)
+        }
+        NativeProtocol::GeminiNative => {
+            if !route.api_key.is_empty() {
+                headers.insert("x-goog-api-key".into(), route.api_key.clone());
+            }
+            let tools=tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"parameters":t["parameters"]})).collect::<Vec<_>>();
+            let mut body = json!({"systemInstruction":{"parts":[{"text":request.instructions}]},"contents":gemini_contents(request)?,"generationConfig":{"maxOutputTokens":max}});
+            if !tools.is_empty() {
+                body["tools"] = json!([{"functionDeclarations":tools}]);
+            }
+            if let Some(budget) = route.model.thinking_budget {
+                body["generationConfig"]["thinkingConfig"] =
+                    json!({"thinkingBudget":budget,"includeThoughts":true});
+            }
+            let mut url = reqwest::Url::parse(&format!("{base}/"))?;
+            url.path_segments_mut()
+                .map_err(|_| anyhow::anyhow!("Invalid Gemini URL"))?
+                .pop_if_empty()
+                .push("models")
+                .push(&format!("{model}:streamGenerateContent"));
+            url.query_pairs_mut().append_pair("alt", "sse");
+            (url.to_string(), body)
+        }
+    };
+    if matches!(
+        route.provider.protocol,
+        NativeProtocol::Responses | NativeProtocol::ChatCompletions
+    ) && !route.api_key.is_empty()
+    {
+        headers.insert("authorization".into(), format!("Bearer {}", route.api_key));
+    }
+    if request.tools.is_empty() && route.provider.protocol == NativeProtocol::Responses {
+        body.as_object_mut().unwrap().remove("tools");
+    }
+    Ok(PreparedRequest { url, headers, body })
+}
+
+#[derive(Default)]
+struct Call {
+    id: String,
+    name: String,
+    args: String,
+    signature: Option<String>,
+}
+
+pub struct Decoder {
+    protocol: NativeProtocol,
+    names: BTreeMap<String, ToolName>,
+    id: String,
+    text: String,
+    reasoning: String,
+    blocks: BTreeMap<usize, Value>,
+    calls: BTreeMap<usize, Call>,
+    input_tokens: i64,
+    output_tokens: i64,
+    cached_tokens: i64,
+    terminal: bool,
+    active_kind: Option<&'static str>,
+    active_id: String,
+    segment: u32,
+}
+
+impl Decoder {
+    pub fn new(request: &NativeRequest) -> Self {
+        Self {
+            protocol: request.route.provider.protocol,
+            names: tool_names(&request.tools).1,
+            id: format!("ax_{}", uuid::Uuid::new_v4().simple()),
+            text: String::new(),
+            reasoning: String::new(),
+            blocks: BTreeMap::new(),
+            calls: BTreeMap::new(),
+            input_tokens: 0,
+            output_tokens: 0,
+            cached_tokens: 0,
+            terminal: false,
+            active_kind: None,
+            active_id: String::new(),
+            segment: 0,
+        }
+    }
+    fn call_item(&self, call: &Call) -> Result<Value> {
+        let mapping = self
+            .names
+            .get(&call.name)
+            .context(format!("Provider returned unknown tool {}", call.name))?;
+        let id = if call.id.is_empty() {
+            format!("call_{}", uuid::Uuid::new_v4().simple())
+        } else {
+            call.id.clone()
+        };
+        let mut item = if mapping.custom {
+            let args: Value =
+                serde_json::from_str(&call.args).context("Invalid custom-tool JSON arguments")?;
+            json!({"type":"custom_tool_call","id":format!("ct_{id}"),"call_id":id,"name":mapping.name,"input":args["input"].as_str().unwrap_or("")})
+        } else {
+            serde_json::from_str::<Value>(&call.args)
+                .context("Invalid function-call JSON arguments")?;
+            json!({"type":"function_call","id":format!("fc_{id}"),"call_id":id,"name":mapping.name,"arguments":call.args})
+        };
+        if let Some(ns) = &mapping.namespace {
+            item["namespace"] = json!(ns);
+        }
+        if let Some(signature) = &call.signature {
+            item["encrypted_content"] = json!(encode_meta(
+                "gemini-call",
+                &json!({"thoughtSignature":signature})
+            ));
+        }
+        Ok(item)
+    }
+    fn close_active(&mut self) -> Vec<NativeEvent> {
+        let mut events = Vec::new();
+        let Some(kind) = self.active_kind.take() else {
+            return events;
+        };
+        let raw = match self.protocol {
+            NativeProtocol::ChatCompletions if !self.reasoning.is_empty() => {
+                Some(("chat", json!({"reasoning_content":self.reasoning})))
+            }
+            NativeProtocol::AnthropicMessages => {
+                let blocks = self
+                    .blocks
+                    .values()
+                    .filter(|b| {
+                        matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking"))
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                (!blocks.is_empty()).then(|| ("anthropic", json!(blocks)))
+            }
+            NativeProtocol::GeminiNative => {
+                let blocks = self
+                    .blocks
+                    .values()
+                    .filter(|b| b["thought"] == true)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                (!blocks.is_empty()).then(|| ("gemini", json!(blocks)))
+            }
+            _ => None,
+        };
+        if kind == "reasoning" {
+            let mut item = json!({"type":"reasoning","id":self.active_id,"summary":[{"type":"summary_text","text":self.reasoning}],"encrypted_content":null});
+            if let Some((protocol, data)) = raw {
+                item["encrypted_content"] = json!(encode_meta(protocol, &data));
+            }
+            events.push(NativeEvent::Item(item));
+            self.reasoning.clear();
+            self.blocks.retain(|_, b| {
+                !matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking"))
+                    && b["thought"] != true
+            });
+        } else {
+            events.push(NativeEvent::Item(json!({"type":"message","id":self.active_id,"role":"assistant","content":[{"type":"output_text","text":self.text}]})));
+            self.text.clear();
+        }
+        events
+    }
+    fn begin(&mut self, kind: &'static str) -> Vec<NativeEvent> {
+        if self.active_kind == Some(kind) {
+            return Vec::new();
+        }
+        let mut events = self.close_active();
+        self.segment += 1;
+        self.active_kind = Some(kind);
+        self.active_id = format!("ax_{}_{}", self.id, self.segment);
+        let item = if kind == "reasoning" {
+            json!({"type":"reasoning","id":self.active_id,"summary":[],"encrypted_content":null})
+        } else {
+            json!({"type":"message","id":self.active_id,"role":"assistant","content":[]})
+        };
+        events.push(NativeEvent::ItemAdded(item));
+        events
+    }
+    fn finish(&mut self) -> Result<Vec<NativeEvent>> {
+        if self.terminal {
+            return Ok(Vec::new());
+        }
+        let mut events = self.close_active();
+        for call in self.calls.values() {
+            let item = self.call_item(call)?;
+            events.push(NativeEvent::ItemAdded(item.clone()));
+            events.push(NativeEvent::Item(item));
+        }
+        events.push(NativeEvent::Completed {
+            id: self.id.clone(),
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cached_tokens: self.cached_tokens,
+        });
+        self.terminal = true;
+        Ok(events)
+    }
+    pub fn feed(&mut self, event: &str, data: &str) -> Result<Vec<NativeEvent>> {
+        if data == "[DONE]" {
+            return self.finish();
+        }
+        let value: Value = serde_json::from_str(data).context("Invalid streaming JSON")?;
+        if !value["error"].is_null() {
+            bail!(
+                "Provider stream error: {}",
+                value["error"]["message"]
+                    .as_str()
+                    .unwrap_or("unknown provider error")
+            );
+        }
+        let mut events = Vec::new();
+        match self.protocol {
+            NativeProtocol::Responses => {
+                let kind = value["type"].as_str().unwrap_or(event);
+                match kind {
+                    "response.created" => events.push(NativeEvent::Created(
+                        value["response"]["id"]
+                            .as_str()
+                            .unwrap_or(&self.id)
+                            .to_owned(),
+                    )),
+                    "response.output_item.added" => {
+                        events.push(NativeEvent::ItemAdded(value["item"].clone()))
+                    }
+                    "response.output_text.delta" => events.push(NativeEvent::Text(
+                        value["delta"].as_str().unwrap_or("").to_owned(),
+                    )),
+                    "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
+                        events.push(NativeEvent::Thinking(
+                            value["delta"].as_str().unwrap_or("").to_owned(),
+                        ))
+                    }
+                    "response.function_call_arguments.delta"
+                    | "response.custom_tool_call_input.delta" => {
+                        events.push(NativeEvent::ToolDelta {
+                            id: value["item_id"].as_str().unwrap_or("").to_owned(),
+                            delta: value["delta"].as_str().unwrap_or("").to_owned(),
+                        })
+                    }
+                    "response.output_item.done" => {
+                        events.push(NativeEvent::Item(value["item"].clone()))
+                    }
+                    "response.completed" => {
+                        let r = &value["response"];
+                        self.id = r["id"].as_str().unwrap_or(&self.id).to_owned();
+                        self.input_tokens = r["usage"]["input_tokens"].as_i64().unwrap_or(0);
+                        self.output_tokens = r["usage"]["output_tokens"].as_i64().unwrap_or(0);
+                        self.cached_tokens = r["usage"]["input_tokens_details"]["cached_tokens"]
+                            .as_i64()
+                            .unwrap_or(0);
+                        events.extend(self.finish()?);
+                    }
+                    "response.failed" | "response.incomplete" | "error" => {
+                        bail!("Responses stream terminated without completion: {kind}")
+                    }
+                    _ => {}
+                }
+            }
+            NativeProtocol::ChatCompletions => {
+                if let Some(id) = value["id"].as_str() {
+                    self.id = id.to_owned();
+                }
+                if !value["usage"].is_null() {
+                    self.input_tokens = value["usage"]["prompt_tokens"].as_i64().unwrap_or(0);
+                    self.output_tokens = value["usage"]["completion_tokens"].as_i64().unwrap_or(0);
+                    self.cached_tokens = value["usage"]["prompt_tokens_details"]["cached_tokens"]
+                        .as_i64()
+                        .unwrap_or(0);
+                }
+                for choice in value["choices"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| c["index"].as_u64().unwrap_or(0) == 0)
+                {
+                    let d = &choice["delta"];
+                    if let Some(text) = d["reasoning_content"]
+                        .as_str()
+                        .or_else(|| d["reasoning"].as_str())
+                    {
+                        events.extend(self.begin("reasoning"));
+                        self.reasoning.push_str(text);
+                        events.push(NativeEvent::Thinking(text.to_owned()));
+                    }
+                    if let Some(text) = d["content"].as_str().filter(|s| !s.is_empty()) {
+                        events.extend(self.begin("message"));
+                        self.text.push_str(text);
+                        events.push(NativeEvent::Text(text.to_owned()));
+                    }
+                    for tool in d["tool_calls"].as_array().into_iter().flatten() {
+                        let index = tool["index"].as_u64().unwrap_or(0) as usize;
+                        let call = self.calls.entry(index).or_default();
+                        if let Some(id) = tool["id"].as_str() {
+                            call.id = id.to_owned();
+                        }
+                        if let Some(name) = tool["function"]["name"].as_str() {
+                            call.name.push_str(name);
+                        }
+                        if let Some(args) = tool["function"]["arguments"].as_str() {
+                            call.args.push_str(args);
+                            events.push(NativeEvent::ToolDelta {
+                                id: call.id.clone(),
+                                delta: args.to_owned(),
+                            });
+                        }
+                    }
+                    if let Some(reason) = choice["finish_reason"].as_str() {
+                        if !matches!(reason, "stop" | "tool_calls" | "function_call") {
+                            bail!("Chat stream ended early: {reason}");
+                        }
+                        // Usage may arrive in a later chunk; terminal requires [DONE].
+                    }
+                }
+            }
+            NativeProtocol::AnthropicMessages => {
+                let kind = value["type"].as_str().unwrap_or(event);
+                let index = value["index"].as_u64().unwrap_or(0) as usize;
+                match kind {
+                    "message_start" => {
+                        let m = &value["message"];
+                        self.id = m["id"].as_str().unwrap_or(&self.id).to_owned();
+                        self.input_tokens = m["usage"]["input_tokens"].as_i64().unwrap_or(0);
+                        self.cached_tokens =
+                            m["usage"]["cache_read_input_tokens"].as_i64().unwrap_or(0);
+                        events.push(NativeEvent::Created(self.id.clone()));
+                    }
+                    "content_block_start" => {
+                        let block = value["content_block"].clone();
+                        if block["type"] == "tool_use" {
+                            let mut call = Call {
+                                id: block["id"].as_str().unwrap_or("").to_owned(),
+                                name: block["name"].as_str().unwrap_or("").to_owned(),
+                                ..Default::default()
+                            };
+                            if block["input"].as_object().is_some_and(|v| !v.is_empty()) {
+                                call.args = block["input"].to_string();
+                            }
+                            self.calls.insert(index, call);
+                        }
+                        if matches!(
+                            block["type"].as_str(),
+                            Some("thinking" | "redacted_thinking")
+                        ) {
+                            events.extend(self.begin("reasoning"));
+                        }
+                        if let Some(text) = block["text"].as_str().filter(|s| !s.is_empty()) {
+                            events.extend(self.begin("message"));
+                            self.text.push_str(text);
+                            events.push(NativeEvent::Text(text.to_owned()));
+                        }
+                        self.blocks.insert(index, block);
+                    }
+                    "content_block_delta" => {
+                        let d = &value["delta"];
+                        match d["type"].as_str().unwrap_or("") {
+                            "text_delta" => {
+                                let t = d["text"].as_str().unwrap_or("");
+                                events.extend(self.begin("message"));
+                                self.text.push_str(t);
+                                events.push(NativeEvent::Text(t.into()));
+                            }
+                            "thinking_delta" => {
+                                let t = d["thinking"].as_str().unwrap_or("");
+                                events.extend(self.begin("reasoning"));
+                                self.reasoning.push_str(t);
+                                let block = self
+                                    .blocks
+                                    .entry(index)
+                                    .or_insert_with(|| json!({"type":"thinking","thinking":""}));
+                                let text =
+                                    format!("{}{}", block["thinking"].as_str().unwrap_or(""), t);
+                                block["thinking"] = json!(text);
+                                events.push(NativeEvent::Thinking(t.into()));
+                            }
+                            "signature_delta" => {
+                                let block = self
+                                    .blocks
+                                    .entry(index)
+                                    .or_insert_with(|| json!({"type":"thinking","thinking":""}));
+                                block["signature"] = json!(format!(
+                                    "{}{}",
+                                    block["signature"].as_str().unwrap_or(""),
+                                    d["signature"].as_str().unwrap_or("")
+                                ));
+                            }
+                            "input_json_delta" => {
+                                let call = self.calls.entry(index).or_default();
+                                let t = d["partial_json"].as_str().unwrap_or("");
+                                call.args.push_str(t);
+                                events.push(NativeEvent::ToolDelta {
+                                    id: call.id.clone(),
+                                    delta: t.into(),
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                    "content_block_stop" => {
+                        if let Some(call) = self.calls.get_mut(&index) {
+                            if call.args.is_empty() {
+                                call.args = "{}".into();
+                            }
+                        }
+                        if self.blocks.get(&index).is_some_and(|b| {
+                            matches!(
+                                b["type"].as_str(),
+                                Some("thinking" | "redacted_thinking" | "text")
+                            )
+                        }) {
+                            events.extend(self.close_active());
+                        }
+                    }
+                    "message_delta" => {
+                        self.output_tokens = value["usage"]["output_tokens"]
+                            .as_i64()
+                            .unwrap_or(self.output_tokens);
+                        if let Some(reason) = value["delta"]["stop_reason"].as_str() {
+                            if !matches!(reason, "end_turn" | "tool_use" | "stop_sequence") {
+                                bail!("Anthropic stream ended early: {reason}");
+                            }
+                        }
+                    }
+                    "message_stop" => events.extend(self.finish()?),
+                    "error" => bail!("Anthropic stream error"),
+                    _ => {}
+                }
+            }
+            NativeProtocol::GeminiNative => {
+                if let Some(id) = value["responseId"].as_str() {
+                    self.id = id.to_owned();
+                }
+                if !value["usageMetadata"].is_null() {
+                    self.input_tokens = value["usageMetadata"]["promptTokenCount"]
+                        .as_i64()
+                        .unwrap_or(0);
+                    self.output_tokens = value["usageMetadata"]["candidatesTokenCount"]
+                        .as_i64()
+                        .unwrap_or(0)
+                        + value["usageMetadata"]["thoughtsTokenCount"]
+                            .as_i64()
+                            .unwrap_or(0);
+                    self.cached_tokens = value["usageMetadata"]["cachedContentTokenCount"]
+                        .as_i64()
+                        .unwrap_or(0);
+                }
+                for candidate in value["candidates"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| c["index"].as_u64().unwrap_or(0) == 0)
+                {
+                    for part in candidate["content"]["parts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(text) = part["text"].as_str() {
+                            if part["thought"] == true {
+                                events.extend(self.begin("reasoning"));
+                                self.reasoning.push_str(text);
+                                events.push(NativeEvent::Thinking(text.into()));
+                                let index = self.blocks.len();
+                                self.blocks.insert(index, part.clone());
+                            } else {
+                                events.extend(self.begin("message"));
+                                self.text.push_str(text);
+                                events.push(NativeEvent::Text(text.into()));
+                            }
+                        }
+                        if !part["functionCall"].is_null() {
+                            let index = self.calls.len();
+                            self.calls.insert(
+                                index,
+                                Call {
+                                    id: part["functionCall"]["id"]
+                                        .as_str()
+                                        .map(str::to_owned)
+                                        .unwrap_or_else(|| {
+                                            format!("call_{}", uuid::Uuid::new_v4().simple())
+                                        }),
+                                    name: part["functionCall"]["name"]
+                                        .as_str()
+                                        .unwrap_or("")
+                                        .to_owned(),
+                                    args: part["functionCall"]["args"].to_string(),
+                                    signature: part["thoughtSignature"].as_str().map(str::to_owned),
+                                },
+                            );
+                        }
+                    }
+                    if let Some(reason) = candidate["finishReason"].as_str() {
+                        if reason != "STOP" {
+                            bail!("Gemini stream ended early: {reason}");
+                        }
+                        events.extend(self.finish()?);
+                    }
+                }
+                if !value["promptFeedback"]["blockReason"].is_null() {
+                    bail!(
+                        "Gemini returned no completion: {}",
+                        value["promptFeedback"]["blockReason"]
+                    );
+                }
+            }
+        }
+        Ok(events)
+    }
+    pub fn is_terminal(&self) -> bool {
+        self.terminal
+    }
+}
+
+pub async fn stream(request: NativeRequest, tx: mpsc::Sender<Result<NativeEvent>>) {
+    let result = stream_inner(&request, &tx).await;
+    if let Err(error) = result {
+        let _ = tx.send(Err(error)).await;
+    }
+}
+
+async fn stream_inner(
+    request: &NativeRequest,
+    tx: &mpsc::Sender<Result<NativeEvent>>,
+) -> Result<()> {
+    let prepared = prepare(request)?;
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(300))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let mut builder = client
+        .post(&prepared.url)
+        .json(&prepared.body)
+        .header("accept", "text/event-stream");
+    for (key, value) in &prepared.headers {
+        builder = builder.header(key, value);
+    }
+    let response = tokio::select! { _=tx.closed()=>return Ok(()),result=builder.send()=>result? };
+    if !response.status().is_success() {
+        let status = response.status();
+        // Never include an upstream body: gateways sometimes echo auth headers.
+        bail!(
+            "Provider HTTP {status} at {}",
+            reqwest::Url::parse(&prepared.url)?
+                .origin()
+                .ascii_serialization()
+        );
+    }
+    let mut decoder = Decoder::new(request);
+    let mut events = response.bytes_stream().eventsource();
+    loop {
+        let next = tokio::select! { _=tx.closed()=>return Ok(()),result=events.next()=>result };
+        let Some(event) = next else { break };
+        let event = event.context("Provider streaming transport failed")?;
+        if event.data.trim().is_empty() {
+            continue;
+        }
+        for item in decoder.feed(&event.event, &event.data)? {
+            if tx.send(Ok(item)).await.is_err() {
+                return Ok(());
+            }
+        }
+        if decoder.is_terminal() {
+            return Ok(());
+        }
+    }
+    bail!("Provider disconnected before its terminal event")
+}
+
+pub fn decode_opaque(data: &str) -> Result<Vec<u8>> {
+    Ok(base64::engine::general_purpose::STANDARD.decode(data)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Kernel, Model, Provider};
+    fn request(protocol: NativeProtocol) -> NativeRequest {
+        NativeRequest {
+            route: Route {
+                provider: Provider {
+                    base_url: "https://api.example.com/v1".into(),
+                    protocol,
+                    ..Default::default()
+                },
+                model: Model {
+                    model: "test".into(),
+                    kernel: Kernel::Claude,
+                    ..Default::default()
+                },
+                api_key: "test-not-a-secret".into(),
+                instructions: String::new(),
+            },
+            instructions: "test system".into(),
+            input: vec![
+                json!({"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}),
+            ],
+            tools: crate::kernels::schemas(Kernel::Claude),
+        }
+    }
+    #[test]
+    fn four_native_endpoints_and_system_shapes() {
+        for p in [
+            NativeProtocol::Responses,
+            NativeProtocol::ChatCompletions,
+            NativeProtocol::AnthropicMessages,
+            NativeProtocol::GeminiNative,
+        ] {
+            let prepared = prepare(&request(p)).unwrap();
+            assert!(prepared.body.to_string().contains("test system"));
+            assert!(!prepared.body.to_string().contains("test-not-a-secret"));
+            match p {
+                NativeProtocol::Responses => assert!(prepared.url.ends_with("/responses")),
+                NativeProtocol::ChatCompletions => {
+                    assert!(prepared.url.ends_with("/chat/completions"))
+                }
+                NativeProtocol::AnthropicMessages => {
+                    assert!(prepared.url.ends_with("/messages"));
+                    assert_eq!(
+                        prepared.body["system"][0]["cache_control"]["type"],
+                        "ephemeral"
+                    );
+                }
+                NativeProtocol::GeminiNative => {
+                    assert!(prepared.url.contains(":streamGenerateContent?alt=sse"))
+                }
+            }
+        }
+    }
+    #[test]
+    fn fragmented_chat_tools_and_reasoning_are_retained() {
+        let req = request(NativeProtocol::ChatCompletions);
+        let mut decoder = Decoder::new(&req);
+        decoder.feed("",r#"{"id":"r1","choices":[{"index":0,"delta":{"reasoning_content":"plan","tool_calls":[{"index":0,"id":"c1","function":{"name":"Read","arguments":"{\"file_"}}]}}]}"#).unwrap();
+        decoder.feed("",r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"path\":\"a.txt\"}"}}]},"finish_reason":"tool_calls"}]}"#).unwrap();
+        let events = decoder.feed("", "[DONE]").unwrap();
+        assert!(events.iter().any(|e|matches!(e,NativeEvent::Item(i)if i["name"]=="Read"&&i["arguments"]==r#"{"file_path":"a.txt"}"#)));
+        let reasoning = events
+            .iter()
+            .find_map(|e| {
+                if let NativeEvent::Item(i) = e {
+                    if i["type"] == "reasoning" {
+                        Some(i.clone())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(
+            meta(&reasoning, "chat").unwrap()["reasoning_content"],
+            "plan"
+        );
+    }
+    #[test]
+    fn anthropic_signature_roundtrips_without_translation() {
+        let mut req = request(NativeProtocol::AnthropicMessages);
+        let mut decoder = Decoder::new(&req);
+        for (event, data) in [
+            (
+                "content_block_start",
+                json!({"index":0,"content_block":{"type":"thinking","thinking":""}}),
+            ),
+            (
+                "content_block_delta",
+                json!({"index":0,"delta":{"type":"thinking_delta","thinking":"plan"}}),
+            ),
+            (
+                "content_block_delta",
+                json!({"index":0,"delta":{"type":"signature_delta","signature":"opaque-signature"}}),
+            ),
+        ] {
+            decoder.feed(event, &data.to_string()).unwrap();
+        }
+        let events = decoder.feed("message_stop", "{}").unwrap();
+        let item = events
+            .iter()
+            .find_map(|e| {
+                if let NativeEvent::Item(i) = e {
+                    Some(i.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        req.input.push(item);
+        req.input.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}));
+        let body = prepare(&req).unwrap().body;
+        assert_eq!(
+            body["messages"][1]["content"][0]["signature"],
+            "opaque-signature"
+        );
+    }
+    #[test]
+    fn gemini_thought_signature_is_attached_to_original_call() {
+        let req = request(NativeProtocol::GeminiNative);
+        let mut decoder = Decoder::new(&req);
+        let events=decoder.feed("",&json!({"candidates":[{"content":{"parts":[{"functionCall":{"name":"Read","args":{"file_path":"x"}},"thoughtSignature":"opaque"}]},"finishReason":"STOP"}]}).to_string()).unwrap();
+        let item = events
+            .iter()
+            .find_map(|e| {
+                if let NativeEvent::Item(i) = e {
+                    Some(i.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_eq!(
+            meta(&item, "gemini-call").unwrap()["thoughtSignature"],
+            "opaque"
+        );
+    }
+    #[test]
+    fn premature_finish_is_not_reported_as_success() {
+        let mut decoder = Decoder::new(&request(NativeProtocol::ChatCompletions));
+        assert!(
+            decoder
+                .feed("", r#"{"choices":[{"finish_reason":"length","delta":{}}]}"#)
+                .is_err()
+        );
+        assert!(!decoder.is_terminal());
+    }
+}

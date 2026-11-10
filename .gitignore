@@ -4,6 +4,7 @@
 /.artifacts/
 /dist/
 /target/
+**/target/
 /XJ.md
 /YHYQ.md
 *.log

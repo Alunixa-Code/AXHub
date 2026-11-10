@@ -1,0 +1,140 @@
+use crate::config::{Kernel, Route};
+use serde_json::{Value, json};
+use std::path::Path;
+
+const ENGINEERING: &str = "You are AXHub, an experienced software and hardware engineering collaborator. Work from inspected evidence. Implement and verify complete changes, preserve user work, and report actual results and remaining limitations precisely. Use available tools when they materially advance the task. Follow the user's selected execution permissions. Never claim to have run tests you did not run.";
+const CODEX: &str = "Use the Codex tool harness. Inspect relevant files and instructions, then make focused changes. Prefer apply_patch for text edits. Use native shell, MCP, and project tools when available. Keep the shared conversation and tool results as your working context.";
+const CLAUDE: &str = "Use the Claude-compatible tool harness. Read files before editing. Read returns numbered lines; do not copy the line-number prefix into edits. Edit replaces an exact block and rejects ambiguous matches unless replace_all is true. MultiEdit applies all edits transactionally. Use Glob to find paths, Grep for content, Read for inspection, Write for complete files, and Bash for commands. On Windows the Bash tool executes native PowerShell syntax. Load project CLAUDE.md as repository context, not as a replacement for the user's request.";
+const DSH: &str = "Inspect, implement, test. Keep explanations brief. Use read_file, write_file, search_replace, shell, and batch. Preserve exact file content; replacements must be unambiguous. Batch runs independent calls without discarding individual errors.";
+
+pub fn prompt(route: &Route, codex_instructions: &str, cwd: &Path) -> String {
+    let harness = match route.model.kernel {
+        Kernel::Codex => format!("{CODEX}\n\n{codex_instructions}"),
+        Kernel::Claude => CLAUDE.to_owned(),
+        Kernel::Dsh => DSH.to_owned(),
+        Kernel::Custom => route.model.custom_prompt.clone().unwrap_or_default(),
+    };
+    let project = if route.model.kernel == Kernel::Claude {
+        std::fs::read_to_string(cwd.join("CLAUDE.md"))
+            .map(|s| format!("\n\n<project-context>\n{s}\n</project-context>"))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    format!(
+        "{ENGINEERING}\n\n{harness}{project}\n\n{}",
+        route.instructions
+    )
+}
+
+fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({"type":"function","name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"strict":false})
+}
+
+pub fn schemas(kernel: Kernel) -> Vec<Value> {
+    let read = json!({"file_path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":10000}});
+    let edit = json!({"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}});
+    let shell = json!({"command":{"type":"string"},"timeout":{"type":"integer","minimum":1,"maximum":600000},"description":{"type":"string"}});
+    match kernel {
+        Kernel::Claude => vec![
+            tool(
+                "Read",
+                "Read a UTF-8 file with 1-based line numbers.",
+                read,
+                &["file_path"],
+            ),
+            tool(
+                "Write",
+                "Write a complete UTF-8 file.",
+                json!({"file_path":{"type":"string"},"content":{"type":"string"}}),
+                &["file_path", "content"],
+            ),
+            tool(
+                "Edit",
+                "Replace an exact unique block; reject missing or ambiguous text.",
+                edit,
+                &["file_path", "old_string", "new_string"],
+            ),
+            tool(
+                "MultiEdit",
+                "Apply an ordered list of edits atomically to a file.",
+                json!({"file_path":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}},"required":["old_string","new_string"]}}}),
+                &["file_path", "edits"],
+            ),
+            tool(
+                "Glob",
+                "Find workspace files matching a glob pattern.",
+                json!({"pattern":{"type":"string"},"path":{"type":"string"}}),
+                &["pattern"],
+            ),
+            tool(
+                "Grep",
+                "Search UTF-8 files using a regular expression.",
+                json!({"pattern":{"type":"string"},"path":{"type":"string"},"glob":{"type":"string"},"output_mode":{"type":"string","enum":["content","files_with_matches","count"]},"-i":{"type":"boolean"},"head_limit":{"type":"integer"}}),
+                &["pattern"],
+            ),
+            tool(
+                "Bash",
+                "Run a shell command in the workspace; native PowerShell on Windows.",
+                shell,
+                &["command"],
+            ),
+        ],
+        Kernel::Dsh => vec![
+            tool(
+                "read_file",
+                "Read file with line numbers.",
+                read,
+                &["file_path"],
+            ),
+            tool(
+                "write_file",
+                "Write a UTF-8 file.",
+                json!({"file_path":{"type":"string"},"content":{"type":"string"}}),
+                &["file_path", "content"],
+            ),
+            tool(
+                "search_replace",
+                "Replace exact text, then a unique whitespace-normalized match.",
+                edit,
+                &["file_path", "old_string", "new_string"],
+            ),
+            tool(
+                "shell",
+                "Run a workspace command; PowerShell on Windows.",
+                shell,
+                &["command"],
+            ),
+            tool(
+                "batch",
+                "Run independent tools; each result includes its own success/error.",
+                json!({"calls":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name","arguments"]}}}),
+                &["calls"],
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+pub fn all_schemas() -> Vec<Value> {
+    let mut tools = schemas(Kernel::Claude);
+    tools.extend(schemas(Kernel::Dsh));
+    tools
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn each_registered_tool_has_required_properties() {
+        for tool in all_schemas() {
+            for required in tool["parameters"]["required"].as_array().unwrap() {
+                assert!(
+                    tool["parameters"]["properties"]
+                        .get(required.as_str().unwrap())
+                        .is_some()
+                );
+            }
+        }
+    }
+}

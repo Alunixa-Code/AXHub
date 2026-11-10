@@ -1,0 +1,233 @@
+use axhub_native::config::{Kernel, Model, Provider};
+use axhub_native::{NativeEvent, NativeProtocol, NativeRequest, Route};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpListener,
+    sync::mpsc,
+};
+
+async fn fixture(
+    protocol: NativeProtocol,
+    frames: &str,
+) -> (NativeRequest, tokio::task::JoinHandle<(String, Value)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let stream = frames.to_owned();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut bytes = Vec::new();
+        let mut buffer = [0u8; 4096];
+        let end;
+        loop {
+            let n = socket.read(&mut buffer).await.unwrap();
+            assert_ne!(n, 0);
+            bytes.extend_from_slice(&buffer[..n]);
+            if let Some(index) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                end = index + 4;
+                break;
+            }
+        }
+        let headers = String::from_utf8_lossy(&bytes[..end]).to_string();
+        let length = headers
+            .lines()
+            .find_map(|line| {
+                line.to_lowercase()
+                    .strip_prefix("content-length:")
+                    .map(|n| n.trim().parse::<usize>().unwrap())
+            })
+            .unwrap();
+        while bytes.len() < end + length {
+            let n = socket.read(&mut buffer).await.unwrap();
+            assert_ne!(n, 0);
+            bytes.extend_from_slice(&buffer[..n]);
+        }
+        let body = serde_json::from_slice(&bytes[end..end + length]).unwrap();
+        socket
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        // Deliberately split SSE fields and JSON across TCP packets, including UTF-8.
+        for piece in stream.as_bytes().chunks(7) {
+            socket.write_all(piece).await.unwrap();
+            tokio::task::yield_now().await;
+        }
+        socket.shutdown().await.unwrap();
+        (headers, body)
+    });
+    let req = NativeRequest {
+        route: Route {
+            provider: Provider {
+                id: "fixture".into(),
+                base_url: format!("http://{address}/v1"),
+                protocol,
+                ..Default::default()
+            },
+            model: Model {
+                model: "fixture-model".into(),
+                kernel: Kernel::Claude,
+                ..Default::default()
+            },
+            api_key: "fixture-key".into(),
+            instructions: String::new(),
+        },
+        instructions: "Fixture system".into(),
+        input: vec![
+            json!({"type":"message","role":"user","content":[{"type":"input_text","text":"test"}]}),
+        ],
+        tools: axhub_native::kernels::schemas(Kernel::Claude),
+    };
+    (req, server)
+}
+
+async fn collect(req: NativeRequest) -> Vec<anyhow::Result<NativeEvent>> {
+    let (tx, mut rx) = mpsc::channel(64);
+    let worker = tokio::spawn(axhub_native::protocols::stream(req, tx));
+    let mut result = Vec::new();
+    while let Some(event) = rx.recv().await {
+        result.push(event);
+    }
+    worker.await.unwrap();
+    result
+}
+
+#[tokio::test]
+async fn responses_native_http_preserves_items_and_usage() {
+    let frames = concat!(
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"message\",\"id\":\"m1\",\"role\":\"assistant\",\"content\":[]}}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"你好\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"message\",\"id\":\"m1\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"你好\"}]}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":4,\"output_tokens\":2}}}\n\n"
+    );
+    let (req, server) = fixture(NativeProtocol::Responses, frames).await;
+    let result = collect(req).await;
+    assert!(result.iter().all(Result::is_ok));
+    assert!(
+        result
+            .iter()
+            .any(|e| matches!(e,Ok(NativeEvent::Text(t)) if t=="你好"))
+    );
+    assert!(matches!(
+        result.last().unwrap(),
+        Ok(NativeEvent::Completed {
+            input_tokens: 4,
+            output_tokens: 2,
+            ..
+        })
+    ));
+    let (headers, body) = server.await.unwrap();
+    assert!(headers.starts_with("POST /v1/responses "));
+    assert!(
+        headers
+            .to_lowercase()
+            .contains("authorization: bearer fixture-key")
+    );
+    assert_eq!(body["instructions"], "Fixture system");
+}
+
+#[tokio::test]
+async fn chat_native_http_streams_thinking_before_text_and_keeps_terminal_usage() {
+    let frames = concat!(
+        "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"plan\"}}]}\n\n",
+        "data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2,\"prompt_tokens_details\":{\"cached_tokens\":3}}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (req, server) = fixture(NativeProtocol::ChatCompletions, frames).await;
+    let result = collect(req).await;
+    assert!(result.iter().all(Result::is_ok));
+    let types = result
+        .iter()
+        .filter_map(|e| match e.as_ref().unwrap() {
+            NativeEvent::ItemAdded(i) => Some(format!("start:{}", i["type"].as_str().unwrap())),
+            NativeEvent::Item(i) => Some(format!("done:{}", i["type"].as_str().unwrap())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        types,
+        [
+            "start:reasoning",
+            "done:reasoning",
+            "start:message",
+            "done:message"
+        ]
+    );
+    assert!(matches!(
+        result.last().unwrap(),
+        Ok(NativeEvent::Completed {
+            input_tokens: 5,
+            cached_tokens: 3,
+            ..
+        })
+    ));
+    let (headers, body) = server.await.unwrap();
+    assert!(headers.starts_with("POST /v1/chat/completions "));
+    assert_eq!(body["messages"][0]["role"], "system");
+}
+
+#[tokio::test]
+async fn anthropic_native_http_retains_signature_and_cache_breakpoints() {
+    let frames = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"a1\",\"usage\":{\"input_tokens\":7,\"cache_read_input_tokens\":3}}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"plan\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"opaque\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"tool1\",\"name\":\"Read\",\"input\":{}}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"file_path\\\":\\\"a.txt\\\"}\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":9}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+    );
+    let (req, server) = fixture(NativeProtocol::AnthropicMessages, frames).await;
+    let result = collect(req).await;
+    assert!(result.iter().all(Result::is_ok));
+    assert!(result.iter().any(|e|matches!(e,Ok(NativeEvent::Item(i)) if i["type"]=="reasoning"&&i["encrypted_content"].as_str().unwrap().contains("opaque"))));
+    assert!(
+        result
+            .iter()
+            .any(|e| matches!(e,Ok(NativeEvent::Item(i)) if i["name"]=="Read"))
+    );
+    let (headers, body) = server.await.unwrap();
+    assert!(headers.starts_with("POST /v1/messages "));
+    assert!(headers.to_lowercase().contains("x-api-key: fixture-key"));
+    assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
+}
+
+#[tokio::test]
+async fn gemini_native_http_keeps_function_and_signature() {
+    let frames = "data: {\"responseId\":\"g1\",\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"Read\",\"args\":{\"file_path\":\"a.txt\"}},\"thoughtSignature\":\"opaque\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":6,\"candidatesTokenCount\":2}}\n\n";
+    let (req, server) = fixture(NativeProtocol::GeminiNative, frames).await;
+    let result = collect(req).await;
+    assert!(result.iter().all(Result::is_ok));
+    assert!(result.iter().any(|e|matches!(e,Ok(NativeEvent::Item(i)) if i["name"]=="Read"&&i["encrypted_content"].as_str().unwrap().contains("opaque"))));
+    let (headers, body) = server.await.unwrap();
+    assert!(headers.starts_with("POST /v1/models/fixture-model:streamGenerateContent?alt=sse "));
+    assert!(
+        headers
+            .to_lowercase()
+            .contains("x-goog-api-key: fixture-key")
+    );
+    assert!(body["tools"][0]["functionDeclarations"].is_array());
+}
+
+#[tokio::test]
+async fn truncated_stream_is_an_error_not_a_successful_turn() {
+    let (req, server) = fixture(
+        NativeProtocol::ChatCompletions,
+        "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n",
+    )
+    .await;
+    let result = collect(req).await;
+    assert!(result.last().unwrap().is_err());
+    assert!(
+        !result
+            .iter()
+            .any(|e| matches!(e, Ok(NativeEvent::Completed { .. })))
+    );
+    server.await.unwrap();
+}
