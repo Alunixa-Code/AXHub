@@ -76,6 +76,28 @@ patch('config/src/config_toml.rs',s=>once(s,'pub struct ConfigToml {','pub struc
 // Build the complete upstream CLI, including its native app-server subcommand.
 // Restore the previously generated standalone entry point, if present.
 writeChanged(path.join(base,'app-server/src/main.rs'),execFileSync('git',['-C',upstream,'show','HEAD:codex-rs/app-server/src/main.rs'],{encoding:'utf8'}));
+patch('app-server/Cargo.toml',s=>once(s,'[dependencies]','[dependencies]\naxhub-native = { path = "../axhub-native" }'));
+patch('app-server/src/main.rs',s=>once(
+  s,
+  'fn main() -> anyhow::Result<()> {',
+  `fn main() -> anyhow::Result<()> {
+    match (
+        std::env::var("AXHUB_CONTROL_URL").ok(),
+        std::env::var("AXHUB_CONTROL_TOKEN").ok(),
+    ) {
+        (Some(endpoint), Some(token)) => {
+            axhub_native::config::install_control_route(endpoint, token)
+                .map_err(anyhow::Error::msg)?;
+            // The route is consumed by this app-server process and never inherited by tools.
+            unsafe {
+                std::env::remove_var("AXHUB_CONTROL_URL");
+                std::env::remove_var("AXHUB_CONTROL_TOKEN");
+            }
+        }
+        (None, None) => {}
+        _ => return Err(anyhow::anyhow!("Incomplete AXHub control capability")),
+    }`,
+));
 fs.mkdirSync(path.join(root,'.build'),{recursive:true});
 fs.writeFileSync(path.join(root,'.build/backend-patches.json'),JSON.stringify({upstream:actual,changes},null,2));
 console.log(`Applied ${changes.length} source patches against ${actual}`);
