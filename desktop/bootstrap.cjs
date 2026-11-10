@@ -10,7 +10,9 @@ const childProcess = require('node:child_process');
 
 const home = process.env.AXHUB_HOME || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 const bin = path.join(process.resourcesPath, 'bin');
-const runtimeHome = path.join(app.getPath('appData'), 'AXHub');
+const runtimeHome = process.env.AXHUB_USER_DATA || path.join(app.getPath('appData'), 'AXHub');
+process.env.CODEX_ELECTRON_USER_DATA_PATH = runtimeHome;
+fs.mkdirSync(runtimeHome, { recursive: true });
 app.setName('AXHub');
 app.setPath('userData', runtimeHome);
 app.setPath('sessionData', path.join(runtimeHome, 'Chromium'));
@@ -32,8 +34,19 @@ let store, control, gateway, quitting = false;
 const backends = new Set();
 const originalSpawn = childProcess.spawn;
 childProcess.spawn = function (file, args, options) {
+  const ownBackend = typeof file === 'string' && path.resolve(file).toLowerCase() === path.resolve(process.env.CODEX_CLI_PATH).toLowerCase() && Array.isArray(args);
+  if (ownBackend) {
+    const env = { ...(options?.env ?? process.env), AXHUB_MODE:'1', CODEX_HOME:home, AXHUB_CONFIG:path.join(home, 'axhub.config.toml') };
+    if (control && args.includes('app-server')) {
+      env.AXHUB_CONTROL_URL = control.url;
+      env.AXHUB_CONTROL_TOKEN = control.token;
+    }
+    delete env.OPENAI_API_KEY;
+    delete env.CODEX_API_KEY;
+    options = { ...options, env };
+  }
   const child = originalSpawn.call(this, file, args, options);
-  if (typeof file === 'string' && path.resolve(file).toLowerCase() === path.resolve(process.env.CODEX_CLI_PATH).toLowerCase()) {
+  if (ownBackend && args.includes('app-server')) {
     backends.add(child);
     child.once('exit', () => { backends.delete(child); notify(); });
     child.once('error', () => { backends.delete(child); notify(); });
@@ -48,8 +61,10 @@ const notify = () => {
 const state = () => ({ ...store.state(), gateway: gateway.state(), gpu: app.getGPUFeatureStatus(), version: '0.1.0', backend: { path: process.env.CODEX_CLI_PATH, pids: [...backends].map(child => child.pid).filter(Boolean) } });
 
 function authorized(event) {
-  const url = event.senderFrame?.url ?? '';
-  return ['app:', 'file:'].some(prefix => url.startsWith(prefix)) && !event.sender.isDestroyed();
+  if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame.parent) return false;
+  let url;
+  try { url = new URL(event.senderFrame.url); } catch { return false; }
+  return url.protocol === 'app:' && ['-', ''].includes(url.hostname);
 }
 function installIPC() {
   ipcMain.handle('axhub:invoke', async (event, request) => {
@@ -105,29 +120,76 @@ async function start() {
   store = new HubStore(home, safeStorage);
   gateway = new EmbeddedGateway(store, bin, notify);
   control = await startControl(store);
-  process.env.AXHUB_CONTROL_URL = control.url;
-  process.env.AXHUB_CONTROL_TOKEN = control.token;
   disableTelemetryTraffic();
   installIPC();
   app.on('before-quit', event => {
     if (quitting) return;
     quitting = true; event.preventDefault();
-    for (const child of backends) { if (child.exitCode === null) child.kill(); }
-    Promise.allSettled([gateway.stop(), control.close()]).finally(() => app.quit());
+    Promise.allSettled([...backends].map(async child => {
+      if (child.exitCode !== null) return;
+      const exited = new Promise(resolve => child.once('exit', resolve));
+      if (child.stdin?.writable) child.stdin.end();
+      await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 1800))]);
+      if (child.exitCode === null) child.kill();
+    })).then(() => Promise.allSettled([gateway.stop(), control.close()])).finally(() => app.quit());
   });
   app.on('browser-window-created', (_event, window) => {
     window.on('page-title-updated', event => { event.preventDefault(); if (!window.isDestroyed()) window.setTitle('AXHub'); });
   });
   if (store.data.proxy.enabled) gateway.start().catch(() => notify());
-  if (process.argv.includes('--axhub-smoke-test')) {
-    const destination = process.env.AXHUB_SMOKE_REPORT;
-    if (destination) fs.writeFileSync(destination, JSON.stringify({ config: store.file, home, bin, gpu: app.getGPUFeatureStatus(), protocolCount: 4, kernelCount: 3, control: Boolean(control.url) }, null, 2));
-    setTimeout(() => app.quit(), 250);
+  const smoke = process.argv.includes('--axhub-smoke-test') && process.env.AXHUB_SMOKE_REPORT && process.env.AXHUB_HOME && process.env.AXHUB_USER_DATA;
+  require(`../${require('../package.json').axhubUpstreamMain}`);
+  if (smoke) await smokeDesktop(process.env.AXHUB_SMOKE_REPORT);
+}
+async function smokeDesktop(reportFile) {
+  const evidence = { config: store.file, home, bin, gpu: {}, ui: false, backend: [], gateway: false };
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  try {
+    const deadline = Date.now() + 35_000;
+    while (Date.now() < deadline) {
+      for (const window of BrowserWindow.getAllWindows()) {
+        const contents = window.webContents;
+        if (contents.isDestroyed() || !contents.getURL().startsWith('app://')) continue;
+        try {
+          const visible = await contents.executeJavaScript(`Boolean(window.axhubBridge && document.querySelector('#axhub-settings-mount button'))`);
+          if (visible && backends.size) {
+            evidence.ui = true;
+            evidence.url = contents.getURL();
+            evidence.backend = [...backends].map(child => child.pid).filter(Boolean);
+            await contents.executeJavaScript(`document.querySelector('#axhub-settings-mount button').click()`);
+            await wait(300);
+            evidence.settings = await contents.executeJavaScript(`Boolean(document.querySelector('.axhub-panel h1')?.textContent)`);
+            if (evidence.settings) {
+              const capture = await window.capturePage();
+              fs.writeFileSync(path.join(path.dirname(reportFile),'settings.png'),capture.toPNG());
+            }
+            break;
+          }
+        } catch { /* The renderer may still be navigating. */ }
+      }
+      if (evidence.ui && evidence.settings && evidence.backend.length) break;
+      await wait(400);
+    }
+    evidence.gpu = app.getGPUFeatureStatus();
+    const gatewayState = await gateway.start();
+    evidence.gateway = gatewayState.state === 'running';
+    evidence.gatewayPid = gatewayState.pid;
+    evidence.ok = Boolean(evidence.settings && evidence.ui && evidence.backend.length && evidence.gateway);
+    if (!evidence.ok) evidence.error = 'The packaged window, settings panel, backend or gateway was not ready';
+  } catch (error) {
+    evidence.ok = false;
+    evidence.error = error.message;
+  } finally {
+    fs.writeFileSync(reportFile, JSON.stringify(evidence,null,2)+'\n');
+    app.quit();
   }
-  require('../.vite/build/early-bootstrap.js');
 }
 start().catch(error => {
   // A concise local error dialog, never an upstream telemetry report.
-  dialog.showErrorBox('AXHub startup', error.message || 'Startup failed');
+  if (process.argv.includes('--axhub-smoke-test') && process.env.AXHUB_SMOKE_REPORT) {
+    fs.writeFileSync(process.env.AXHUB_SMOKE_REPORT,JSON.stringify({ok:false,error:error.message}));
+  } else {
+    dialog.showErrorBox('AXHub startup', error.message || 'Startup failed');
+  }
   app.exit(1);
 });

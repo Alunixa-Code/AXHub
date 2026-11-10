@@ -8,12 +8,15 @@ class EmbeddedGateway {
   state() { return { ...this.status, port: Number(this.store.data.proxy.port) || 8317 }; }
   async start() {
     if (this.child) return this.state();
-    const config = this.store.proxyConfig();
+    const config = this.store.gatewayProcessConfig();
     const binary = path.join(this.bin, process.platform === 'win32' ? 'CLIProxyAPI.exe' : 'CLIProxyAPI');
     if (!fs.existsSync(binary)) throw new Error('The bundled gateway binary is missing');
     this.status = { state: 'starting', pid: null, error: null };
     this.onChange();
-    const child = spawn(binary, ['-config', config.file], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'], cwd: path.dirname(config.file) });
+    const env = { ...process.env };
+    delete env.AXHUB_CONTROL_TOKEN;
+    delete env.AXHUB_CONTROL_URL;
+    const child = spawn(binary, ['-config', config.file, '-local-model'], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'], cwd: path.dirname(config.file), env });
     this.child = child;
     this.status.pid = child.pid;
     child.on('error', () => { this.status = { state: 'failed', pid: null, error: 'Gateway process could not start' }; if (this.child === child) this.child = null; this.onChange(); });

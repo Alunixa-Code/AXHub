@@ -1,7 +1,9 @@
 appId: org.axhub.desktop
 productName: AXHub
 asar: false
-compression: store
+electronVersion: 42.3.0
+executableName: AXHub
+compression: normal
 artifactName: AXHub-${version}-${os}-${arch}.${ext}
 directories:
   output: .artifacts/releases
@@ -10,12 +12,13 @@ win:
     - nsis
     - portable
   executableName: AXHub
-  publisherName: AXHub contributors
   signAndEditExecutable: false
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   perMachine: false
+  artifactName: AXHub-${version}-Setup-${arch}.${ext}
+  runAfterFinish: false
 portable:
   artifactName: AXHub-${version}-portable-${arch}.${ext}
 mac:

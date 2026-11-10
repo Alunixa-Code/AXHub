@@ -65,13 +65,13 @@ test('local control API is authenticated, origin-protected and no-store',async()
 test('embedded gateway config is loopback-only and maintains its generated client credential',()=>{
   const {store,cleanup}=setup();
   try {
-    const generated=store.proxyConfig();
-    const parsed=parseGatewayConfig(generated.content);
+    const generated=store.gatewayProcessConfig();
+    const parsed=parseGatewayConfig(fs.readFileSync(generated.file,'utf8'));
     assert.equal(parsed.server.host,'127.0.0.1');
     assert.equal(parsed.access['api-keys'][0],store.keys['proxy-client']);
     assert.equal(parsed.oauth['auth-dir'],path.join(store.home,'axhub-proxy','auth').replaceAll('\\','/'));
     assert.equal(parsed.observability.usage['usage-statistics-enabled'],false);
-    assert.throws(()=>store.proxyConfig(generated.content.replace('127.0.0.1','0.0.0.0')),/127\.0\.0\.1/);
-    assert.throws(()=>store.proxyConfig(`${generated.content}\nserver:\n  host: "127.0.0.1"\n`),/duplicate YAML keys/);
+    assert.throws(()=>store.proxyConfig('{"server":{"host":"0.0.0.0"}}'),/owned by AXHub/);
+    assert(!store.proxyConfig().content.includes(store.keys['proxy-client']));
   } finally {cleanup();}
 });

@@ -1,8 +1,11 @@
 import { localeFor, translator } from './i18n.js';
+import { activeLocalThread } from './thread-route.js';
+import { bindAfterHours } from './after-hours.js';
 
 const mountId='axhub-settings-mount';
 let open=()=>{}, close=()=>{};
 function currentLanguage(){return localeFor(document.documentElement?.lang||navigator.language||'en');}
+function threadId(){return activeLocalThread(document.documentElement.dataset.axhubThread,window.location);}
 function start(){
   if(!window.axhubBridge||document.getElementById(mountId)||!document.body)return false;
   const t=translator(currentLanguage());
@@ -13,6 +16,17 @@ function start(){
   button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Zm9 4.5v-2.2l-2.2-.5a7.2 7.2 0 0 0-.6-1.4l1.2-1.9-1.6-1.6-1.9 1.2a7.2 7.2 0 0 0-1.4-.6L14 3.9h-2.2l-.5 2.2a7.2 7.2 0 0 0-1.4.6L8 5.5 6.4 7.1l1.2 1.9a7.2 7.2 0 0 0-.6 1.4l-2.2.5v2.2l2.2.5a7.2 7.2 0 0 0 .6 1.4l-1.2 1.9L8 18.5l1.9-1.2a7.2 7.2 0 0 0 1.4.6l.5 2.2H14l.5-2.2a7.2 7.2 0 0 0 1.4-.6l1.9 1.2 1.6-1.6-1.2-1.9a7.2 7.2 0 0 0 .6-1.4l2.2-.5Z" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/></svg>';
   root.appendChild(button);document.body.appendChild(root);
   button.addEventListener('click',()=>open());
+  const binding=document.createElement('button');
+  binding.type='button';binding.className='axhub-thread-launch';root.prepend(binding);
+  binding.addEventListener('click',()=>open('models'));
+  const sync=()=>{
+    const label=translator(currentLanguage());
+    button.title=label('settings');button.setAttribute('aria-label',label('settings'));
+    binding.textContent=label('models');binding.hidden=!threadId();
+  };
+  const watch=new MutationObserver(sync);
+  watch.observe(document.documentElement,{attributes:true,attributeFilter:['lang','data-axhub-thread']});
+  window.addEventListener('popstate',sync);window.addEventListener('hashchange',sync);sync();
   window.axhubBridge.subscribe(()=>{const panel=document.querySelector('.axhub-panel[open]');if(panel)panel.dispatchEvent(new Event('axhub-refresh'));});
   return true;
 }
@@ -26,14 +40,15 @@ document.addEventListener('click',event=>{
   if(button){event.preventDefault();open();return;}
   if(event.target.closest?.('.axhub-close')||event.target.classList?.contains('axhub-backdrop'))close();
 });
-document.addEventListener('keydown',event=>{if(event.key==='Escape')close();});
+document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!document.querySelector('.axhub-after-hours[open]'))close();});
 
-open=async()=>{
+open=async(initialPage='providers')=>{
   if(document.querySelector('.axhub-panel[open]'))return;
+  const previousFocus=document.activeElement;
   const backdrop=document.createElement('div');backdrop.className='axhub-backdrop';
   const panel=document.createElement('section');panel.className='axhub-panel';panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-label','AXHub settings');panel.setAttribute('open','');
   backdrop.appendChild(panel);document.body.appendChild(backdrop);
-  let page='providers',state=null,locale=currentLanguage();
+  let page=initialPage,state=null,locale=currentLanguage();
   const tr=key=>translator(locale)(key);
   const text=(tag,value,cls)=>{const el=document.createElement(tag);if(value!=null)el.textContent=value;if(cls)el.className=cls;return el;};
   const field=(label,name,value='',type='text',placeholder='')=>{
@@ -64,7 +79,9 @@ open=async()=>{
     const language=document.createElement('label');language.className='axhub-language';language.appendChild(text('span','◉', 'axhub-nav-glyph'));language.appendChild(text('span',tr('followLanguage')));
     const chosen=select('','locale',[['en','English'],['zh-CN','简体中文'],['zh-TW','繁體中文'],['ja','日本語'],['ko','한국어'],['es','Español'],['fr','Français'],['de','Deutsch']],locale);
     const input=chosen.querySelector('select');input.addEventListener('change',()=>{locale=localeFor(input.value);draw();});language.appendChild(input);sidebar.appendChild(language);
-    sidebar.appendChild(text('div','BUILD  ·  01','axhub-build'));
+    const mark=text('div','AXHub  ·  0.1','axhub-build');
+    bindAfterHours(mark,panel);
+    sidebar.appendChild(mark);
   }
   function card(title,description){const result=document.createElement('div');result.className='axhub-title-block';result.appendChild(text('h1',title));result.appendChild(text('p',description));return result;}
   function toast(message){const item=text('div',message,'axhub-toast');panel.appendChild(item);setTimeout(()=>item.remove(),2200);}
@@ -74,19 +91,25 @@ open=async()=>{
   }
   function empty(message){content.appendChild(text('div',message,'axhub-empty'));}
   function providerForm(item=null){
+    content.querySelector('.axhub-form')?.remove();
+    content.querySelector('.axhub-edit-footer')?.remove();
     const p=item??{id:'',name:'',base_url:'https://api.example.com/v1',protocol:'responses'};
     const form=document.createElement('form');form.className='axhub-form';form.appendChild(field(tr('id'),'id',p.id));
     form.appendChild(field(tr('name'),'name',p.name));form.appendChild(field(tr('baseUrl'),'base_url',p.base_url));
     form.appendChild(select(tr('protocol'),'protocol',[
       ['responses','OpenAI Responses'],['chat_completions','Chat Completions'],['anthropic_messages','Anthropic Messages'],['gemini_native','Gemini Native'],
     ],p.protocol));
-    const api=field(tr('apiKey'),'api_key','','password',tr('keySaved'));form.appendChild(api);
-    const headers=field('Additional headers (JSON)','headers',JSON.stringify(p.headers??{},null,2),'textarea');form.appendChild(headers);
-    form.addEventListener('submit',async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(form));try{values.headers=JSON.parse(values.headers||'{}');await operation('save-provider',values);toast(tr('saved'));}catch(error){toast(error.message);}});
-    panel.appendChild(form);
-    const footer=text('div',null,'axhub-form-footer');footer.appendChild(action(tr('save'),()=>form.requestSubmit(),'primary'));footer.appendChild(action(tr('cancel'),()=>draw(),'quiet'));panel.appendChild(footer);
+    const api=field(tr('apiKey'),'api_key','','password',p.has_key?tr('keySaved'):'');form.appendChild(api);
+    const headers=field(tr('headers'),'headers',JSON.stringify(p.headers??{},null,2),'textarea');form.appendChild(headers);
+    form.addEventListener('submit',async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(form));try{values.headers=JSON.parse(values.headers||'{}');if(await operation('save-provider',values))toast(tr('saved'));}catch(error){toast(error.message);}});
+    content.appendChild(form);
+    const footer=text('div',null,'axhub-form-footer axhub-edit-footer');footer.appendChild(action(tr('save'),()=>form.requestSubmit(),'primary'));footer.appendChild(action(tr('cancel'),()=>draw(),'quiet'));content.appendChild(footer);
+    form.elements.id.readOnly=Boolean(item);
+    form.querySelector('input:not([readonly])')?.focus();
   }
   function modelForm(item=null){
+    content.querySelector('.axhub-form')?.remove();
+    content.querySelector('.axhub-edit-footer')?.remove();
     const m=item??{id:'',name:'',provider_id:state.providers[0]?.id??'',model:'',kernel:'codex',max_output_tokens:8192};
     const form=document.createElement('form');form.className='axhub-form';
     form.appendChild(field(tr('id'),'id',m.id));form.appendChild(field(tr('name'),'name',m.name));form.appendChild(field(tr('upstreamModel'),'model',m.model));
@@ -98,17 +121,37 @@ open=async()=>{
     form.appendChild(field(tr('customPrompt'),'custom_prompt',m.custom_prompt??'','textarea'));
     const checkbox=field(tr('makeDefault'),'default');checkbox.querySelector('input').type='checkbox';checkbox.querySelector('input').checked=state.default_model===m.id||!state.default_model;
     form.appendChild(checkbox);
-    form.addEventListener('submit',async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(form));values.default=form.querySelector('[name=default]').checked;await operation('save-model',values);toast(tr('saved'));});
-    panel.appendChild(form);const footer=text('div',null,'axhub-form-footer');footer.appendChild(action(tr('save'),()=>form.requestSubmit(),'primary'));footer.appendChild(action(tr('cancel'),()=>draw(),'quiet'));panel.appendChild(footer);
+    form.addEventListener('submit',async event=>{event.preventDefault();const values=Object.fromEntries(new FormData(form));values.default=form.querySelector('[name=default]').checked;if(await operation('save-model',values))toast(tr('saved'));});
+    content.appendChild(form);const footer=text('div',null,'axhub-form-footer axhub-edit-footer');footer.appendChild(action(tr('save'),()=>form.requestSubmit(),'primary'));footer.appendChild(action(tr('cancel'),()=>draw(),'quiet'));content.appendChild(footer);
+    form.elements.id.readOnly=Boolean(item);
+    form.querySelector('input:not([readonly])')?.focus();
   }
   function renderProviders(){
     content.appendChild(card(tr('providersTitle'),tr('providersSub')));
     const heading=text('div',null,'axhub-section-heading');heading.appendChild(text('span',tr('providers'),'axhub-eyebrow'));heading.appendChild(action(tr('addProvider'),()=>providerForm(),'primary small'));content.appendChild(heading);
     if(!state.providers.length)return empty(tr('noProviders'));
-    for(const provider of state.providers){const row=text('div',null,'axhub-row');const marker=text('span','●','axhub-status-dot');const details=text('div',null,'axhub-row-main');details.appendChild(text('strong',provider.name));details.appendChild(text('small',`${provider.protocol.replaceAll('_',' ')}   ·   ${provider.base_url}`));const key=text('span',provider.has_key?'KEY  ·  SAVED':'NO KEY',`axhub-key-status${provider.has_key?' saved':''}`);const actions=text('div',null,'axhub-row-actions');actions.appendChild(action(tr('edit'),()=>providerForm(provider),'quiet small'));actions.appendChild(action(tr('remove'),async()=>{if(confirm(tr('deleteConfirm'))){await operation('remove-provider',{id:provider.id});}},'quiet small'));row.append(marker,details,key,actions);content.appendChild(row);}
+    for(const provider of state.providers){const row=text('div',null,'axhub-row');const marker=text('span','●','axhub-status-dot');const details=text('div',null,'axhub-row-main');details.appendChild(text('strong',provider.name));details.appendChild(text('small',`${provider.protocol.replaceAll('_',' ')}   ·   ${provider.base_url}`));const key=text('span',provider.has_key?tr('keySaved'):tr('noKey'),`axhub-key-status${provider.has_key?' saved':''}`);const actions=text('div',null,'axhub-row-actions');actions.appendChild(action(tr('edit'),()=>providerForm(provider),'quiet small'));actions.appendChild(action(tr('remove'),async()=>{if(confirm(tr('deleteConfirm'))){await operation('remove-provider',{id:provider.id});}},'quiet small'));row.append(marker,details,key,actions);content.appendChild(row);}
   }
   function renderModels(){
     content.appendChild(card(tr('modelsTitle'),tr('modelsSub')));
+    const active=threadId();
+    if(active&&state.models.length){
+      const settings=text('section',null,'axhub-binding');
+      settings.appendChild(text('h2',tr('currentSession')));
+      const row=text('div',null,'axhub-binding-fields');
+      const selected=state.sessions?.[active];
+      const model=select(tr('selectModel'),'session_model',[['',tr('defaultBinding')],...state.models.map(m=>[m.id,m.name])],selected?.model_id??'');
+      const kernel=select(tr('kernel'),'session_kernel',[['',tr('modelDefault')],['codex','Codex'],['claude','Claude-compatible'],['dsh','DSH Minimal'],['custom','Custom']],selected?.kernel??'');
+      const modelInput=model.querySelector('select');
+      const kernelInput=kernel.querySelector('select');
+      kernelInput.disabled=!modelInput.value;
+      modelInput.addEventListener('change',()=>{kernelInput.value='';kernelInput.disabled=!modelInput.value;});
+      row.append(model,kernel,action(tr('save'),async()=>{
+        if(await operation('select',{thread_id:active,model_id:modelInput.value||null,kernel:kernelInput.value||null}))toast(tr('nextTurn'));
+      },'primary'));
+      settings.append(row,text('p',tr('nextTurn'),'axhub-hint'));
+      content.appendChild(settings);
+    }
     const heading=text('div',null,'axhub-section-heading');heading.appendChild(text('span',tr('models'),'axhub-eyebrow'));heading.appendChild(action(tr('addModel'),()=>{if(!state.providers.length){page='providers';draw();return;}modelForm();},'primary small'));content.appendChild(heading);
     if(!state.models.length)return empty(tr('noModels'));
     for(const model of state.models){const row=text('div',null,'axhub-row');row.appendChild(text('span',model.id===state.default_model?'✳':'◇','axhub-model-mark'));const details=text('div',null,'axhub-row-main');details.appendChild(text('strong',model.name));details.appendChild(text('small',`${model.model}   ·   ${model.kernel}   ·   ${state.providers.find(p=>p.id===model.provider_id)?.name??model.provider_id}`));const actions=text('div',null,'axhub-row-actions');actions.appendChild(action(tr('edit'),()=>modelForm(model),'quiet small'));actions.appendChild(action(tr('remove'),async()=>{if(confirm(tr('deleteConfirm')))await operation('remove-model',{id:model.id});},'quiet small'));row.append(details,actions);content.appendChild(row);}
@@ -116,19 +159,19 @@ open=async()=>{
   function renderInstructions(){
     content.appendChild(card(tr('instructionsTitle'),tr('instructionsSub')));
     const scope=select(tr('scope'),'scope',[['global',tr('global')],['codex','Codex'],['claude','Claude-compatible'],['dsh','DSH Minimal'],['custom','Custom']], 'global');content.appendChild(scope);
-    const editor=field('Markdown','content','','textarea');editor.classList.add('axhub-instructions-editor');content.appendChild(editor);
+    const editor=field(tr('markdown'),'content','','textarea');editor.classList.add('axhub-instructions-editor');content.appendChild(editor);
     async function load(){const result=await window.axhubBridge.invoke('read-instructions',{scope:scope.querySelector('select').value});editor.querySelector('textarea').value=result.content;}
     scope.querySelector('select').addEventListener('change',load);load();
-    const save=action(tr('save'),async()=>{await operation('save-instructions',{scope:scope.querySelector('select').value,content:editor.querySelector('textarea').value});toast(tr('saved'));},'primary');
+    const save=action(tr('save'),async()=>{if(await operation('save-instructions',{scope:scope.querySelector('select').value,content:editor.querySelector('textarea').value}))toast(tr('saved'));},'primary');
     content.appendChild(save);content.appendChild(text('p',tr('nextTurn'),'axhub-hint'));
   }
   async function renderRuntime(){
     content.appendChild(card(tr('runtimeTitle'),tr('runtimeSub')));
     const cards=[
-      ['⌘',tr('backend'),state.backend?.path??'codex.exe','Bundled'],
+      ['⌘',tr('backend'),state.backend?.path??'codex',tr('bundled')],
       ['◷',tr('sharedHistory'),state.home,'~/.codex/sessions'],
-      ['◈',tr('isolatedConfig'),state.config_file,'AXHub only'],
-      ['◉',tr('acceleration'),state.gpu?.gpu_compositing??'unknown','Electron'],
+      ['◈',tr('isolatedConfig'),state.config_file,tr('axhubOnly')],
+      ['◉',tr('acceleration'),state.gpu?.gpu_compositing??tr('offline'),'Electron'],
     ];
     const grid=text('div',null,'axhub-runtime-grid');
     for(const [symbol,title,detail,tag]of cards){const card=text('article',null,'axhub-runtime-card');card.append(text('span',symbol,'axhub-runtime-symbol'),text('small',title),text('strong',detail),text('span',tag,'axhub-runtime-tag'));grid.appendChild(card);}
@@ -143,17 +186,31 @@ open=async()=>{
     content.appendChild(buttons);
     const help=text('p',`AXHub ${state.version}    ·    ${tr('project')}    ·    ${state.home}`,'axhub-hint');content.appendChild(help);
   }
+  let drawVersion=0;
   async function draw(){
     if(!panel.isConnected)return;
+    const revision=++drawVersion;
     panel.dir=document.documentElement.dir==='rtl'?'rtl':'ltr';
+    panel.setAttribute('aria-label',tr('settings'));
+    closeButton.setAttribute('aria-label',tr('close'));
+    brandCopy.querySelector('small').textContent=tr('settings');
     drawNav();content.replaceChildren();
-    state=await window.axhubBridge.invoke('state');
+    try {state=await window.axhubBridge.invoke('state');} catch (error){toast(error.message);return;}
+    if(revision!==drawVersion||!panel.isConnected)return;
     ({providers:renderProviders,models:renderModels,instructions:renderInstructions,runtime:renderRuntime}[page]??renderProviders)();
     const main=panel.querySelector('.axhub-content');main.setAttribute('aria-busy','false');
   }
-  const languageObserver=new MutationObserver(()=>{const next=currentLanguage();if(next!==locale){locale=next;draw();}});
-  languageObserver.observe(document.documentElement,{attributes:true,attributeFilter:['lang','dir']});
+  const languageObserver=new MutationObserver(()=>{locale=currentLanguage();draw();});
+  languageObserver.observe(document.documentElement,{attributes:true,attributeFilter:['lang','dir','data-axhub-thread']});
   panel.addEventListener('axhub-refresh',()=>draw());
-  close=()=>{languageObserver.disconnect();backdrop.remove();document.getElementById(mountId)?.querySelector('button')?.focus();};
+  panel.addEventListener('keydown',event=>{
+    if(event.key!=='Tab'||panel.querySelector('dialog[open]'))return;
+    const controls=[...panel.querySelectorAll('button,input,select,textarea')].filter(el=>!el.disabled&&!el.hidden&&el.getClientRects().length);
+    const first=controls[0],last=controls.at(-1);
+    if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
+    if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
+  });
+  close=()=>{languageObserver.disconnect();backdrop.remove();previousFocus?.focus();};
   await draw();
+  closeButton.focus();
 };

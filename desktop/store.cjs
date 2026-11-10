@@ -34,57 +34,10 @@ function atomicWrite(file, data) {
     if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
   }
 }
-function parseYamlScalar(raw) {
-  const value = raw.trim();
-  if (value === 'true') return true;
-  if (value === 'false') return false;
-  if (/^-?\d+$/.test(value)) return Number(value);
-  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) return value.slice(1, -1);
-  if (value.startsWith('[') && value.endsWith(']')) return value.slice(1, -1).split(',').map(item => item.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
-  return value.replace(/\s+#.*$/, '').trim();
-}
 function parseGatewayConfig(content) {
-  const lines = content.split(/\r?\n/);
-  const values = {};
-  const seen = new Set();
-  let section = '';
-  for (const line of lines) {
-    if (!line.trim() || line.trim().startsWith('#')) continue;
-    const match = /^(\s*)([A-Za-z0-9_-]+):(?:\s*(.*))?$/.exec(line);
-    if (!match) continue;
-    const indent = match[1].length;
-    const key = match[2];
-    const raw = match[3] ?? '';
-    if (indent === 0) {
-      if (seen.has(key)) throw new Error(`duplicate YAML keys: ${key}`);
-      seen.add(key); section = key;
-      if (raw) values[key] = parseYamlScalar(raw);
-      else values[key] = {};
-    } else if (indent <= 2 && section) {
-      const full = `${section}.${key}`;
-      if (seen.has(full)) throw new Error(`duplicate YAML keys: ${full}`);
-      seen.add(full);
-      values[section] ??= {};
-      values[section][key] = raw ? parseYamlScalar(raw) : {};
-    } else if (indent <= 4 && section && typeof values[section] === 'object') {
-      const parent = Object.keys(values[section]).at(-1);
-      const full = `${section}.${parent}.${key}`;
-      if (seen.has(full)) throw new Error(`duplicate YAML keys: ${full}`);
-      seen.add(full);
-      values[section][parent] ??= {};
-      values[section][parent][key] = parseYamlScalar(raw);
-    }
-  }
-  const apiKeys = [];
-  let inAccess = false;
-  for (const line of lines) {
-    if (/^access:\s*$/.test(line)) { inAccess = true; continue; }
-    if (inAccess && /^\S/.test(line)) inAccess = false;
-    if (inAccess && /^\s+-\s+/.test(line)) apiKeys.push(parseYamlScalar(line.replace(/^\s+-\s+/, '')));
-  }
-  values.access ??= {};
-  values.access['api-keys'] = apiKeys;
-  return values;
+  const value = JSON.parse(content);
+  check(value && typeof value === 'object' && !Array.isArray(value), 'Expected a gateway configuration object');
+  return value;
 }
 
 class HubStore {
@@ -94,8 +47,8 @@ class HubStore {
     this.vaultFile = path.join(home, 'axhub.credentials.bin');
     this.encryption = encryption;
     this.document = fs.existsSync(this.file) ? parse(fs.readFileSync(this.file, 'utf8')) : {
-      model: 'axhub/setup', model_provider: 'axhub',
-      approval_policy: 'never', sandbox_mode: 'danger-full-access',
+      model: 'axhub-setup', model_provider: 'axhub',
+      approval_policy: 'on-request', sandbox_mode: 'workspace-write',
       model_providers: { axhub: { name: 'AXHub', base_url: 'http://127.0.0.1:1/v1', wire_api: 'responses', requires_openai_auth: false, supports_websockets: false } },
       analytics: { enabled: false },
       feedback: { enabled: false },
@@ -108,11 +61,7 @@ class HubStore {
     this.catalogFile=path.join(home,'axhub.models.json');
     const templatePath=process.env.AXHUB_MODEL_TEMPLATE||path.join(__dirname,'model-template.json');
     this.modelTemplate=JSON.parse(fs.readFileSync(templatePath,'utf8')).models[0];
-    this.document.model_provider='axhub';
-    this.document.model_catalog_json=this.catalogFile;
-    this.document.model_providers??={};
-    this.document.model_providers.axhub={name:'AXHub',base_url:'https://127.0.0.1.invalid/v1',wire_api:'responses',requires_openai_auth:false,supports_websockets:false,env_key:'AXHUB_IN_PROCESS_ROUTING'};
-    if (!fs.existsSync(this.file)) this.save();
+    this.save();
   }
   loadVault() {
     if (!fs.existsSync(this.vaultFile)) return {};
@@ -125,36 +74,46 @@ class HubStore {
     atomicWrite(this.vaultFile, this.encryption.encryptString(JSON.stringify(this.keys)));
   }
   save() {
+    if (fs.existsSync(this.file)) this.document = parse(fs.readFileSync(this.file, 'utf8'));
+    this.document.axhub = this.data;
     this.document.analytics = { enabled: false };
     this.document.feedback = { enabled: false };
+    this.document.cli_auth_credentials_store = 'ephemeral';
+    this.document.shell_environment_policy ??= {};
+    this.document.shell_environment_policy.exclude = [...new Set([...(this.document.shell_environment_policy.exclude ?? []),'AXHUB_CONTROL_*'])];
+    this.document.model_provider = 'axhub';
+    this.document.model_catalog_json = this.catalogFile;
+    this.document.model_providers ??= {};
+    this.document.model_providers.axhub = {
+      name:'AXHub',base_url:'http://127.0.0.1:1/v1',wire_api:'responses',
+      requires_openai_auth:false,supports_websockets:false,
+    };
     this.writeCatalog();
     atomicWrite(this.file, stringify(this.document));
   }
   writeCatalog(){
-    if(this.data.models.length===0){if(fs.existsSync(this.catalogFile))fs.unlinkSync(this.catalogFile);return;}
-    const catalog={models:this.data.models.map((configured,index)=>{
+    const models=this.data.models.length ? this.data.models : [{ id:'axhub-setup', name:'AXHub', provider_id:'', kernel:'codex' }];
+    const catalog={models:models.map((configured,index)=>{
       const model=structuredClone(this.modelTemplate);
       model.slug=configured.id;
       model.display_name=configured.name;
       model.description=`${configured.name} · ${this.data.providers.find(p=>p.id===configured.provider_id)?.name??configured.provider_id}`;
       model.tool_mode='direct';
+      model.use_responses_lite=false;
       model.multi_agent_version=null;
       model.context_window=model.context_window||200000;
       model.max_context_window=model.max_context_window||model.context_window;
       model.supported_in_api=true;
       model.visibility='list';
       model.priority=this.data.models.length-index;
-      model.is_default=configured.id===this.data.default_model;
+      model.is_default=configured.id===(this.data.default_model||'axhub-setup');
       if(configured.reasoning_effort)model.default_reasoning_level=configured.reasoning_effort;
       model.supported_reasoning_levels=model.supported_reasoning_levels.filter(e=>e.effort!=='ultra');
       return model;
     })};
     atomicWrite(this.catalogFile,JSON.stringify(catalog,null,2)+'\n');
     const model=this.data.models.find(m=>m.id===this.data.default_model);
-    this.document.model=model?.id??this.data.models[0]?.id??'';
-    const provider=this.data.providers.find(p=>p.id===model?.provider_id);
-    this.document.model_providers.axhub.base_url=provider?.base_url??'https://127.0.0.1.invalid/v1';
-    this.document.model_providers.axhub.name=provider?.name??'AXHub';
+    this.document.model=model?.id??models[0].id;
   }
   state() {
     return {
@@ -226,6 +185,10 @@ class HubStore {
   select(input) {
     const thread = text(input.thread_id ?? '', 'thread', 128);
     check(thread === '' || /^[a-fA-F0-9-]{32,64}$/.test(thread), 'Invalid thread ID');
+    if (thread && input.model_id == null) {
+      delete this.data.sessions[thread];
+      this.save(); return this.state();
+    }
     check(this.data.models.some(m => m.id === input.model_id), 'Choose a configured model');
     check(input.kernel == null || KERNELS.includes(input.kernel), 'Unknown kernel');
     if (thread) this.data.sessions[thread] = { model_id: input.model_id, ...(input.kernel ? { kernel: input.kernel } : {}) };
@@ -243,7 +206,7 @@ class HubStore {
   }
   runtime(thread, requestedModel) {
     const selection = this.data.sessions[thread];
-    const selected = this.data.models.some(m => m.id === requestedModel || m.model === requestedModel) ? requestedModel : (selection?.model_id || this.data.default_model);
+    const selected = selection?.model_id || (this.data.models.some(m => m.id === requestedModel || m.model === requestedModel) ? requestedModel : this.data.default_model);
     const model = this.data.models.find(m => m.id === selected || m.model === selected);
     check(model, 'Add a provider and model in AXHub settings');
     const provider = this.data.providers.find(p => p.id === model.provider_id);
@@ -252,25 +215,34 @@ class HubStore {
     return { provider, model: { ...model, kernel }, api_key: this.keys[provider.id] ?? '', instructions: `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
   }
   proxyConfig(content) {
-    const file = path.join(this.home, 'axhub-proxy', 'config.yaml');
+    const file = path.join(this.home, 'axhub-proxy', 'settings.json');
     if (content !== undefined) {
       check(typeof content === 'string' && Buffer.byteLength(content) <= 512000, 'Proxy configuration is too large');
       const parsed = parseGatewayConfig(content);
-      check(parsed?.server?.host === '127.0.0.1', 'The embedded gateway must bind to 127.0.0.1');
-      check(parsed.server.port === (Number(this.data.proxy.port) || 8317), 'The gateway port must match the AXHub port');
-      check(parsed?.server?.discovery?.enabled !== true, 'Local-network discovery must remain disabled');
-      check(parsed?.management?.['allow-remote'] !== true, 'Remote management must remain disabled');
-      check(parsed?.['access']?.['api-keys']?.includes(this.keys['proxy-client']), 'The local gateway credential is required');
-      atomicWrite(file, content);
+      const managed = ['host','port','server','access','remote-management','management','auth-dir','home','observability'];
+      check(managed.every(key => !Object.hasOwn(parsed, key)), 'Listener, discovery, client authentication and management are owned by AXHub');
+      atomicWrite(file, JSON.stringify(parsed, null, 2) + '\n');
     }
-    if (!fs.existsSync(file)) {
+    if (!fs.existsSync(file)) atomicWrite(file, JSON.stringify({ 'config-version': 8, routing: { strategy:'round-robin' } }, null, 2) + '\n');
+    return { file, content: fs.readFileSync(file, 'utf8') };
+  }
+  gatewayProcessConfig() {
+    const file = path.join(this.home, 'axhub-proxy', 'config.yaml');
+    if (!this.keys['proxy-client']) {
       this.keys['proxy-client'] ??= crypto.randomBytes(24).toString('hex');
       this.saveVault();
-      const auth = path.join(this.home, 'axhub-proxy', 'auth').replace(/\\/g, '/');
-      const yaml = `config-version: 8\nserver:\n  host: "127.0.0.1"\n  port: ${Number(this.data.proxy.port) || 8317}\n  discovery:\n    enabled: false\nmanagement:\n  allow-remote: false\n  secret-key: ""\n  disable-control-panel: true\noauth:\n  auth-dir: ${JSON.stringify(auth)}\naccess:\n  api-keys:\n    - ${JSON.stringify(this.keys['proxy-client'])}\nobservability:\n  logs:\n    logging-to-file: false\n    request-log: false\n  usage:\n    usage-statistics-enabled: false\n`;
-      atomicWrite(file, yaml);
     }
-    return { file, content: fs.readFileSync(file, 'utf8') };
+    const config=parseGatewayConfig(this.proxyConfig().content);
+    for (const key of ['host','port','remote-management','auth-dir','home','logging-to-file','request-log','usage-statistics-enabled','debug','pprof']) delete config[key];
+    config['config-version']=8;
+    config.server={host:'127.0.0.1',port:Number(this.data.proxy.port)||8317,discovery:{enabled:false}};
+    config.management={'allow-remote':false,'secret-key':'','disable-control-panel':true};
+    config.oauth={...config.oauth,'auth-dir':path.join(this.home,'axhub-proxy','auth').replaceAll('\\','/')};
+    config.access={'api-keys':[this.keys['proxy-client']]};
+    config.observability={logs:{'logging-to-file':false,'request-log':false},usage:{'usage-statistics-enabled':false}};
+    // JSON is accepted by the gateway's YAML parser; serialization avoids ambiguous scalar syntax.
+    atomicWrite(file,JSON.stringify(config,null,2)+'\n');
+    return { file };
   }
 }
 module.exports = { HubStore, PROTOCOLS, KERNELS, atomicWrite, endpoint, parseGatewayConfig };

@@ -2,7 +2,7 @@
   "codex": { "repo": "https://github.com/openai/codex", "commit": "37103d7f01e82162472c6fba7b4088d5a1303321" },
   "codexForkReference": { "repo": "https://github.com/Haleclipse/codex", "commit": "50e098e10bca24d9495fede97693de702dd32322" },
   "proxy": { "repo": "https://github.com/router-for-me/CLIProxyAPI", "commit": "d1ea84f4b338f553d2818091ec9425a4ff742c78" },
-  "desktop": { "version": "26.1002.52244", "electron": "42.3.0", "source": "local installed app, copied without modifying installation" },
+  "desktop": { "version": "26.1002.52244", "electron": "42.3.0", "windowsX64Sha256": "76fe7078248c00e4e03dd2177a4275ec9ce158a9dd43452a4f0427d39a4ed012", "source": "local installed app, copied without modifying installation" },
   "references": {
     "rebuild": "a899ae46dd608826bdc9647fb488615c47168428",
     "reload": "f3ccd3174d2d74cba91345171a0b0ea5ffd48b5f",

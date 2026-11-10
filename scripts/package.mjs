@@ -1,65 +1,187 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-const require=createRequire(import.meta.url);
-const {flipFuses,FuseV1Options,FuseVersion}=require('@electron/fuses');
-const builder=require('electron-builder');
-const root=path.resolve(import.meta.dirname,'..');
-const readJson=file=>JSON.parse(fs.readFileSync(file,'utf8'));
-const hash=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const provenance=readJson(path.join(root,'.build/upstream/provenance.json'));
-const source=provenance.source;
-const patched=path.join(root,'.build/AXHub-patched.app.asar');
-const backend=path.join(root,'.build/bin/codex.exe');
-const proxy=path.join(root,'.build/bin/CLIProxyAPI.exe');
-for(const file of [patched,backend,proxy])if(!fs.existsSync(file))throw new Error(`Missing build input: ${file}`);
-if(process.platform!=='win32')throw new Error('The current build host is not Windows; provide platform-specific upstream runtime inputs for macOS/Linux packaging');
-const stage=path.join(root,'.artifacts/stage/win32-x64');
-fs.rmSync(stage,{recursive:true,force:true});
-fs.cpSync(source,stage,{recursive:true});
-const resources=path.join(stage,'resources');
-fs.copyFileSync(patched,path.join(resources,'app.asar'));
-const binDir=path.join(resources,'bin');
-fs.rmSync(binDir,{recursive:true,force:true});fs.mkdirSync(binDir,{recursive:true});
-fs.copyFileSync(backend,path.join(binDir,'codex.exe'));
-fs.copyFileSync(proxy,path.join(binDir,'CLIProxyAPI.exe'));
-const appIni=path.join(resources,'owl-app.ini');
-if(fs.existsSync(appIni))fs.writeFileSync(appIni,'[Owl]\nUserDataDirectoryName=AXHub\nAppVersion=0.1.0\n');
-const owlJson=path.join(resources,'owl-electron-app.json');
-if(fs.existsSync(owlJson))fs.writeFileSync(owlJson,JSON.stringify({packagedFrom:'AXHub',runtimeArchiveSha:hash(path.join(resources,'app.asar')),runtimeName:'owl'},null,2)+'\n');
-const originalExe=path.join(stage,'ChatGPT.exe');
-const executable=path.join(stage,'AXHub.exe');
-if(fs.existsSync(originalExe)){fs.renameSync(originalExe,executable);}
-if(!fs.existsSync(executable))throw new Error('Upstream Electron executable was not found');
-await flipFuses(executable,{
-  version:FuseVersion.V1,
-  [FuseV1Options.RunAsNode]:false,
-  [FuseV1Options.EnableCookieEncryption]:false,
-  [FuseV1Options.EnableNodeOptionsEnvironmentVariable]:true,
-  [FuseV1Options.EnableNodeCliInspectArguments]:true,
-  [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]:false,
-  [FuseV1Options.OnlyLoadAppFromAsar]:false,
-});
-const report={source,sourceArchiveSha256:provenance.archiveSha256,patchedArchiveSha256:hash(path.join(resources,'app.asar')),backendSha256:hash(backend),proxySha256:hash(proxy),stage,executable};
-fs.mkdirSync(path.join(root,'.artifacts'),{recursive:true});
-fs.writeFileSync(path.join(root,'.artifacts/stage-manifest.json'),JSON.stringify(report,null,2));
-const config=readJson(path.join(root,'package.json'));
-const artifacts=await builder.build({
-  prepackaged:stage,
-  config:{
-    appId:'org.axhub.desktop',
-    productName:'AXHub',
-    version:config.version,
-    executableName:'AXHub',
-    directories:{output:path.join(root,'.artifacts/releases')},
-    asar:false,
-    compression:'store',
-    win:{target:[{target:'nsis',arch:['x64']},{target:'portable',arch:['x64']}],signAndEditExecutable:false,publisherName:'AXHub contributors'},
-    nsis:{oneClick:false,allowToChangeInstallationDirectory:true,perMachine:false},
-    portable:{artifactName:'AXHub-${version}-portable-${arch}.${ext}'},
-    publish:null,
-  },
-});
-console.log(JSON.stringify({report,artifacts},null,2));
+import { pipeline } from 'node:stream/promises';
+import * as asar from '@electron/asar';
+
+const require = createRequire(import.meta.url);
+const { flipFuses, getCurrentFuseWire, FuseV1Options, FuseVersion } = require('@electron/fuses');
+const root = path.resolve(import.meta.dirname, '..');
+const artifactsDir = path.join(root, '.artifacts');
+const manifestFile = path.join(artifactsDir, 'stage-manifest.json');
+const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const meta = readJson(path.join(root, 'package.json'));
+const { platform, arch } = process;
+const suffix = platform === 'win32' ? '.exe' : '';
+const stageOnly = process.argv.includes('--stage-only');
+const useStage = process.argv.includes('--use-stage');
+if (!['win32', 'darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch)) {
+  throw new Error(`Unsupported desktop host ${platform}/${arch}`);
+}
+
+async function sha256(file) {
+  const digest = createHash('sha256');
+  await pipeline(fs.createReadStream(file), digest);
+  return digest.digest('hex');
+}
+
+function verifyNative(file) {
+  if (!fs.statSync(file).isFile()) throw new Error(`Expected native file: ${file}`);
+  const fd = fs.openSync(file, 'r');
+  const header = Buffer.alloc(4096);
+  let count;
+  try { count = fs.readSync(fd, header, 0, header.length, 0); }
+  finally { fs.closeSync(fd); }
+  if (platform === 'win32') {
+    const pe = header.readUInt32LE(0x3c);
+    const machine = arch === 'arm64' ? 0xaa64 : 0x8664;
+    if (header.toString('ascii', 0, 2) !== 'MZ' || pe + 6 > count || header.readUInt32LE(pe) !== 0x4550 || header.readUInt16LE(pe + 4) !== machine) {
+      throw new Error(`Not a ${arch} Windows PE: ${file}`);
+    }
+  } else if (platform === 'linux') {
+    const machine = arch === 'arm64' ? 183 : 62;
+    if (header.readUInt32BE(0) !== 0x7f454c46 || header[4] !== 2 || header[5] !== 1 || header.readUInt16LE(18) !== machine) {
+      throw new Error(`Not a ${arch} Linux ELF: ${file}`);
+    }
+  } else {
+    const slices = execFileSync('/usr/bin/lipo', ['-archs', file], { encoding: 'utf8' }).trim().split(/\s+/);
+    if (!slices.includes(arch === 'arm64' ? 'arm64' : 'x86_64')) throw new Error(`Mach-O lacks the ${arch} slice: ${file}`);
+  }
+}
+
+function changeMacMetadata(bundle) {
+  const plist = path.join(bundle, 'Contents/Info.plist');
+  for (const [key, value] of Object.entries({
+    CFBundleIdentifier: 'org.axhub.desktop',
+    CFBundleName: 'AXHub',
+    CFBundleDisplayName: 'AXHub',
+    CFBundleShortVersionString: meta.version,
+    CFBundleVersion: meta.version,
+  })) {
+    execFileSync('/usr/bin/plutil', ['-replace', key, '-string', value, plist]);
+  }
+  const file = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', plist], { encoding: 'utf8' }).trim();
+  if (path.basename(file) !== file) throw new Error('Invalid CFBundleExecutable');
+  return path.join(bundle, 'Contents/MacOS', file);
+}
+
+async function stageApp() {
+  const provenance = readJson(path.join(root, '.build/upstream/provenance.json'));
+  const patches = readJson(path.join(root, '.build/desktop-patches.json'));
+  const source = fs.realpathSync(provenance.source);
+  const archive = path.join(source, platform === 'darwin' ? 'Contents/Resources/app.asar' : 'resources/app.asar');
+  const originalHash = await sha256(archive);
+  if (originalHash !== provenance.archiveSha256 || originalHash !== patches.sourceArchiveSha256) {
+    throw new Error('The source application changed after inspection; rerun preparation and patching');
+  }
+  const patched = patches.output;
+  const patchedHash = await sha256(patched);
+  if (patchedHash !== patches.patchedArchiveSha256) throw new Error('Patched ASAR checksum mismatch');
+  const packageJson = JSON.parse(asar.extractFile(patched, 'package.json'));
+  if (packageJson.version !== meta.version || packageJson.main !== 'desktop/bootstrap.cjs') throw new Error('Patched ASAR does not match the packaging version');
+
+  const backend = path.join(root, '.build/bin', `codex${suffix}`);
+  const proxy = path.join(root, '.build/bin', `CLIProxyAPI${suffix}`);
+  verifyNative(backend);
+  verifyNative(proxy);
+  const stageParent = path.join(artifactsDir, 'stage');
+  fs.mkdirSync(stageParent, { recursive: true });
+  const stage = fs.mkdtempSync(path.join(stageParent, `${platform}-${arch}-`));
+  const bundle = platform === 'darwin' ? path.join(stage, 'AXHub.app') : stage;
+  fs.cpSync(source, bundle, { recursive: true, verbatimSymlinks: true });
+  const resources = path.join(bundle, platform === 'darwin' ? 'Contents/Resources' : 'resources');
+  fs.copyFileSync(patched, path.join(resources, 'app.asar'));
+  if (fs.existsSync(`${patched}.unpacked`)) {
+    fs.cpSync(`${patched}.unpacked`, path.join(resources, 'app.asar.unpacked'), { recursive: true, verbatimSymlinks: true });
+  }
+  const binDir = path.join(resources, 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  for (const input of [backend, proxy]) {
+    const destination = path.join(binDir, path.basename(input));
+    fs.copyFileSync(input, destination);
+    if (platform !== 'win32') fs.chmodSync(destination, 0o755);
+  }
+  // Do not silently fall back to the original bundled core. Preserve other
+  // platform helpers and native modules required by the copied desktop.
+  for (const name of ['codex', 'codex.exe']) {
+    const redundant = path.join(resources, name);
+    if (fs.existsSync(redundant) && fs.lstatSync(redundant).isFile()) fs.unlinkSync(redundant);
+  }
+  const ini = path.join(resources, 'owl-app.ini');
+  if (fs.existsSync(ini)) {
+    const value = fs.readFileSync(ini, 'utf8').replace(/^UserDataDirectoryName=.*$/m, 'UserDataDirectoryName=AXHub');
+    fs.writeFileSync(ini, value);
+  }
+
+  let executable;
+  let fuseCandidates;
+  if (platform === 'darwin') {
+    executable = changeMacMetadata(bundle);
+    fuseCandidates = [bundle];
+  } else {
+    const names = platform === 'win32' ? ['ChatGPT.exe', 'electron.exe'] : ['ChatGPT', 'chatgpt', 'codex-desktop', 'electron'];
+    const sourceName = names.find(name => fs.existsSync(path.join(stage, name)));
+    if (!sourceName) throw new Error(`No supported Electron executable in ${source}`);
+    executable = path.join(stage, `AXHub${suffix}`);
+    fs.renameSync(path.join(stage, sourceName), executable);
+    if (platform === 'win32' && fs.existsSync(path.join(stage, 'Codex.exe'))) fs.unlinkSync(path.join(stage, 'Codex.exe'));
+    fuseCandidates = [executable, path.join(stage, 'chrome.dll')];
+  }
+  verifyNative(executable);
+  let fuseTarget, originalFuses;
+  for (const candidate of fuseCandidates) {
+    if (!fs.existsSync(candidate)) continue;
+    try { originalFuses = await getCurrentFuseWire(candidate); fuseTarget = candidate; break; }
+    catch (error) { if (!/Could not find sentinel/.test(error.message)) throw error; }
+  }
+  if (!fuseTarget) throw new Error('No Electron fuse wire was found in the staged application');
+  const integrity = FuseV1Options.EnableEmbeddedAsarIntegrityValidation;
+  await flipFuses(fuseTarget, { version: FuseVersion.V1, [integrity]: false });
+  const fuses = await getCurrentFuseWire(fuseTarget);
+  for (const [key, state] of Object.entries(originalFuses)) {
+    if (key === String(integrity) ? fuses[key] !== 48 : fuses[key] !== state) {
+      throw new Error(`Unexpected change to Electron fuse ${key}`);
+    }
+  }
+  if (platform === 'darwin') {
+    execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', process.env.AXHUB_MAC_SIGN_IDENTITY ?? '-', '--preserve-metadata=entitlements,flags,runtime', bundle]);
+    execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
+  }
+  return {
+    platform, arch, stage, bundle, executable, resources, fuseTarget, originalFuses, fuses,
+    source, sourceVersion: provenance.version, sourceArchiveSha256: originalHash,
+    patchedArchiveSha256: patchedHash, backendSha256: await sha256(backend), proxySha256: await sha256(proxy),
+  };
+}
+
+const report = useStage ? readJson(manifestFile) : await stageApp();
+if (report.platform !== platform || report.arch !== arch) throw new Error('Staging manifest does not match this host');
+if (!useStage) fs.writeFileSync(manifestFile, JSON.stringify(report, null, 2) + '\n');
+console.log(JSON.stringify(report, null, 2));
+if (!stageOnly) {
+  const verificationFile = path.join(artifactsDir, 'smoke-report.json');
+  const verified = readJson(verificationFile);
+  if (!verified.ok || verified.stage !== report.stage || verified.backendSha256 !== report.backendSha256 || verified.patchedArchiveSha256 !== report.patchedArchiveSha256) {
+    throw new Error('Verify this exact stage with node scripts/verify.mjs before creating installers');
+  }
+  for (const [file, hash] of [
+    [path.join(report.resources, 'app.asar'), report.patchedArchiveSha256],
+    [path.join(report.resources, 'bin', `codex${suffix}`), report.backendSha256],
+    [path.join(report.resources, 'bin', `CLIProxyAPI${suffix}`), report.proxySha256],
+  ]) if (await sha256(file) !== hash) throw new Error(`Stage changed since verification: ${file}`);
+  const builder = require('electron-builder');
+  const targetPlatform = { win32: builder.Platform.WINDOWS, darwin: builder.Platform.MAC, linux: builder.Platform.LINUX }[platform];
+  const names = { win32: ['nsis', 'portable'], darwin: ['dmg', 'zip'], linux: ['AppImage', 'deb'] }[platform];
+  const files = await builder.build({
+    projectDir: root,
+    prepackaged: report.stage,
+    config: path.join(root, 'packaging/electron-builder.yml'),
+    targets: targetPlatform.createTarget(names, arch === 'arm64' ? builder.Arch.arm64 : builder.Arch.x64),
+    publish: 'never',
+  });
+  const built = await Promise.all(files.map(async file => ({ file, bytes: fs.statSync(file).size, sha256: await sha256(file) })));
+  fs.writeFileSync(path.join(artifactsDir, 'release-manifest.json'), JSON.stringify({ version: meta.version, ...report, artifacts: built }, null, 2) + '\n');
+  console.log(JSON.stringify(built, null, 2));
+}

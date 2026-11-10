@@ -2,41 +2,73 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import * as asar from '@electron/asar';
 const require=createRequire(import.meta.url);
 const acorn=require('acorn');
 
 const root=path.resolve(import.meta.dirname,'..');
-const unpacked=path.join(root,'.build/upstream/asar');
-const sourcePackage=path.join(unpacked,'package.json');
-if(!fs.existsSync(sourcePackage))throw new Error('Run npm run prepare:upstream before applying the desktop patch queue');
-const provenance=JSON.parse(fs.readFileSync(path.join(root,'.build/upstream/provenance.json'),'utf8'));
+const buildRoot=path.join(root,'.build');
+const upstream=path.join(buildRoot,'upstream');
+const provenance=JSON.parse(fs.readFileSync(path.join(upstream,'provenance.json'),'utf8'));
 const locked=JSON.parse(fs.readFileSync(path.join(root,'upstream.lock.json'),'utf8')).desktop.version;
 if(provenance.version!==locked)throw new Error(`Patch queue version mismatch: ${provenance.version}`);
-const digest=file=>createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+async function fileDigest(file) {
+  const hash=createHash('sha256');
+  await pipeline(fs.createReadStream(file),hash);
+  return hash.digest('hex');
+}
+const digest=data=>createHash('sha256').update(data).digest('hex');
+if(await fileDigest(provenance.archive)!==provenance.archiveSha256)throw new Error('Source ASAR changed after preparation');
+const unpacked=fs.mkdtempSync(path.join(upstream,'patch-'));
+const nativeEntries=new Map();
+function rememberNative(entries,parent='') {
+  for(const [name,entry] of Object.entries(entries)) {
+    const file=path.join(parent,name);
+    if(entry.unpacked)nativeEntries.set(file,true);
+    if(entry.files)rememberNative(entry.files,file);
+  }
+}
+rememberNative(asar.getRawHeader(provenance.archive).header.files);
+try {
+asar.extractAll(provenance.archive,unpacked);
+const sourcePackage=path.join(unpacked,'package.json');
 const patches=[];
-const record=(file,id,from,to)=>{
-  const data=fs.readFileSync(file);
+const record=(file,id,to)=>{
+  const from=fs.readFileSync(file);
   fs.writeFileSync(file,to);
-  patches.push({file:path.relative(unpacked,file).replaceAll('\\','/'),id,sourceSha256:createHash('sha256').update(from).digest('hex'),patchedSha256:digest(file)});
+  patches.push({file:path.relative(unpacked,file).replaceAll('\\','/'),id,sourceSha256:digest(from),patchedSha256:digest(to)});
 };
+function unique(source, anchor, replacement) {
+  if(source.split(anchor).length!==2)throw new Error(`Expected a unique desktop patch anchor: ${anchor.slice(0,140)}`);
+  return source.replace(anchor,replacement);
+}
 
 const metadata=JSON.parse(fs.readFileSync(sourcePackage,'utf8'));
-const originalPackage=fs.readFileSync(sourcePackage);
+const upstreamMain=metadata.main;
 metadata.name='axhub-desktop';
 metadata.productName='AXHub';
 metadata.author='AXHub contributors';
-metadata.version='0.1.0';
+metadata.version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
 metadata.description='AXHub multi-provider engineering workspace';
 metadata.main='desktop/bootstrap.cjs';
 metadata.codexWindowsPackageIdentity='org.axhub.desktop';
+delete metadata.codexWindowsPackagePublisher;
+delete metadata.codexWindowsAppContainedCore;
 metadata.axhubBuildFlavor='production';
-record(sourcePackage,'product-metadata',originalPackage,Buffer.from(JSON.stringify(metadata,null,2)+'\n'));
+metadata.axhubUpstreamMain=upstreamMain;
+record(sourcePackage,'product-metadata',JSON.stringify(metadata,null,2)+'\n');
 // The original distribution metadata identifies the Windows Store package and updater feed.
 const main=path.join(unpacked,'.vite/build');
-for(const name of fs.readdirSync(main).filter(n=>n.startsWith('build-flavor-')&&n.endsWith('.js'))){
+function oneBundle(prefix) {
+  const files=fs.readdirSync(main).filter(n=>n.startsWith(prefix)&&n.endsWith('.js'));
+  if(files.length!==1)throw new Error(`Expected one ${prefix} desktop bundle, got ${files.length}`);
+  return files[0];
+}
+{
+  const name=oneBundle('build-flavor-');
   const file=path.join(main,name),source=fs.readFileSync(file,'utf8'),ast=acorn.parse(source,{ecmaVersion:'latest',sourceType:'module'});
-const methods=new Set(['shouldIncludeSparkle','shouldIncludeWindowsUpdater','shouldIncludeWindowsMsixUpdater','shouldIncludeLinuxPackageUpdater','shouldIncludeUpdater']);
+  const methods=new Set(['shouldIncludeSparkle','shouldIncludeWindowsUpdater','shouldIncludeWindowsMsixUpdater','shouldIncludeLinuxPackageUpdater','shouldIncludeUpdater']);
   const spans=[];
   const visit=node=>{
     if(!node||typeof node!=='object')return;
@@ -54,37 +86,74 @@ const methods=new Set(['shouldIncludeSparkle','shouldIncludeWindowsUpdater','sho
     }
   };
   visit(ast);
-  if(!methods.has('shouldIncludeUpdater'))throw new Error(`Updater implementation changed in ${name}`);
+  if(spans.length!==methods.size)throw new Error(`Expected ${methods.size} updater landmarks in ${name}, found ${spans.length}`);
   let patched=source;
   for(const span of spans.sort((a,b)=>b.start-a.start))patched=patched.slice(0,span.start)+'{return !1}'+patched.slice(span.end);
-  record(file,`updater-and-store-gates:${name}`,Buffer.from(source),Buffer.from(patched));
+  record(file,'disable-upstream-updater',patched);
+}
+{
+  const file=path.join(main,oneBundle('bootstrap-'));
+  let source=fs.readFileSync(file,'utf8');
+  source=unique(source,'p.app.setName(r.Rt(Q9))','p.app.setName(`AXHub`)');
+  source=unique(source,'p.app.setAppUserModelId(NY(Q9))','p.app.setAppUserModelId(`org.axhub.desktop`)');
+  source=unique(source,'e.setAsDefaultProtocolClient(t)||m.warning','true||m.warning');
+  source=unique(source,'var dwe=`.codex-global-state.json`,fwe=`config.toml`','var dwe=`axhub.desktop-state.json`,fwe=`axhub.config.toml`');
+  record(file,'isolate-desktop-identity-and-preferences',source);
 }
 const preload=path.join(unpacked,'.vite/build/preload.js');
 const preloadSource=fs.readFileSync(preload,'utf8');
 if(!preloadSource.includes('electronBridge'))throw new Error('Expected Codex preload bridge is missing');
 const preloadExtension=fs.readFileSync(path.join(root,'desktop/preload-extension.cjs'),'utf8');
-record(preload,'axhub-owned-settings-bridge',Buffer.from(preloadSource),Buffer.from(`${preloadSource}\n;${preloadExtension}\n`));
+record(preload,'axhub-owned-settings-bridge',`${preloadSource}\n;${preloadExtension}\n`);
 const htmlPath=path.join(unpacked,'webview/index.html');
 let html=fs.readFileSync(htmlPath,'utf8');
 if(html.includes('assets/axhub-entry.js'))throw new Error('AXHub renderer patch already applied');
 const closeBody=html.lastIndexOf('</body>');
 if(closeBody<0)throw new Error('Codex webview document structure changed');
 html=`${html.slice(0,closeBody)}\n<link rel="stylesheet" href="./assets/axhub.css">\n<script type="module" src="./assets/axhub-entry.js"></script>\n${html.slice(closeBody)}`;
-record(htmlPath,'localized-settings-entry',Buffer.from(fs.readFileSync(htmlPath,'utf8')),Buffer.from(html));
+record(htmlPath,'localized-settings-entry',html);
 const assets=path.join(unpacked,'webview/assets');
-for(const file of ['axhub-entry.js','axhub.css','i18n.js'])fs.copyFileSync(path.join(root,'desktop/renderer',file),path.join(assets,file));
+{
+  const candidates=fs.readdirSync(assets).filter(name=>name.startsWith('app-initial-')&&name.endsWith('.js'));
+  if(candidates.length!==1)throw new Error('Expected a single desktop route bundle');
+  const file=path.join(assets,candidates[0]);
+  const source=fs.readFileSync(file,'utf8');
+  const anchor='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;return e[0]===i';
+  const hook='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;let axhubThread=t?.params.conversationId??``;if(document.documentElement.dataset.axhubThread!==axhubThread)document.documentElement.dataset.axhubThread=axhubThread;return e[0]===i';
+  record(file,'observe-local-session-route',unique(source,anchor,hook));
+}
+for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(assets,entry.name));
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
 for(const file of ['bootstrap.cjs','control.cjs','services.cjs','store.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
-const bundledToml=path.join(unpacked,'node_modules/smol-toml');
-fs.rmSync(bundledToml,{recursive:true,force:true});
-fs.cpSync(path.join(root,'node_modules/smol-toml'),bundledToml,{recursive:true});
-const updated=JSON.parse(fs.readFileSync(path.join(root,'.build/upstream/provenance.json'),'utf8'));
-const buildRoot=path.join(root,'.build');
-const runtime=JSON.parse(fs.readFileSync(sourcePackage,'utf8'));
-const runtimeVersion=runtime.version;
-const archive=path.join(buildRoot,'AXHub-patched.app.asar');
-if(fs.existsSync(archive))fs.unlinkSync(archive);
-await asar.createPackage(unpacked,archive);
-const contents={sourceVersion:runtimeVersion,sourceArchiveSha256:provenance.archiveSha256,patchedArchiveSha256:digest(archive),patches,output:archive};
+// Keep the application dependencies separate from upstream node_modules.
+fs.cpSync(path.join(root,'node_modules/smol-toml'),path.join(unpacked,'desktop/node_modules/smol-toml'),{recursive:true});
+const streams=[];
+function files(directory) {
+  const entries=fs.readdirSync(directory,{withFileTypes:true}).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
+  for(const entry of entries) {
+    const file=path.join(directory,entry.name),relative=path.relative(unpacked,file);
+    const unpackedEntry=nativeEntries.has(relative);
+    if(entry.isDirectory()) {
+      streams.push({type:'directory',path:relative,unpacked:unpackedEntry});
+      files(file);
+    } else if(entry.isSymbolicLink()) {
+      const target=path.relative(path.dirname(file),fs.realpathSync(file));
+      streams.push({type:'link',path:relative,symlink:target,unpacked:unpackedEntry,stat:fs.lstatSync(file)});
+    } else if(entry.isFile()) {
+      streams.push({type:'file',path:relative,unpacked:unpackedEntry,streamGenerator:()=>fs.createReadStream(file),stat:fs.statSync(file)});
+    }
+  }
+}
+files(unpacked);
+const bundleDir=path.join(buildRoot,'desktop-bundle');
+fs.mkdirSync(bundleDir,{recursive:true});
+const archive=path.join(bundleDir,'app.asar');
+await asar.createPackageFromStreams(archive,streams);
+const contents={sourceVersion:provenance.version,axhubVersion:metadata.version,sourceArchiveSha256:provenance.archiveSha256,patchedArchiveSha256:await fileDigest(archive),nativeEntryCount:nativeEntries.size,patches,output:archive};
 fs.writeFileSync(path.join(buildRoot,'desktop-patches.json'),JSON.stringify(contents,null,2));
 console.log(JSON.stringify(contents,null,2));
+} finally {
+  const checked=fs.realpathSync(unpacked), parent=fs.realpathSync(upstream);
+  if(path.dirname(checked)!==parent||!path.basename(checked).startsWith('patch-'))throw new Error('Unsafe ASAR staging cleanup path');
+  fs.rmSync(checked,{recursive:true,force:true});
+}

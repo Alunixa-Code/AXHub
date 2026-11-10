@@ -134,6 +134,19 @@ for(const [locale,row] of Object.entries(rows)) {
   if(row.length!==keys.length) throw new Error(`Incomplete AXHub locale ${locale}: ${row.length}/${keys.length}`);
   dictionaries[locale]=Object.fromEntries(keys.map((key,index)=>[key,row[index]]));
 }
+const extras={
+  en:['Additional headers (JSON)','No key','Bundled','AXHub only','Markdown','Kernel unavailable in this permission profile','This model’s default'],
+  'zh-CN':['附加请求头（JSON）','未设置密钥','已内置','仅 AXHub','Markdown','当前权限配置下不可使用此内核','模型默认内核'],
+  'zh-TW':['附加標頭（JSON）','未設定金鑰','已內建','僅 AXHub','Markdown','目前的權限設定不支援此核心','模型預設核心'],
+  ja:['追加ヘッダー（JSON）','キー未設定','同梱','AXHub のみ','Markdown','現在の権限ではこのカーネルを使えません','モデルの既定値'],
+  ko:['추가 헤더 (JSON)','키 미설정','내장됨','AXHub 전용','Markdown','현재 권한 프로필에서는 이 커널을 사용할 수 없습니다','모델 기본값'],
+  es:['Encabezados adicionales (JSON)','Sin clave','Integrado','Solo AXHub','Markdown','El núcleo no está disponible con estos permisos','Núcleo predeterminado del modelo'],
+  fr:['En-têtes supplémentaires (JSON)','Sans clé','Intégré','AXHub uniquement','Markdown','Noyau indisponible avec ces autorisations','Noyau par défaut du modèle'],
+  de:['Zusätzliche Header (JSON)','Kein Schlüssel','Integriert','Nur AXHub','Markdown','Kernel mit diesem Berechtigungsprofil nicht verfügbar','Standardkernel des Modells'],
+};
+for(const [locale,row] of Object.entries(extras)){
+  for(const [i,key] of ['headers','noKey','bundled','axhubOnly','markdown','kernelUnavailable','modelDefault'].entries())dictionaries[locale][key]=row[i];
+}
 export function localeFor(value='en') {
   const locale=value.replaceAll('_','-').toLowerCase();
   if(locale.startsWith('zh'))return /tw|hk|hant/.test(locale)?'zh-TW':'zh-CN';

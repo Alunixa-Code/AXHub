@@ -1,24 +1,85 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
-const require=createRequire(import.meta.url);
-const {extractFile}=require('@electron/asar');
-const root=path.resolve(import.meta.dirname,'..');
-const stage=path.join(root,'.artifacts/stage/win32-x64');
-const report=JSON.parse(fs.readFileSync(path.join(root,'.artifacts/stage-manifest.json'),'utf8'));
-const archive=path.join(stage,'resources/app.asar');
-const pkg=JSON.parse(extractFile(archive,'package.json').toString());
-if(pkg.productName!=='AXHub'||pkg.main!=='desktop/bootstrap.cjs')throw new Error('Patched desktop metadata is not AXHub');
-for(const file of ['codex.exe','CLIProxyAPI.exe'])if(!fs.existsSync(path.join(stage,'resources/bin',file)))throw new Error(`Bundled binary missing: ${file}`);
-for(const file of ['desktop/bootstrap.cjs','desktop/store.cjs','webview/assets/axhub-entry.js','webview/assets/axhub.css','node_modules/smol-toml/dist/index.cjs'])if(!fs.existsSync(path.join(stage,'resources/app.asar.unpacked',file))&&!extractFile(archive,file.split('/').join(path.sep)))throw new Error(`Patched asset missing: ${file}`);
-const version=spawn(process.platform==='win32'?path.join(stage,'AXHub.exe'):path.join(stage,'AXHub'),['--axhub-smoke-test'],{cwd:stage,windowsHide:true,env:{...process.env,AXHUB_HOME:path.join(root,'.artifacts/smoke-home'),AXHUB_SMOKE_REPORT:path.join(root,'.artifacts/smoke-report.json'),CODEX_HOME:path.join(root,'.artifacts/smoke-home')}});
-const started=Date.now();
-await new Promise((resolve,reject)=>{
-  const timer=setInterval(()=>{if(fs.existsSync(path.join(root,'.artifacts/smoke-report.json'))){clearInterval(timer);resolve();}else if(Date.now()-started>30000){clearInterval(timer);reject(new Error('AXHub smoke report was not produced within 30 seconds'));}},100);
-  version.once('error',reject);
-});
-if(version.exitCode===null)version.kill();
-const smoke=JSON.parse(fs.readFileSync(path.join(root,'.artifacts/smoke-report.json'),'utf8'));
-if(smoke.protocolCount!==4||smoke.kernelCount!==3||!smoke.control)throw new Error('AXHub smoke report failed runtime invariants');
-console.log(JSON.stringify({ok:true,package:pkg,smoke,report},null,2));
+import * as asar from '@electron/asar';
+import { verifyBackend } from './verify-backend.mjs';
+
+const require = createRequire(import.meta.url);
+const { getCurrentFuseWire, FuseV1Options } = require('@electron/fuses');
+const root = path.resolve(import.meta.dirname, '..');
+const artifacts = path.join(root, '.artifacts');
+const stage = JSON.parse(fs.readFileSync(path.join(artifacts,'stage-manifest.json'),'utf8'));
+const suffix = process.platform === 'win32' ? '.exe' : '';
+const backend = path.join(stage.resources,'bin',`codex${suffix}`);
+const proxy = path.join(stage.resources,'bin',`CLIProxyAPI${suffix}`);
+const archive = path.join(stage.resources,'app.asar');
+const backendOnly = process.argv.includes('--backend-only');
+const desktopOnly = process.argv.includes('--desktop-only');
+const read = file => JSON.parse(fs.readFileSync(file,'utf8'));
+const report = { stage:stage.stage, patchedArchiveSha256:stage.patchedArchiveSha256, backendSha256:stage.backendSha256, proxySha256:stage.proxySha256 };
+
+async function digest(file) {
+  const hash=createHash('sha256');
+  await pipeline(fs.createReadStream(file),hash);
+  return hash.digest('hex');
+}
+
+const resolved = fs.realpathSync(stage.stage);
+assert(path.relative(fs.realpathSync(path.join(artifacts,'stage')),resolved).split(path.sep).length === 1);
+assert.equal(await digest(backend),stage.backendSha256);
+assert.equal(await digest(proxy),stage.proxySha256);
+assert.equal(await digest(archive),stage.patchedArchiveSha256);
+const fuses = await getCurrentFuseWire(stage.fuseTarget);
+assert.equal(fuses[FuseV1Options.EnableEmbeddedAsarIntegrityValidation],48);
+for(const [key,value] of Object.entries(stage.originalFuses)) {
+  if (key !== String(FuseV1Options.EnableEmbeddedAsarIntegrityValidation)) assert.equal(fuses[key],value,`Unrelated fuse changed: ${key}`);
+}
+const appPackage=JSON.parse(asar.extractFile(archive,'package.json'));
+assert.equal(appPackage.productName,'AXHub');
+assert.equal(appPackage.main,'desktop/bootstrap.cjs');
+for (const file of [
+  'desktop/bootstrap.cjs','desktop/store.cjs','desktop/node_modules/smol-toml/dist/index.cjs',
+  'webview/assets/axhub-entry.js','webview/assets/axhub.css','webview/assets/i18n.js',
+]) assert(asar.extractFile(archive,path.normalize(file)).length);
+
+const testDir = fs.mkdtempSync(path.join(artifacts,'verify-'));
+report.run = testDir;
+if (!desktopOnly) report.backend = await verifyBackend(backend,path.join(testDir,'backend'));
+if (!backendOnly) {
+  const home=path.join(testDir,'home');
+  const profile=path.join(testDir,'profile');
+  const childReport=path.join(testDir,'desktop.json');
+  const stdout=fs.createWriteStream(path.join(testDir,'desktop.stdout.log'));
+  const stderr=fs.createWriteStream(path.join(testDir,'desktop.stderr.log'));
+  const env={...process.env,AXHUB_HOME:home,AXHUB_USER_DATA:profile,AXHUB_SMOKE_REPORT:childReport};
+  for(const key of ['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','OPENAI_API_KEY','CODEX_API_KEY','AXHUB_CONTROL_URL','AXHUB_CONTROL_TOKEN']) delete env[key];
+  const child=spawn(stage.executable,['--axhub-smoke-test','--enable-logging=stderr'],{cwd:stage.stage,windowsHide:true,stdio:['ignore','pipe','pipe'],env});
+  child.stdout.pipe(stdout);child.stderr.pipe(stderr);
+  let spawnError;
+  child.once('error',error=>{spawnError=error;});
+  try {
+    const deadline=Date.now()+65_000;
+    while(!fs.existsSync(childReport)&&!spawnError&&child.exitCode===null&&Date.now()<deadline) await delay(150);
+    if(spawnError)throw spawnError;
+    if(!fs.existsSync(childReport)) throw new Error(`Desktop did not produce its UI report (exit ${child.exitCode}). See ${testDir}`);
+    report.desktop=read(childReport);
+    assert(report.desktop.ok,`${report.desktop.error ?? 'Desktop verification failed'}; evidence: ${testDir}`);
+    const deadlineForExit=Date.now()+8_000;
+    while(child.exitCode===null&&Date.now()<deadlineForExit) await delay(100);
+    assert.equal(child.exitCode,0,`Desktop did not quit cleanly; evidence: ${testDir}`);
+    for(const pid of [...report.desktop.backend,report.desktop.gatewayPid].filter(Boolean)) {
+      assert.throws(()=>process.kill(pid,0),error=>error.code==='ESRCH',`Owned child ${pid} still running`);
+    }
+  } finally {
+    if(child.exitCode===null)child.kill();
+  }
+}
+report.ok=Boolean(report.backend?.ok&&report.desktop?.ok);
+fs.writeFileSync(path.join(testDir,'verification.json'),JSON.stringify(report,null,2)+'\n');
+if (report.ok) fs.writeFileSync(path.join(artifacts,'smoke-report.json'),JSON.stringify(report,null,2)+'\n');
+console.log(JSON.stringify(report,null,2));
