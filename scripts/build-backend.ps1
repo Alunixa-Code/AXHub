@@ -1,4 +1,4 @@
-param([switch]$SkipPatch)
+param([switch]$SkipPatch, [ValidateRange(1,16)][int]$Jobs = 1)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
@@ -14,7 +14,7 @@ $env:GIT_CONFIG_VALUE_0 = 'true'
 $env:CARGO_TARGET_DIR = Join-Path $root '.build\cargo-target'
 $env:CARGO_PROFILE_RELEASE_DEBUG = '0'
 $env:CARGO_PROFILE_RELEASE_STRIP = 'symbols'
-$env:CARGO_BUILD_JOBS = '6'
+$env:CARGO_BUILD_JOBS = "$Jobs"
 # Preserve upstream release optimization and static MSVC runtime configuration.
 Push-Location -LiteralPath '.references\codex\codex-rs'
 try {

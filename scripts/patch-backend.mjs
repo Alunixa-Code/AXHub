@@ -10,25 +10,40 @@ const lock = JSON.parse(fs.readFileSync(path.join(root,'upstream.lock.json'),'ut
 const actual = execFileSync('git',['-C',upstream,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
 if(actual!==lock.codex.commit) throw new Error('Codex source revision does not match upstream.lock.json');
 const changes=[];
+function writeChanged(file, content) {
+  const data=Buffer.isBuffer(content)?content:Buffer.from(content);
+  if(!fs.existsSync(file)||!fs.readFileSync(file).equals(data)) {
+    fs.mkdirSync(path.dirname(file),{recursive:true});
+    fs.writeFileSync(file,data);
+  }
+}
 function patch(file,transform) {
   const relative=`codex-rs/${file}`;
   const original=execFileSync('git',['-C',upstream,'show',`HEAD:${relative}`],{encoding:'utf8',maxBuffer:16*1024*1024});
   const updated=transform(original);
   if(updated===original) throw new Error(`Patch produced no change: ${file}`);
-  fs.writeFileSync(path.join(base,file),updated);
+  writeChanged(path.join(base,file),updated);
   changes.push({file,sourceSha256:createHash('sha256').update(original).digest('hex'),patchedSha256:createHash('sha256').update(updated).digest('hex')});
 }
 function once(s,from,to) {
   if(s.split(from).length!==2) throw new Error(`Expected a unique source anchor: ${from.slice(0,100)}`);
   return s.replace(from,to);
 }
-fs.cpSync(path.join(root,'backend/native'),path.join(base,'axhub-native'),{recursive:true,filter:source=>!source.split(path.sep).includes('target')});
+function copyChanged(source, destination) {
+  for(const entry of fs.readdirSync(source,{withFileTypes:true})) {
+    if(entry.name==='target')continue;
+    const from=path.join(source,entry.name),to=path.join(destination,entry.name);
+    if(entry.isDirectory())copyChanged(from,to);
+    else if(entry.isFile())writeChanged(to,fs.readFileSync(from));
+  }
+}
+copyChanged(path.join(root,'backend/native'),path.join(base,'axhub-native'));
 patch('Cargo.toml',s=>{
   s=once(s,'[workspace]','[workspace]\nexclude = ["axhub-native"]');
   return once(s,'v8 = { git = "https://github.com/openai-oss-forks/rusty_v8.git", rev = "90a65f887a0c0f048f3784afbcb320b373c8a2e0" }','v8 = { path = "../axhub-v8" }');
 });
 for(const [source,dest] of [['axhub.rs','core/src/axhub.rs'],['axhub_tools.rs','core/src/tools/handlers/axhub_tools.rs']]) {
-  fs.copyFileSync(path.join(root,'backend/overlay',source),path.join(base,dest));
+  writeChanged(path.join(base,dest),fs.readFileSync(path.join(root,'backend/overlay',source)));
 }
 patch('core/Cargo.toml',s=>once(s,'[dependencies]','[dependencies]\naxhub-native = { path = "../axhub-native" }'));
 patch('core/src/lib.rs',s=>once(s,'mod client;','mod client;\nmod axhub;'));
@@ -60,7 +75,7 @@ patch('codex-home/src/instructions/mod.rs',s=>{
 patch('config/src/config_toml.rs',s=>once(s,'pub struct ConfigToml {','pub struct ConfigToml {\n    /// AXHub model/provider/session bindings; provider secrets live in the desktop vault.\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub axhub: Option<JsonValue>,'));
 // Build the complete upstream CLI, including its native app-server subcommand.
 // Restore the previously generated standalone entry point, if present.
-fs.writeFileSync(path.join(base,'app-server/src/main.rs'),execFileSync('git',['-C',upstream,'show','HEAD:codex-rs/app-server/src/main.rs'],{encoding:'utf8'}));
+writeChanged(path.join(base,'app-server/src/main.rs'),execFileSync('git',['-C',upstream,'show','HEAD:codex-rs/app-server/src/main.rs'],{encoding:'utf8'}));
 fs.mkdirSync(path.join(root,'.build'),{recursive:true});
 fs.writeFileSync(path.join(root,'.build/backend-patches.json'),JSON.stringify({upstream:actual,changes},null,2));
 console.log(`Applied ${changes.length} source patches against ${actual}`);
