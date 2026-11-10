@@ -1,0 +1,36 @@
+name: AXHub CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: node --check desktop/store.cjs
+      - run: node --check desktop/bootstrap.cjs
+      - run: node --check scripts/patch-desktop.mjs
+      - run: node --check scripts/package.mjs
+      - run: node --check scripts/verify.mjs
+      - if: runner.os == 'Windows'
+        run: cargo +1.95.0 test --manifest-path backend/native/Cargo.toml
+      - if: runner.os != 'Windows'
+        run: cargo test --manifest-path backend/native/Cargo.toml
