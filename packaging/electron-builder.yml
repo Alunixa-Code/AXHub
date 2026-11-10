@@ -1,0 +1,32 @@
+appId: org.axhub.desktop
+productName: AXHub
+asar: false
+compression: store
+artifactName: AXHub-${version}-${os}-${arch}.${ext}
+directories:
+  output: .artifacts/releases
+win:
+  target:
+    - nsis
+    - portable
+  executableName: AXHub
+  publisherName: AXHub contributors
+  signAndEditExecutable: false
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+portable:
+  artifactName: AXHub-${version}-portable-${arch}.${ext}
+mac:
+  target:
+    - dmg
+    - zip
+  category: public.app-category.developer-tools
+linux:
+  target:
+    - AppImage
+    - deb
+    - rpm
+  category: Development
+  synopsis: AXHub multi-provider engineering workspace

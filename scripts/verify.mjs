@@ -1,0 +1,24 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+const require=createRequire(import.meta.url);
+const {extractFile}=require('@electron/asar');
+const root=path.resolve(import.meta.dirname,'..');
+const stage=path.join(root,'.artifacts/stage/win32-x64');
+const report=JSON.parse(fs.readFileSync(path.join(root,'.artifacts/stage-manifest.json'),'utf8'));
+const archive=path.join(stage,'resources/app.asar');
+const pkg=JSON.parse(extractFile(archive,'package.json').toString());
+if(pkg.productName!=='AXHub'||pkg.main!=='desktop/bootstrap.cjs')throw new Error('Patched desktop metadata is not AXHub');
+for(const file of ['codex.exe','CLIProxyAPI.exe'])if(!fs.existsSync(path.join(stage,'resources/bin',file)))throw new Error(`Bundled binary missing: ${file}`);
+for(const file of ['desktop/bootstrap.cjs','desktop/store.cjs','webview/assets/axhub-entry.js','webview/assets/axhub.css','node_modules/smol-toml/dist/index.cjs'])if(!fs.existsSync(path.join(stage,'resources/app.asar.unpacked',file))&&!extractFile(archive,file.split('/').join(path.sep)))throw new Error(`Patched asset missing: ${file}`);
+const version=spawn(process.platform==='win32'?path.join(stage,'AXHub.exe'):path.join(stage,'AXHub'),['--axhub-smoke-test'],{cwd:stage,windowsHide:true,env:{...process.env,AXHUB_HOME:path.join(root,'.artifacts/smoke-home'),AXHUB_SMOKE_REPORT:path.join(root,'.artifacts/smoke-report.json'),CODEX_HOME:path.join(root,'.artifacts/smoke-home')}});
+const started=Date.now();
+await new Promise((resolve,reject)=>{
+  const timer=setInterval(()=>{if(fs.existsSync(path.join(root,'.artifacts/smoke-report.json'))){clearInterval(timer);resolve();}else if(Date.now()-started>30000){clearInterval(timer);reject(new Error('AXHub smoke report was not produced within 30 seconds'));}},100);
+  version.once('error',reject);
+});
+if(version.exitCode===null)version.kill();
+const smoke=JSON.parse(fs.readFileSync(path.join(root,'.artifacts/smoke-report.json'),'utf8'));
+if(smoke.protocolCount!==4||smoke.kernelCount!==3||!smoke.control)throw new Error('AXHub smoke report failed runtime invariants');
+console.log(JSON.stringify({ok:true,package:pkg,smoke,report},null,2));

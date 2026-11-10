@@ -196,15 +196,23 @@ pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
             bail!("Invalid AXHub control endpoint");
         }
         let token = std::env::var("AXHUB_CONTROL_TOKEN").context("Missing control token")?;
-        return reqwest::Client::builder()
+        let response = reqwest::Client::builder()
             .no_proxy()
             .timeout(std::time::Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
             .build()?
             .get(format!("{}/runtime", url.trim_end_matches('/')))
             .query(&[("thread", thread), ("model", requested_model)])
             .bearer_auth(token)
             .send()
-            .await?
+            .await?;
+        let peer = response
+            .remote_addr()
+            .context("AXHub control response omitted its socket peer")?;
+        if !peer.ip().is_loopback() {
+            bail!("AXHub control response was not loopback");
+        }
+        return response
             .error_for_status()?
             .json::<Route>()
             .await

@@ -37,6 +37,9 @@ impl ToolExecutor<ToolInvocation> for AxhubTool {
             if !matches!(invocation.turn.permission_profile(),codex_protocol::models::PermissionProfile::Disabled) {
                 return Err(FunctionCallError::RespondToModel("This native harness requires the selected full-access execution profile; use Codex tools for sandboxed work".into()));
             }
+            if !matches!(invocation.turn.config.permissions.approval_policy.value(),codex_protocol::protocol::AskForApproval::Never) {
+                return Err(FunctionCallError::RespondToModel("This native harness cannot display Codex's command-approval dialog. Set the conversation's approval policy to Never explicitly, or switch to the Codex kernel to keep native approvals.".into()));
+            }
             let args:Value=serde_json::from_str(arguments).map_err(|e|FunctionCallError::RespondToModel(e.to_string()))?;
             #[allow(deprecated)]
             let cwd=invocation.turn.cwd.as_path();
