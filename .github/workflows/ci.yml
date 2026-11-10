@@ -30,7 +30,7 @@ jobs:
       - run: node --check scripts/patch-desktop.mjs
       - run: node --check scripts/package.mjs
       - run: node --check scripts/verify.mjs
+      - run: rustup toolchain install 1.95.0 --profile minimal
+      - run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml
       - if: runner.os == 'Windows'
-        run: cargo +1.95.0 test --manifest-path backend/native/Cargo.toml
-      - if: runner.os != 'Windows'
-        run: cargo test --manifest-path backend/native/Cargo.toml
+        run: cargo +1.95.0 build --locked --release --manifest-path backend/vault/Cargo.toml

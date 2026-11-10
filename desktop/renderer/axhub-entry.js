@@ -180,6 +180,12 @@ open=async(initialPage='providers')=>{
     const heading=text('div',null,'axhub-section-heading');heading.appendChild(text('span',tr('gateway'),'axhub-eyebrow'));
     heading.appendChild(text('span',`${tr(gatewayStatus)}${state.gateway?.pid?`  ·  ${state.gateway.pid}`:''}`,`axhub-state ${gatewayStatus}`));content.appendChild(heading);
     const buttons=text('div',null,'axhub-form-footer');
+    const port=field(tr('gatewayPort'),'proxy-port',state.gateway?.port??8317,'number');
+    const portInput=port.querySelector('input');
+    portInput.min='1024';portInput.max='65535';
+    portInput.disabled=!['stopped','failed'].includes(gatewayStatus);
+    content.appendChild(port);
+    if(!portInput.disabled)buttons.appendChild(action(tr('save'),()=>operation('save-proxy-port',{port:portInput.value}),'quiet'));
     if(gatewayStatus==='running')buttons.appendChild(action(tr('stop'),()=>operation('stop-proxy'),'quiet'));
     else buttons.appendChild(action(tr('start'),()=>operation('start-proxy'),'primary'));
     buttons.appendChild(action(tr('proxyConfig'),async()=>{const cfg=await window.axhubBridge.invoke('read-proxy-config');const edit=field(tr('proxyConfig'),'proxy-config',cfg.content,'textarea');edit.classList.add('axhub-instructions-editor');const save=action(tr('saveProxy'),async()=>{await operation('save-proxy-config',{content:edit.querySelector('textarea').value});edit.remove();save.remove();},'primary');content.append(edit,save);},'quiet'));

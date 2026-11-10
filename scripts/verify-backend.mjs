@@ -12,11 +12,49 @@ const { HubStore }=require('../desktop/store.cjs');
 const { startControl }=require('../desktop/control.cjs');
 const marker='AXHub fixture memory';
 const cases=[
-  {id:'responses',protocol:'responses',kernel:'codex',endpoint:'/v1/responses'},
-  {id:'chat',protocol:'chat_completions',kernel:'dsh',endpoint:'/v1/chat/completions'},
-  {id:'messages',protocol:'anthropic_messages',kernel:'claude',endpoint:'/v1/messages'},
+  {id:'responses',protocol:'responses',kernel:'codex',endpoint:'/v1/responses',edit:{name:'apply_patch',from:'base',to:'codex'}},
+  {id:'chat',protocol:'chat_completions',kernel:'dsh',endpoint:'/v1/chat/completions',edit:{name:'search_replace',from:'codex',to:'dsh'}},
+  {id:'messages',protocol:'anthropic_messages',kernel:'claude',endpoint:'/v1/messages',edit:{name:'Edit',from:'dsh',to:'claude'}},
   {id:'gemini',protocol:'gemini_native',kernel:'dsh',endpoint:'/v1/models/mock-gemini:streamGenerateContent?alt=sse'},
 ];
+const fixtureFile='axhub-verification.txt';
+
+function fixtureEdit(scenario,body,ordinal) {
+  const {name,from,to}=scenario.edit;
+  const callId=`call_axhub_${ordinal}`;
+  const event=(type,fields)=>({type,...fields});
+  const args={file_path:fixtureFile,old_string:from,new_string:to};
+  if(scenario.id==='responses') {
+    const tools=(body.tools??[]).flatMap(tool=>tool.type==='namespace'?(tool.tools??[]).map(child=>({...child,namespace:tool.name})): [tool]);
+    const patchTool=tools.find(tool=>tool.name===name);
+    assert(patchTool,'Codex did not advertise apply_patch');
+    const patch=`*** Begin Patch\n*** Update File: ${fixtureFile}\n@@\n-${from}\n+${to}\n*** End Patch\n`;
+    const common={id:`item_${ordinal}`,call_id:callId,name,...(patchTool.namespace?{namespace:patchTool.namespace}:{})};
+    const item=patchTool.type==='custom'?{...common,type:'custom_tool_call',input:patch}:{...common,type:'function_call',arguments:JSON.stringify({patch})};
+    return [
+      event('response.created',{response:{id:`resp_${ordinal}`}}),
+      event('response.output_item.added',{item,output_index:0}),
+      event('response.output_item.done',{item,output_index:0}),
+      event('response.completed',{response:{id:`resp_${ordinal}`,status:'completed',usage:{input_tokens:6,output_tokens:5,total_tokens:11}}}),
+    ];
+  }
+  if(scenario.id==='chat') {
+    assert(body.tools?.some(tool=>tool.function?.name===name),'DSH did not advertise search_replace');
+    return [
+      {id:`chatcmpl_${ordinal}`,choices:[{index:0,delta:{tool_calls:[{index:0,id:callId,type:'function',function:{name,arguments:JSON.stringify(args)}}]},finish_reason:'tool_calls'}]},
+      '[DONE]',
+    ];
+  }
+  assert(body.tools?.some(tool=>tool.name===name),'Claude-compatible kernel did not advertise Edit');
+  return [
+    event('message_start',{message:{id:`msg_${ordinal}`,usage:{input_tokens:6,output_tokens:0}}}),
+    event('content_block_start',{index:0,content_block:{type:'tool_use',id:callId,name,input:{}}}),
+    event('content_block_delta',{index:0,delta:{type:'input_json_delta',partial_json:JSON.stringify(args)}}),
+    event('content_block_stop',{index:0}),
+    event('message_delta',{delta:{stop_reason:'tool_use'},usage:{output_tokens:5}}),
+    event('message_stop',{}),
+  ];
+}
 
 function fixtureStream(kind,text,ordinal) {
   const event=(type,fields)=>({type,...fields});
@@ -105,10 +143,12 @@ class Rpc {
   }
 }
 
-export async function verifyBackend(binary,directory) {
+export async function verifyBackend(binary,directory,officialBinary=null) {
   const workspace=path.join(directory,'workspace');
   const home=path.join(directory,'home');
   fs.mkdirSync(workspace,{recursive:true});
+  const file=path.join(workspace,fixtureFile);
+  fs.writeFileSync(file,'base\n');
   const sentinel=path.join(home,'config.toml');
   fs.mkdirSync(home,{recursive:true});
   fs.writeFileSync(sentinel,'# untouched official configuration fixture\n');
@@ -120,12 +160,14 @@ export async function verifyBackend(binary,directory) {
       let content='';
       for await(const chunk of req) content+=chunk.toString();
       const body=JSON.parse(content);
+      const first=!log.some(entry=>entry.id===scenario.id);
       log.push({id:scenario.id,url:req.url,body});
       const responseText=`AXHub ${scenario.id} fixture`;
+      const events=first&&scenario.edit?fixtureEdit(scenario,body,log.length):fixtureStream(scenario.id,responseText,log.length);
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
-      for(const event of fixtureStream(scenario.id,responseText,log.length))res.write(`data: ${typeof event==='string'?event:JSON.stringify(event)}\n\n`);
+      for(const event of events)res.write(`data: ${typeof event==='string'?event:JSON.stringify(event)}\n\n`);
       res.end();
-    } catch {res.writeHead(500).end();}
+    } catch(error) {log.push({id:scenario.id,error:error.message});res.writeHead(500).end();}
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   let rpc,control;
@@ -148,18 +190,25 @@ export async function verifyBackend(binary,directory) {
     result.accountFree=true;
     const list=await rpc.call('model/list',{});
     for(const scenario of cases)assert(list.data.some(model=>model.model===scenario.id),`Missing model ${scenario.id}`);
-    const {thread}=await rpc.call('thread/start',{cwd:workspace,model:'responses',ephemeral:false});
+    // This disposable fixture authorizes edits only to the file created above.
+    const {thread}=await rpc.call('thread/start',{cwd:workspace,model:'responses',ephemeral:false,sandbox:'danger-full-access',approvalPolicy:'never'});
     assert(thread?.id);
     for(const [index,scenario] of cases.entries()) {
       store.select({thread_id:thread.id,model_id:scenario.id,kernel:scenario.kernel});
       const {turn}=await rpc.call('turn/start',{threadId:thread.id,input:[{type:'text',text:index===0?marker:`Switch fixture to ${scenario.id}.`,textElements:[]}]});
       const completed=await rpc.wait('turn/completed',params=>params.threadId===thread.id&&params.turn?.id===turn.id);
+      const fixtureFailure=log.find(entry=>entry.error);
+      assert(!fixtureFailure,fixtureFailure?.error);
       assert.equal(completed.turn.status,'completed',`${scenario.id}: ${JSON.stringify(completed.turn.error)}`);
       const request=log.find(entry=>entry.id===scenario.id);
       assert(request,`No native request to ${scenario.endpoint}`);
       assert(JSON.stringify(request.body).includes(marker),`Transcript not carried into ${scenario.id}`);
       assert(rpc.events.some(e=>e.method==='item/agentMessage/delta'&&e.params?.turnId===turn.id&&e.params.delta.includes(`AXHub ${scenario.id} fixture`)),`No streamed ${scenario.id} delta`);
-      result.protocols.push({protocol:scenario.protocol,kernel:scenario.kernel,endpoint:request.url,continuedTranscript:true});
+      if(scenario.edit) {
+        assert.equal(fs.readFileSync(file,'utf8').trim(),scenario.edit.to,`Edit from ${scenario.kernel} did not reach the file`);
+        assert(log.filter(entry=>entry.id===scenario.id).some(entry=>/function_call_output|custom_tool_call_output|tool_result|"role":"tool"/.test(JSON.stringify(entry.body))),`No native tool output sent for ${scenario.id}`);
+      }
+      result.protocols.push({protocol:scenario.protocol,kernel:scenario.kernel,endpoint:request.url,continuedTranscript:true,...(scenario.edit?{edit:scenario.edit.name}:{})});
     }
     await rpc.stop();
     rpc=new Rpc(binary,env,workspace,path.join(directory,'resume.stderr.log'));
@@ -170,6 +219,17 @@ export async function verifyBackend(binary,directory) {
     result.persistence=true;
     assert.equal(fs.readFileSync(sentinel,'utf8'),'# untouched official configuration fixture\n');
     result.isolatedConfig=true;
+    if(officialBinary) {
+      await rpc.stop();
+      const officialEnv={...env};
+      for(const key of ['AXHUB_MODE','AXHUB_CONFIG','AXHUB_CONTROL_URL','AXHUB_CONTROL_TOKEN'])delete officialEnv[key];
+      rpc=new Rpc(officialBinary,officialEnv,workspace,path.join(directory,'official-read.stderr.log'));
+      await rpc.init();
+      const original=await rpc.call('thread/read',{threadId:thread.id,includeTurns:true});
+      assert.equal(original.thread.id,thread.id);
+      assert(JSON.stringify(original.thread).includes(marker),'Official app-server could not read the AXHub transcript');
+      result.officialReadBack=true;
+    }
     result.ok=true;
     fs.writeFileSync(path.join(directory,'backend-report.json'),JSON.stringify(result,null,2)+'\n');
     return result;

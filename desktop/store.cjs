@@ -226,6 +226,13 @@ class HubStore {
     if (!fs.existsSync(file)) atomicWrite(file, JSON.stringify({ 'config-version': 8, routing: { strategy:'round-robin' } }, null, 2) + '\n');
     return { file, content: fs.readFileSync(file, 'utf8') };
   }
+  setGatewayPort(value) {
+    const port=Number(value);
+    check(Number.isInteger(port)&&port>=1024&&port<=65535, 'Choose a loopback port between 1024 and 65535');
+    this.data.proxy.port=port;
+    this.save();
+    return this.state();
+  }
   gatewayProcessConfig() {
     const file = path.join(this.home, 'axhub-proxy', 'config.yaml');
     if (!this.keys['proxy-client']) {

@@ -1,11 +1,13 @@
 'use strict';
-const { app, ipcMain, BrowserWindow, session, safeStorage, dialog } = require('electron');
+const electron = require('electron');
+const { app, ipcMain, BrowserWindow, session, dialog } = electron;
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { HubStore } = require('./store.cjs');
 const { startControl } = require('./control.cjs');
 const { EmbeddedGateway } = require('./services.cjs');
+const { selectEncryption } = require('./encryption.cjs');
 const childProcess = require('node:child_process');
 
 const home = process.env.AXHUB_HOME || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
@@ -82,6 +84,9 @@ function installIPC() {
         case 'read-instructions': value = store.instructions(request.data.scope); break;
         case 'save-instructions': value = store.instructions(request.data.scope, request.data.content); notify(); break;
         case 'read-proxy-config': value = store.proxyConfig(); break;
+        case 'save-proxy-port':
+          if (!['stopped','failed'].includes(gateway.state().state)) throw new Error('Stop the gateway before changing its port');
+          store.setGatewayPort(request.data.port); value = state(); notify(); break;
         case 'save-proxy-config': {
           if (gateway.state().state !== 'stopped') throw new Error('Stop the gateway before editing its configuration');
           value = store.proxyConfig(request.data.content); break;
@@ -116,11 +121,11 @@ function disableTelemetryTraffic() {
 
 async function start() {
   fs.mkdirSync(home, { recursive: true });
-  await app.whenReady();
-  store = new HubStore(home, safeStorage);
+  if (process.platform !== 'win32' && fs.existsSync(path.join(home,'axhub.credentials.bin'))) await app.whenReady();
+  store = new HubStore(home, selectEncryption(electron,bin));
   gateway = new EmbeddedGateway(store, bin, notify);
   control = await startControl(store);
-  disableTelemetryTraffic();
+  app.whenReady().then(disableTelemetryTraffic);
   installIPC();
   app.on('before-quit', event => {
     if (quitting) return;
@@ -137,9 +142,6 @@ async function start() {
     window.on('page-title-updated', event => { event.preventDefault(); if (!window.isDestroyed()) window.setTitle('AXHub'); });
   });
   if (store.data.proxy.enabled) gateway.start().catch(() => notify());
-  const smoke = process.argv.includes('--axhub-smoke-test') && process.env.AXHUB_SMOKE_REPORT && process.env.AXHUB_HOME && process.env.AXHUB_USER_DATA;
-  require(`../${require('../package.json').axhubUpstreamMain}`);
-  if (smoke) await smokeDesktop(process.env.AXHUB_SMOKE_REPORT);
 }
 async function smokeDesktop(reportFile) {
   const evidence = { config: store.file, home, bin, gpu: {}, ui: false, backend: [], gateway: false };
@@ -151,17 +153,25 @@ async function smokeDesktop(reportFile) {
         const contents = window.webContents;
         if (contents.isDestroyed() || !contents.getURL().startsWith('app://')) continue;
         try {
-          const visible = await contents.executeJavaScript(`Boolean(window.axhubBridge && document.querySelector('#axhub-settings-mount button'))`);
+          const visible = await contents.executeJavaScript(`Boolean(window.axhubBridge && document.querySelector('.axhub-launch'))`);
           if (visible && backends.size) {
             evidence.ui = true;
             evidence.url = contents.getURL();
             evidence.backend = [...backends].map(child => child.pid).filter(Boolean);
-            await contents.executeJavaScript(`document.querySelector('#axhub-settings-mount button').click()`);
+            await contents.executeJavaScript(`document.querySelector('.axhub-launch').click()`);
             await wait(300);
             evidence.settings = await contents.executeJavaScript(`Boolean(document.querySelector('.axhub-panel h1')?.textContent)`);
             if (evidence.settings) {
               const capture = await window.capturePage();
               fs.writeFileSync(path.join(path.dirname(reportFile),'settings.png'),capture.toPNG());
+              evidence.localized = await contents.executeJavaScript(`(async () => {
+                const original = document.documentElement.lang;
+                document.documentElement.lang = 'zh-CN';
+                await new Promise(r => setTimeout(r, 150));
+                const label = document.querySelector('.axhub-panel h1')?.textContent ?? '';
+                document.documentElement.lang = original;
+                return label.includes('原生协议');
+              })()`);
             }
             break;
           }
@@ -174,7 +184,7 @@ async function smokeDesktop(reportFile) {
     const gatewayState = await gateway.start();
     evidence.gateway = gatewayState.state === 'running';
     evidence.gatewayPid = gatewayState.pid;
-    evidence.ok = Boolean(evidence.settings && evidence.ui && evidence.backend.length && evidence.gateway);
+    evidence.ok = Boolean(evidence.settings && evidence.localized && evidence.ui && evidence.backend.length && evidence.gateway);
     if (!evidence.ok) evidence.error = 'The packaged window, settings panel, backend or gateway was not ready';
   } catch (error) {
     evidence.ok = false;
@@ -184,7 +194,7 @@ async function smokeDesktop(reportFile) {
     app.quit();
   }
 }
-start().catch(error => {
+function startupError(error) {
   // A concise local error dialog, never an upstream telemetry report.
   if (process.argv.includes('--axhub-smoke-test') && process.env.AXHUB_SMOKE_REPORT) {
     fs.writeFileSync(process.env.AXHUB_SMOKE_REPORT,JSON.stringify({ok:false,error:error.message}));
@@ -192,4 +202,14 @@ start().catch(error => {
     dialog.showErrorBox('AXHub startup', error.message || 'Startup failed');
   }
   app.exit(1);
-});
+}
+const startup = start();
+globalThis[Symbol.for('org.axhub.desktop.startup')] = startup;
+try {
+  // The copied preload must register its local schemes synchronously, before ready.
+  require(`../${require('../package.json').axhubUpstreamMain}`);
+  startup.then(async () => {
+    const smoke = process.argv.includes('--axhub-smoke-test') && process.env.AXHUB_SMOKE_REPORT && process.env.AXHUB_HOME && process.env.AXHUB_USER_DATA;
+    if (smoke) { await app.whenReady(); await smokeDesktop(process.env.AXHUB_SMOKE_REPORT); }
+  }).catch(startupError);
+} catch(error) { startupError(error); }

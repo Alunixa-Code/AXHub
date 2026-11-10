@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
@@ -11,6 +12,7 @@ import { verifyBackend } from './verify-backend.mjs';
 
 const require = createRequire(import.meta.url);
 const { getCurrentFuseWire, FuseV1Options } = require('@electron/fuses');
+const { HubStore } = require('../desktop/store.cjs');
 const root = path.resolve(import.meta.dirname, '..');
 const artifacts = path.join(root, '.artifacts');
 const stage = JSON.parse(fs.readFileSync(path.join(artifacts,'stage-manifest.json'),'utf8'));
@@ -33,6 +35,7 @@ const resolved = fs.realpathSync(stage.stage);
 assert(path.relative(fs.realpathSync(path.join(artifacts,'stage')),resolved).split(path.sep).length === 1);
 assert.equal(await digest(backend),stage.backendSha256);
 assert.equal(await digest(proxy),stage.proxySha256);
+if(stage.vaultSha256)assert.equal(await digest(path.join(stage.resources,'bin/axhub-vault.exe')),stage.vaultSha256);
 assert.equal(await digest(archive),stage.patchedArchiveSha256);
 const fuses = await getCurrentFuseWire(stage.fuseTarget);
 assert.equal(fuses[FuseV1Options.EnableEmbeddedAsarIntegrityValidation],48);
@@ -49,16 +52,24 @@ for (const file of [
 
 const testDir = fs.mkdtempSync(path.join(artifacts,'verify-'));
 report.run = testDir;
-if (!desktopOnly) report.backend = await verifyBackend(backend,path.join(testDir,'backend'));
+if (!desktopOnly) {
+  const sourceCore=path.join(stage.source,process.platform==='darwin'?'Contents/Resources':'resources',`codex${suffix}`);
+  report.backend = await verifyBackend(backend,path.join(testDir,'backend'),fs.existsSync(sourceCore)?sourceCore:null);
+}
 if (!backendOnly) {
   const home=path.join(testDir,'home');
   const profile=path.join(testDir,'profile');
   const childReport=path.join(testDir,'desktop.json');
+  const probe=net.createServer();
+  await new Promise((resolve,reject)=>{probe.once('error',reject);probe.listen(0,'127.0.0.1',resolve);});
+  const port=probe.address().port;
+  await new Promise(resolve=>probe.close(resolve));
+  new HubStore(home,{isEncryptionAvailable:()=>false}).setGatewayPort(port);
   const stdout=fs.createWriteStream(path.join(testDir,'desktop.stdout.log'));
   const stderr=fs.createWriteStream(path.join(testDir,'desktop.stderr.log'));
   const env={...process.env,AXHUB_HOME:home,AXHUB_USER_DATA:profile,AXHUB_SMOKE_REPORT:childReport};
   for(const key of ['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','OPENAI_API_KEY','CODEX_API_KEY','AXHUB_CONTROL_URL','AXHUB_CONTROL_TOKEN']) delete env[key];
-  const child=spawn(stage.executable,['--axhub-smoke-test','--enable-logging=stderr'],{cwd:stage.stage,windowsHide:true,stdio:['ignore','pipe','pipe'],env});
+  const child=spawn(stage.executable,['--axhub-smoke-test','--enable-logging=stderr',`--user-data-dir=${profile}`],{cwd:stage.stage,windowsHide:true,stdio:['ignore','pipe','pipe'],env});
   child.stdout.pipe(stdout);child.stderr.pipe(stderr);
   let spawnError;
   child.once('error',error=>{spawnError=error;});

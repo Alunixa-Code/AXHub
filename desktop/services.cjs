@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
+const net = require('node:net');
 const { spawn } = require('node:child_process');
 
 class EmbeddedGateway {
@@ -8,6 +9,12 @@ class EmbeddedGateway {
   state() { return { ...this.status, port: Number(this.store.data.proxy.port) || 8317 }; }
   async start() {
     if (this.child) return this.state();
+    const port = this.state().port;
+    const probe = net.createServer();
+    await new Promise((resolve, reject) => {
+      probe.once('error', error => reject(new Error(error.code === 'EADDRINUSE' ? `Gateway port ${port} is already in use. Choose a different loopback port.` : `Gateway cannot use loopback port ${port}.`)));
+      probe.listen(port, '127.0.0.1', () => probe.close(resolve));
+    });
     const config = this.store.gatewayProcessConfig();
     const binary = path.join(this.bin, process.platform === 'win32' ? 'CLIProxyAPI.exe' : 'CLIProxyAPI');
     if (!fs.existsSync(binary)) throw new Error('The bundled gateway binary is missing');
@@ -21,7 +28,6 @@ class EmbeddedGateway {
     this.status.pid = child.pid;
     child.on('error', () => { this.status = { state: 'failed', pid: null, error: 'Gateway process could not start' }; if (this.child === child) this.child = null; this.onChange(); });
     child.on('exit', code => { if (this.child === child) { this.child = null; this.status = { state: code === 0 ? 'stopped' : 'failed', pid: null, error: code === 0 ? null : `Gateway exited (${code})` }; this.onChange(); } });
-    const port = this.state().port;
     for (let attempt = 0; attempt < 60; attempt++) {
       if (this.child !== child) throw new Error(this.status.error ?? 'Gateway exited during startup');
       try {

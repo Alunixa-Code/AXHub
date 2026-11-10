@@ -98,7 +98,22 @@ function oneBundle(prefix) {
   source=unique(source,'p.app.setAppUserModelId(NY(Q9))','p.app.setAppUserModelId(`org.axhub.desktop`)');
   source=unique(source,'e.setAsDefaultProtocolClient(t)||m.warning','true||m.warning');
   source=unique(source,'var dwe=`.codex-global-state.json`,fwe=`config.toml`','var dwe=`axhub.desktop-state.json`,fwe=`axhub.config.toml`');
+  const sentry='gSe({ipcMode:x8.Classic,dsn:D5.dsn,transport:o5(NSe(t))';
+  if(source.split(sentry).length!==2)throw new Error('Expected one upstream crash reporter initialization');
+  const start=source.indexOf(sentry);
+  const call=acorn.parseExpressionAt(source,start,{ecmaVersion:'latest'});
+  // parseExpressionAt can include a comma expression; target only the first call.
+  const init=call.type==='SequenceExpression'?call.expressions[0]:call;
+  if(init.type!=='CallExpression'||init.callee.name!=='gSe')throw new Error('Unexpected crash reporter initialization');
+  source=source.slice(0,init.start)+'void 0'+source.slice(init.end);
   record(file,'isolate-desktop-identity-and-preferences',source);
+}
+{
+  const file=path.resolve(unpacked,upstreamMain);
+  if(!file.startsWith(unpacked+path.sep))throw new Error('Invalid upstream entrypoint');
+  const source=fs.readFileSync(file,'utf8');
+  const anchor='await n.a();let{initializeNodeNetworkPermissions:';
+  record(file,'await-owned-runtime-after-scheme-registration',unique(source,anchor,'await n.a();await globalThis[Symbol.for(`org.axhub.desktop.startup`)];let{initializeNodeNetworkPermissions:'));
 }
 const preload=path.join(unpacked,'.vite/build/preload.js');
 const preloadSource=fs.readFileSync(preload,'utf8');
@@ -124,7 +139,7 @@ const assets=path.join(unpacked,'webview/assets');
 }
 for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(assets,entry.name));
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
-for(const file of ['bootstrap.cjs','control.cjs','services.cjs','store.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+for(const file of ['bootstrap.cjs','control.cjs','encryption.cjs','services.cjs','store.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
 // Keep the application dependencies separate from upstream node_modules.
 fs.cpSync(path.join(root,'node_modules/smol-toml'),path.join(unpacked,'desktop/node_modules/smol-toml'),{recursive:true});
 const streams=[];

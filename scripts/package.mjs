@@ -84,8 +84,9 @@ async function stageApp() {
 
   const backend = path.join(root, '.build/bin', `codex${suffix}`);
   const proxy = path.join(root, '.build/bin', `CLIProxyAPI${suffix}`);
-  verifyNative(backend);
-  verifyNative(proxy);
+  const vault = platform === 'win32' ? path.join(root,'.build/bin/axhub-vault.exe') : null;
+  const binaries = [backend,proxy,...(vault ? [vault] : [])];
+  for (const file of binaries) verifyNative(file);
   const stageParent = path.join(artifactsDir, 'stage');
   fs.mkdirSync(stageParent, { recursive: true });
   const stage = fs.mkdtempSync(path.join(stageParent, `${platform}-${arch}-`));
@@ -98,7 +99,7 @@ async function stageApp() {
   }
   const binDir = path.join(resources, 'bin');
   fs.mkdirSync(binDir, { recursive: true });
-  for (const input of [backend, proxy]) {
+  for (const input of binaries) {
     const destination = path.join(binDir, path.basename(input));
     fs.copyFileSync(input, destination);
     if (platform !== 'win32') fs.chmodSync(destination, 0o755);
@@ -153,6 +154,7 @@ async function stageApp() {
     platform, arch, stage, bundle, executable, resources, fuseTarget, originalFuses, fuses,
     source, sourceVersion: provenance.version, sourceArchiveSha256: originalHash,
     patchedArchiveSha256: patchedHash, backendSha256: await sha256(backend), proxySha256: await sha256(proxy),
+    ...(vault ? { vaultSha256:await sha256(vault) } : {}),
   };
 }
 
@@ -170,6 +172,7 @@ if (!stageOnly) {
     [path.join(report.resources, 'app.asar'), report.patchedArchiveSha256],
     [path.join(report.resources, 'bin', `codex${suffix}`), report.backendSha256],
     [path.join(report.resources, 'bin', `CLIProxyAPI${suffix}`), report.proxySha256],
+    ...(report.vaultSha256 ? [[path.join(report.resources,'bin/axhub-vault.exe'),report.vaultSha256]] : []),
   ]) if (await sha256(file) !== hash) throw new Error(`Stage changed since verification: ${file}`);
   const builder = require('electron-builder');
   const targetPlatform = { win32: builder.Platform.WINDOWS, darwin: builder.Platform.MAC, linux: builder.Platform.LINUX }[platform];

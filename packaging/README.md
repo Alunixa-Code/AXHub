@@ -4,28 +4,27 @@ AXHub keeps the official Codex installation untouched and packages a copied Elec
 
 ## Windows build
 
-Use a checked-out copy of the installed `app` directory:
+Install the build dependencies (Node 24, Git, Rust 1.95/MSVC, and Go 1.27; the end user does not need those tools). Use the pinned local Codex installation as the source of the Electron runtime:
 
 ```powershell
-$env:AXHUB_UPSTREAM_APP = 'C:\path\to\Codex\app'
+npm ci
 npm test
-node scripts/prepare-upstream.mjs
-node scripts/patch-desktop.mjs
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-backend.ps1
-node scripts/package.mjs
-node scripts/verify.mjs
+npm run build:native
+npm run prepare:upstream
+npm run patch
+npm run package -- --stage-only
+npm run verify
+npm run package -- --use-stage
 ```
 
-The package stage contains `resources/bin/codex.exe` and `resources/bin/CLIProxyAPI.exe`, and the build emits the NSIS and portable Windows artifacts under `.artifacts/releases/`.
+Set `AXHUB_UPSTREAM_APP` at **build time** to use another copy of the same pinned `app` directory. The package stage contains the rebuilt `resources/bin/codex.exe`, `resources/bin/CLIProxyAPI.exe`, and the Windows credential helper. The release script creates NSIS and portable Windows packages under `.artifacts/releases/` only after the exact staged app passes verification.
 
 ## macOS and Linux
 
-The same ASAR patch queue, Rust native crate, protocol fixtures, and Electron Builder targets are shared across platforms.
+Build on the target OS and architecture. Use the same commands, with `AXHUB_UPSTREAM_APP` set to the upstream `.app` bundle on macOS or the directory containing `resources/app.asar` on Linux. Set `AXHUB_UPSTREAM_SHA256` to the ASAR digest from the trusted build inputs. The scripts reject unmatched versions, missing patch landmarks, wrong architectures, and unpinned V8 artifacts.
 
-Build platform-native binaries on the target host, place them in `.build/bin/` (`codex` and `CLIProxyAPI`), prepare the platform's upstream Electron application into `.build/upstream/`, then run the same `package.mjs` entry point with a platform-specific staging adapter.
-
-`packaging/electron-builder.yml` declares DMG/ZIP targets for macOS and AppImage/deb/RPM targets for Linux. Signing and notarization remain host-owned inputs and are never automated with credentials in this repository.
+The macOS stage assigns `org.axhub.desktop`, signs ad hoc by default, and targets DMG/ZIP. Set `AXHUB_MAC_SIGN_IDENTITY` for local signing with an existing certificate. Linux targets AppImage/deb. Both pipelines require target-native verification; Windows checks are not evidence that either build works on a different OS.
 
 ## Verification boundaries
 
-The local verifier proves archive contents, fuse-patched Electron startup, AXHub control-channel authentication, GPU status collection, and the presence of all four protocol and three kernel registrations. Provider credentials and live upstream calls are intentionally not part of CI.
+The verifier hashes the binaries and ASAR, checks that only the ASAR integrity fuse changed, exercises the bundled `app-server` against four loopback HTTP fixtures, verifies edits with all three kernels and restores the persisted conversation. It then launches the actual staged Electron executable with a temporary profile, checks the settings UI and localization, records GPU feature status, starts the bundled gateway, and verifies process cleanup. This does not exercise real provider credentials, hosted account entitlements, or compatibility with older official session schema versions.

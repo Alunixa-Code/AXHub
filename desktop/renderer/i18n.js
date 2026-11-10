@@ -147,6 +147,8 @@ const extras={
 for(const [locale,row] of Object.entries(extras)){
   for(const [i,key] of ['headers','noKey','bundled','axhubOnly','markdown','kernelUnavailable','modelDefault'].entries())dictionaries[locale][key]=row[i];
 }
+const ports={en:'Loopback port','zh-CN':'回环端口','zh-TW':'本機連接埠',ja:'ループバックポート',ko:'루프백 포트',es:'Puerto local',fr:'Port de bouclage',de:'Loopback-Port'};
+for(const [locale,label] of Object.entries(ports))dictionaries[locale].gatewayPort=label;
 export function localeFor(value='en') {
   const locale=value.replaceAll('_','-').toLowerCase();
   if(locale.startsWith('zh'))return /tw|hk|hant/.test(locale)?'zh-TW':'zh-CN';
