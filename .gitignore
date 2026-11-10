@@ -1,0 +1,11 @@
+/node_modules/
+/.references/
+/.build/
+/.artifacts/
+/dist/
+/target/
+/XJ.md
+/YHYQ.md
+*.log
+*.tmp
+.DS_Store
