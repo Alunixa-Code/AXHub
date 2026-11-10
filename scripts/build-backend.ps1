@@ -14,6 +14,10 @@ $env:GIT_CONFIG_VALUE_0 = 'true'
 $env:CARGO_TARGET_DIR = Join-Path $root '.build\cargo-target'
 $env:CARGO_PROFILE_RELEASE_DEBUG = '0'
 $env:CARGO_PROFILE_RELEASE_STRIP = 'symbols'
+$env:CARGO_PROFILE_RELEASE_LTO = 'off'
+$env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
+$env:CARGO_PROFILE_RELEASE_OPT_LEVEL = '2'
+$env:CARGO_PROFILE_RELEASE_PANIC = 'abort'
 $env:CARGO_BUILD_JOBS = "$Jobs"
 # Preserve upstream release optimization and static MSVC runtime configuration.
 Push-Location -LiteralPath '.references\codex\codex-rs'

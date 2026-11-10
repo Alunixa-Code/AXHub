@@ -7,6 +7,29 @@ use std::{
 };
 
 static WORKSPACES: OnceLock<RwLock<BTreeMap<String, PathBuf>>> = OnceLock::new();
+static CONTROL_ROUTE: OnceLock<(String, String)> = OnceLock::new();
+
+pub fn install_control_route(endpoint: String, token: String) -> Result<()> {
+    validate_control_endpoint(&endpoint)?;
+    CONTROL_ROUTE
+        .set((endpoint, token))
+        .map_err(|_| anyhow::anyhow!("AXHub control route was already installed"))
+}
+
+fn validate_control_endpoint(endpoint: &str) -> Result<()> {
+    let url = reqwest::Url::parse(endpoint)?;
+    if url.scheme() != "http"
+        || url.host_str() != Some("127.0.0.1")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        bail!("Invalid AXHub control endpoint");
+    }
+    Ok(())
+}
 
 pub fn remember_workspace(thread: &str, cwd: PathBuf) {
     if let Ok(mut paths) = WORKSPACES.get_or_init(Default::default).write() {
@@ -190,12 +213,18 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
 }
 
 pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
-    if let Ok(url) = std::env::var("AXHUB_CONTROL_URL") {
-        let parsed = reqwest::Url::parse(&url)?;
-        if parsed.scheme() != "http" || parsed.host_str() != Some("127.0.0.1") {
-            bail!("Invalid AXHub control endpoint");
-        }
-        let token = std::env::var("AXHUB_CONTROL_TOKEN").context("Missing control token")?;
+    let environment_route = || -> Result<(String, String)> {
+        let endpoint = std::env::var("AXHUB_CONTROL_URL").ok().context("Missing control endpoint")?;
+        let token = std::env::var("AXHUB_CONTROL_TOKEN").ok().context("Missing control token")?;
+        validate_control_endpoint(&endpoint)?;
+        Ok((endpoint, token))
+    };
+    if let Some((url, token)) = CONTROL_ROUTE
+        .get()
+        .map(|(url, token)| (url.clone(), token.clone()))
+        .or_else(|| environment_route().ok())
+    {
+        validate_control_endpoint(&url)?;
         let response = reqwest::Client::builder()
             .no_proxy()
             .timeout(std::time::Duration::from_secs(5))
@@ -209,7 +238,8 @@ pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
         let peer = response
             .remote_addr()
             .context("AXHub control response omitted its socket peer")?;
-        if !peer.ip().is_loopback() {
+        let expected_port = reqwest::Url::parse(&url)?.port_or_known_default().unwrap_or_default();
+        if !peer.ip().is_loopback() || peer.port() != expected_port {
             bail!("AXHub control response was not loopback");
         }
         return response

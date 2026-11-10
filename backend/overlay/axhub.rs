@@ -40,7 +40,7 @@ pub(crate) async fn stream(thread_id: &str, model: &str, prompt: &Prompt) -> Res
                 Ok(NativeEvent::Item(item))=>serde_json::from_value::<ResponseItem>(item).map(ResponseEvent::OutputItemDone).map_err(CodexErr::from),
                 Ok(NativeEvent::Text(text))=>Ok(ResponseEvent::OutputTextDelta(text)),
                 Ok(NativeEvent::Thinking(delta))=>Ok(ResponseEvent::ReasoningSummaryDelta{delta,summary_index:0}),
-                Ok(NativeEvent::ToolDelta{id,delta})=>Ok(ResponseEvent::ToolCallInputDelta{item_id:id.clone(),call_id:Some(id),delta}),
+                Ok(NativeEvent::ToolDelta{id,call_id,delta})=>Ok(ResponseEvent::ToolCallInputDelta{item_id:id,call_id,delta}),
                 Ok(NativeEvent::Completed{id,input_tokens,output_tokens,cached_tokens})=>Ok(ResponseEvent::Completed{
                     response_id:id,
                     token_usage:Some(TokenUsage{input_tokens,output_tokens,cached_input_tokens:cached_tokens,total_tokens:input_tokens+output_tokens,..Default::default()}),

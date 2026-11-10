@@ -25,6 +25,7 @@ pub enum NativeEvent {
     Thinking(String),
     ToolDelta {
         id: String,
+        call_id: Option<String>,
         delta: String,
     },
     Item(Value),
@@ -648,6 +649,7 @@ impl Decoder {
                     | "response.custom_tool_call_input.delta" => {
                         events.push(NativeEvent::ToolDelta {
                             id: value["item_id"].as_str().unwrap_or("").to_owned(),
+                            call_id: value["call_id"].as_str().map(str::to_owned),
                             delta: value["delta"].as_str().unwrap_or("").to_owned(),
                         })
                     }
@@ -714,6 +716,7 @@ impl Decoder {
                             call.args.push_str(args);
                             events.push(NativeEvent::ToolDelta {
                                 id: call.id.clone(),
+                                    call_id: Some(call.id.clone()),
                                 delta: args.to_owned(),
                             });
                         }
@@ -803,6 +806,7 @@ impl Decoder {
                                 call.args.push_str(t);
                                 events.push(NativeEvent::ToolDelta {
                                     id: call.id.clone(),
+                                    call_id: Some(call.id.clone()),
                                     delta: t.into(),
                                 });
                             }

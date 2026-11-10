@@ -39,6 +39,8 @@ childProcess.spawn = function (file, args, options) {
   const ownBackend = typeof file === 'string' && path.resolve(file).toLowerCase() === path.resolve(process.env.CODEX_CLI_PATH).toLowerCase() && Array.isArray(args);
   if (ownBackend) {
     const env = { ...(options?.env ?? process.env), AXHUB_MODE:'1', CODEX_HOME:home, AXHUB_CONFIG:path.join(home, 'axhub.config.toml') };
+    delete env.AXHUB_CONTROL_URL;
+    delete env.AXHUB_CONTROL_TOKEN;
     if (control && args.includes('app-server')) {
       env.AXHUB_CONTROL_URL = control.url;
       env.AXHUB_CONTROL_TOKEN = control.token;
