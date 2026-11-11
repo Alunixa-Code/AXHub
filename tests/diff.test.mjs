@@ -9,7 +9,7 @@ test('diff viewport uses one native virtualizer and cleans up on detach and remo
   const calls = [];
   const Context = {Provider: Symbol('Provider')};
   class Virtualizer {
-    constructor() { instances.push(this); }
+    constructor(config) { this.config = config; instances.push(this); }
     setup(root, content) { calls.push(['setup', root, content]); }
     cleanUp() { calls.push(['cleanup']); }
   }
@@ -27,12 +27,15 @@ test('diff viewport uses one native virtualizer and cleans up on detach and remo
   assert.equal(view.props.id, 'preview');
   assert.equal(view.props.children.type, Context.Provider);
   assert.equal(view.props.children.props.value, instances[0]);
+  assert.deepEqual(instances[0].config, {overscrollSize: 200, intersectionObserverMargin: 1000});
+  assert.equal(instances[0].axhubLargeView, false);
   const content = view.props.children.props.children;
   assert.equal(content.props.children, children);
   const root = {}, node = {parentElement: root};
   content.props.ref(node);
-  const renderedAgain = Viewport({children, className: 'overflow-y-auto'});
+  const renderedAgain = Viewport({children, className: 'overflow-y-auto', changedLines: 40_000});
   assert.equal(instances.length, 1);
+  assert.equal(instances[0].axhubLargeView, true);
   assert.equal(renderedAgain.props.children.props.children.props.ref, content.props.ref);
   content.props.ref(null);
   content.props.ref(node);
@@ -67,11 +70,13 @@ test('static diff patches require exact source landmarks and retain ordinary lim
   const route = 'Q=(0,P.jsx)(`div`,{className:`flex flex-col gap-1 overflow-y-auto p-[var(--padding-panel)] pt-0`,children:Z})';
   const patchedRoute = patchDiffRoute(route);
   assert.match(patchedRoute, /jsx\)\(AxhubDiffViewport/);
+  assert.match(patchedRoute, /changedLines:T\+E/);
   const diff = 'let V=Me,H=je>Gn;let rt=tt,at;';
   const patchedDiff = patchDiffLimits(diff);
   assert.match(patchedDiff, /Se==null\?Me:axhubVirtualSummaryTooLarge\(l\)/);
   assert.match(patchedDiff, /Se==null\?tt:axhubVirtualMetadataTooLarge\(\$e\)/);
   assert.match(patchedDiff, /H=je>Gn/);
+  assert.match(patchedDiff, /Se\?\.axhubLargeView===!0/);
   for (const [patch, source] of [[patchDiffRoute, route], [patchDiffLimits, diff]]) {
     assert.throws(() => patch(''), /anchor changed/);
     assert.throws(() => patch(source + source), /anchor changed/);
