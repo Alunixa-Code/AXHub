@@ -201,45 +201,6 @@ async function smokeDesktop(reportFile) {
                 document.documentElement.lang = original;
                 return label.includes('原生协议');
               })()`);
-              if (evidence.sessionSwitcher && process.env.AXHUB_SMOKE_SEND_TEXT) {
-                evidence.fixturePermission=await contents.executeJavaScript(`(async () => {
-                  document.querySelector('.axhub-close')?.click();
-                  const controls=[...document.querySelectorAll('#root button')];
-                  const permissions=controls.find(el=>/^(请求批准|Ask for approval)$/.test(el.textContent.trim())
-                    || /^(更改权限|Change permissions)$/.test(el.getAttribute('aria-label')??''));
-                  permissions?.click();
-                  await new Promise(resolve=>setTimeout(resolve,200));
-                  const choice=[...document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"]')]
-                    .find(el=>/完全访问权限|Full access/i.test(el.textContent));
-                  choice?.click();
-                  await new Promise(resolve=>setTimeout(resolve,200));
-                  const confirm=[...document.querySelectorAll('[role="dialog"] button')]
-                    .find(el=>/^(确认|Confirm|Turn on|使用完整访问权限)$/.test(el.textContent.trim()));
-                  confirm?.click();
-                  await new Promise(resolve=>setTimeout(resolve,500));
-                  return {opened:Boolean(permissions),selected:Boolean(choice),confirmed:Boolean(confirm)};
-                })()`);
-                const inserted=await contents.executeJavaScript(`(() => {
-                  document.querySelector('.axhub-close')?.click();
-                  const composer=document.querySelector('#root [contenteditable="true"]');
-                  if(!composer)return false;
-                  composer.focus();
-                  const range=document.createRange();range.selectNodeContents(composer);
-                  const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
-                  return document.execCommand('insertText',false,${JSON.stringify(process.env.AXHUB_SMOKE_SEND_TEXT)});
-                })()`);
-                if (inserted) {
-                  contents.sendInputEvent({type:'keyDown',keyCode:'ENTER'});
-                  contents.sendInputEvent({type:'keyUp',keyCode:'ENTER'});
-                  for(let attempt=0;attempt<120;attempt++){
-                    evidence.streamedConversation=await contents.executeJavaScript(`Boolean(document.getElementById('root')?.innerText.includes('AXHub desktop streaming verified'))`);
-                    if(evidence.streamedConversation)break;
-                    await wait(100);
-                  }
-                  fs.writeFileSync(path.join(path.dirname(reportFile),'workspace.png'),(await window.capturePage()).toPNG());
-                  fs.writeFileSync(path.join(path.dirname(reportFile),'workspace.txt'),await contents.executeJavaScript(`document.getElementById('root')?.innerText ?? ''`));
-                }
-              }
             }
             if (expectedThread) {
               evidence.sessionSwitcher=await contents.executeJavaScript(`(async () => {
@@ -262,6 +223,44 @@ async function smokeDesktop(reportFile) {
                 return false;
               })()`);
             }
+            if (evidence.sessionSwitcher && process.env.AXHUB_SMOKE_SEND_TEXT) {
+              evidence.fixturePermission=await contents.executeJavaScript(`(async () => {
+                document.querySelector('.axhub-close')?.click();
+                const controls=[...document.querySelectorAll('#root button')];
+                const permissions=controls.find(el=>/^(请求批准|Ask for approval)$/.test(el.textContent.trim())
+                  || /^(更改权限|Change permissions)$/.test(el.getAttribute('aria-label')??''));
+                permissions?.click();
+                await new Promise(resolve=>setTimeout(resolve,200));
+                const choice=[...document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"]')]
+                  .find(el=>/完全访问权限|Full access/i.test(el.textContent));
+                choice?.click();
+                await new Promise(resolve=>setTimeout(resolve,200));
+                const confirm=[...document.querySelectorAll('[role="dialog"] button')]
+                  .find(el=>/^(确认|Confirm|Turn on|使用完整访问权限)$/.test(el.textContent.trim()));
+                confirm?.click();
+                await new Promise(resolve=>setTimeout(resolve,500));
+                return {opened:Boolean(permissions),selected:Boolean(choice),confirmed:Boolean(confirm)};
+              })()`);
+              const inserted=await contents.executeJavaScript(`(() => {
+                const composer=document.querySelector('#root [contenteditable="true"]');
+                if(!composer)return false;
+                composer.focus();
+                const range=document.createRange();range.selectNodeContents(composer);
+                const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
+                return document.execCommand('insertText',false,${JSON.stringify(process.env.AXHUB_SMOKE_SEND_TEXT)});
+              })()`);
+              if (inserted) {
+                contents.sendInputEvent({type:'keyDown',keyCode:'ENTER'});
+                contents.sendInputEvent({type:'keyUp',keyCode:'ENTER'});
+                for(let attempt=0;attempt<120;attempt++){
+                  evidence.streamedConversation=await contents.executeJavaScript(`Boolean(document.getElementById('root')?.innerText.includes('AXHub desktop streaming verified'))`);
+                  if(evidence.streamedConversation)break;
+                  await wait(100);
+                }
+              }
+              fs.writeFileSync(path.join(path.dirname(reportFile),'workspace.png'),(await window.capturePage()).toPNG());
+              fs.writeFileSync(path.join(path.dirname(reportFile),'workspace.txt'),await contents.executeJavaScript(`document.getElementById('root')?.innerText ?? ''`));
+            }
             break;
           }
         } catch { /* The renderer may still be navigating. */ }
@@ -279,7 +278,7 @@ async function smokeDesktop(reportFile) {
       evidence.ok=false;
       evidence.error='The desktop composer did not render its native streaming response';
     }
-    if (!evidence.ok) evidence.error = 'The packaged window, settings panel, backend or gateway was not ready';
+    if (!evidence.ok) evidence.error ??= 'The packaged window, settings panel, backend or gateway was not ready';
   } catch (error) {
     evidence.ok = false;
     evidence.error = error.message;
