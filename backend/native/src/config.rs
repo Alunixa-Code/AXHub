@@ -16,6 +16,25 @@ pub fn install_control_route(endpoint: String, token: String) -> Result<()> {
         .map_err(|_| anyhow::anyhow!("AXHub control route was already installed"))
 }
 
+/// Invoke from the single-threaded executable entry point, before creating a runtime.
+pub fn take_control_from_environment() -> Result<()> {
+    if std::env::var_os("AXHUB_MODE").is_none() {
+        return Ok(());
+    }
+    let endpoint = std::env::var("AXHUB_CONTROL_URL").ok();
+    let token = std::env::var("AXHUB_CONTROL_TOKEN").ok();
+    // SAFETY: Both executable entry points invoke this before arg0 dispatch starts threads.
+    unsafe {
+        std::env::remove_var("AXHUB_CONTROL_URL");
+        std::env::remove_var("AXHUB_CONTROL_TOKEN");
+    }
+    match (endpoint, token) {
+        (Some(endpoint), Some(token)) => install_control_route(endpoint, token),
+        (None, None) => Ok(()),
+        _ => bail!("Incomplete AXHub control capability"),
+    }
+}
+
 fn validate_control_endpoint(endpoint: &str) -> Result<()> {
     let url = reqwest::Url::parse(endpoint)?;
     if url.scheme() != "http"
@@ -156,37 +175,30 @@ pub fn config_path() -> PathBuf {
 
 pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result<Route> {
     let selection = config.sessions.get(thread);
-    let model_id = if config
-        .models
-        .iter()
-        .any(|m| m.id == requested_model || m.model == requested_model)
-    {
-        requested_model
-    } else {
-        selection
-            .map(|s| s.model_id.as_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or(&config.default_model)
-    };
-    let use_session_kernel = selection
-        .map(|selection| {
-            requested_model.is_empty()
-                || selection.model_id == requested_model
-                || config.models.iter().any(|candidate| {
-                    candidate.id == selection.model_id && candidate.model == requested_model
-                })
-        })
-        .unwrap_or(false);
+    // The host can retain its previous model slug between turns. An explicit AXHub
+    // conversation binding is authoritative until the user clears it in the GUI.
+    let model_id = selection
+        .map(|s| s.model_id.as_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            if config
+                .models
+                .iter()
+                .any(|m| m.id == requested_model || m.model == requested_model)
+            {
+                requested_model
+            } else {
+                &config.default_model
+            }
+        });
     let mut model = config
         .models
         .iter()
         .find(|m| m.id == model_id || m.model == model_id)
         .with_context(|| format!("Choose a configured model in AXHub settings ({model_id})"))?
         .clone();
-    if use_session_kernel {
-        if let Some(kernel) = selection.and_then(|s| s.kernel) {
-            model.kernel = kernel;
-        }
+    if let Some(kernel) = selection.and_then(|s| s.kernel) {
+        model.kernel = kernel;
     }
     let provider = config
         .providers
@@ -316,8 +328,8 @@ mod tests {
         assert_eq!(select(&cfg, "b", "").unwrap().model.kernel, Kernel::Codex);
     }
     #[test]
-    fn live_model_switch_wins_over_saved_thread_binding() {
-        let cfg = HubConfig {
+    fn session_binding_wins_until_cleared_then_live_model_is_used() {
+        let mut cfg = HubConfig {
             providers: vec![Provider {
                 id: "p".into(),
                 base_url: "https://example.com/v1".into(),
@@ -352,6 +364,11 @@ mod tests {
             select(&cfg, "thread", "model-one").unwrap().model.kernel,
             Kernel::Claude
         );
+        assert_eq!(
+            select(&cfg, "thread", "model-two").unwrap().model.kernel,
+            Kernel::Claude
+        );
+        cfg.sessions.remove("thread");
         assert_eq!(
             select(&cfg, "thread", "model-two").unwrap().model.kernel,
             Kernel::Dsh

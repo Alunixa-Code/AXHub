@@ -297,6 +297,8 @@ pub async fn execute(name: &str, args: &Value, cwd: &Path) -> Result<Value> {
         };
         cmd.current_dir(cwd)
             .kill_on_drop(true)
+            .env_remove("AXHUB_CONTROL_URL")
+            .env_remove("AXHUB_CONTROL_TOKEN")
             .stdin(std::process::Stdio::null());
         let output = tokio::time::timeout(Duration::from_millis(timeout), cmd.output())
             .await

@@ -38,6 +38,21 @@ test('session switch changes only routing and retains independent defaults',()=>
     assert.throws(()=>store.removeProvider('p'));
   } finally {cleanup();}
 });
+test('saved conversation binding wins until cleared, matching the Rust registry',()=>{
+  const {store,cleanup}=setup();
+  try {
+    store.saveProvider({id:'p',name:'Test',base_url:'https://example.com/v1',protocol:'responses'});
+    store.saveModel({id:'a',name:'A',provider_id:'p',model:'model-one',kernel:'codex'});
+    store.saveModel({id:'b',name:'B',provider_id:'p',model:'model-two',kernel:'dsh'});
+    const thread='01a1c5ef-7828-7512-89f6-c101d8eb6494';
+    store.select({thread_id:thread,model_id:'a',kernel:'claude'});
+    assert.equal(store.runtime(thread,'model-two').model.id,'a');
+    assert.equal(store.runtime(thread,'model-two').model.kernel,'claude');
+    store.select({thread_id:thread,model_id:null});
+    assert.equal(store.runtime(thread,'model-two').model.id,'b');
+    assert.equal(store.runtime(thread,'model-two').model.kernel,'dsh');
+  } finally {cleanup();}
+});
 test('instruction scope cannot escape the shared home',()=>{
   const {store,directory,cleanup}=setup();
   try {
