@@ -45,11 +45,21 @@ function existingInstallations() {
     { encoding: 'utf8', windowsHide: true }).replace(/^\uFEFF/, '').trim());
 }
 
+function existingShortcuts() {
+  const script = `$ErrorActionPreference='Stop'; $found=@(); $shell=New-Object -ComObject WScript.Shell; foreach($kind in @('Desktop','CommonDesktopDirectory','Programs','CommonPrograms')) { $folder=[Environment]::GetFolderPath($kind); if($folder) { $file=Join-Path $folder 'AXHub.lnk'; if(Test-Path -LiteralPath $file) { $found+=@{file=$file;target=$shell.CreateShortcut($file).TargetPath} } } }; ConvertTo-Json -Compress -InputObject @($found)`;
+  return JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+    { encoding: 'utf8', windowsHide: true }).replace(/^\uFEFF/, '').trim());
+}
+
 function guardExistingInstallation() {
   for (const entry of existingInstallations()) {
     const executable = /^"([^"]+)"/.exec(entry.uninstall ?? '')?.[1];
     assert(executable, 'An existing AXHub installation has an unrecognized uninstall command');
     assertOwnedRun(path.dirname(executable));
+  }
+  for (const shortcut of existingShortcuts()) {
+    assert(shortcut.target, 'An existing AXHub shortcut has no target');
+    assertOwnedRun(path.dirname(shortcut.target));
   }
 }
 
@@ -179,6 +189,7 @@ async function uninstall(installRoot, runRoot) {
   assert.equal(code, 0, 'NSIS uninstaller failed');
   assert(!fs.existsSync(path.join(installRoot, 'AXHub.exe')), 'NSIS uninstaller retained the app');
   assert.equal(existingInstallations().length, 0, 'NSIS uninstall left AXHub registrations');
+  assert.equal(existingShortcuts().length, 0, 'NSIS uninstall left AXHub shortcuts');
   return true;
 }
 
@@ -211,7 +222,7 @@ try {
   results = {
     ok: true,
     portable: { file: portable.file, sha256: portable.sha256, ...portableResult },
-    installer: { file: installer.file, sha256: installer.sha256, payloadHashes: true, uninstalled, ...installerResult },
+    installer: { file: installer.file, sha256: installer.sha256, payloadHashes: true, uninstalled, shortcutsRemoved: true, ...installerResult },
   };
 } finally {
   if (installed || fs.existsSync(path.join(installerRoot, 'Uninstall AXHub.exe'))) {

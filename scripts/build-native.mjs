@@ -60,6 +60,8 @@ if(windows) {
     RUSTY_V8_SRC_BINDING_PATH:await fetchVerified(binding,hashLine(manifestData,binding)),
     CARGO_NET_GIT_FETCH_WITH_CLI:'true',CARGO_TARGET_DIR:path.join(root,'.build/cargo-target'),
     CARGO_PROFILE_RELEASE_DEBUG:'0',CARGO_PROFILE_RELEASE_STRIP:'symbols',
+    CARGO_PROFILE_RELEASE_LTO:'off',CARGO_PROFILE_RELEASE_CODEGEN_UNITS:'16',
+    CARGO_PROFILE_RELEASE_OPT_LEVEL:'2',CARGO_PROFILE_RELEASE_PANIC:'abort',
     CARGO_BUILD_JOBS:process.env.AXHUB_BUILD_JOBS??'1',
   };
   execFileSync('cargo',[`+${lock.codex.rust}`,'build','--release','-p','codex-cli','--bin','codex','--target',target],{cwd:path.join(source,'codex-rs'),env,stdio:'inherit'});
