@@ -267,7 +267,7 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
       result.officialReadBack=true;
     }
     await rpc.stop();
-    result.compaction=await verifyCompaction(binary,path.join(directory,'compaction'),Rpc);
+    result.compaction=await verifyCompaction(binary,path.join(directory,'compaction'),Rpc,officialBinary);
     result.ok=true;
     fs.writeFileSync(path.join(directory,'backend-report.json'),JSON.stringify(result,null,2)+'\n');
     return result;

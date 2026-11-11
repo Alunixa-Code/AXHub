@@ -18,9 +18,10 @@ assert(smoke.backend.crossProtocolRoundtrip && smoke.desktop.sharedSession && sm
 assert(smoke.backend.compaction?.ok && smoke.backend.compaction.manual && smoke.backend.compaction.automatic,
   'The native manual and automatic compact RPC paths must pass');
 for (const gate of ['nativeCipherReplay','allProtocolRecovery','otherResponsesProviderRecovery','repeatedCompaction','multipleCheckpointWindow',
-  'restartRecovery','invalidResponseRollback','missingCheckpointRejected','storageFailureRollback','tokenBudgetRouteDispatch']) {
+  'restartRecovery','invalidResponseRollback','missingCheckpointRejected','storageFailureRollback','tokenBudgetRouteDispatch','manualTokenBudgetRouteDispatch']) {
   assert(smoke.backend.compaction[gate], `Compaction regression gate is missing: ${gate}`);
 }
+if(smoke.backend.officialReadBack)assert(smoke.backend.compaction.officialReadBack,'Official backend must also read compacted AXHub sessions');
 assert(smoke.desktop.streamedConversation, 'The actual desktop composer must render a native provider response');
 assert(packaged.installer.uninstalled && packaged.installer.shortcutsRemoved && packaged.installer.payloadHashes);
 assert.equal(release.stage, smoke.stage);

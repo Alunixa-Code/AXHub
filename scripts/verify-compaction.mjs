@@ -45,7 +45,7 @@ function streamedResponse(protocol,text,ordinal,inputTokens=10) {
   return [{responseId:id,candidates:[{content:{role:'model',parts:[{text}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:10,candidatesTokenCount:2}}];
 }
 
-export async function verifyCompaction(binary,directory,Rpc) {
+export async function verifyCompaction(binary,directory,Rpc,officialBinary=null) {
   const home=path.join(directory,'home');
   const workspace=path.join(directory,'workspace');
   fs.mkdirSync(home,{recursive:true});
@@ -236,6 +236,20 @@ export async function verifyCompaction(binary,directory,Rpc) {
     assert(hasCipher(requests.at(-1).body));
     result.automatic=true;
     result.tokenBudgetRouteDispatch=true;
+    await compact(auto.id);
+    result.manualTokenBudgetRouteDispatch=true;
+    if(officialBinary) {
+      await rpc.stop();
+      const officialEnv={...env};
+      for(const key of ['AXHUB_MODE','AXHUB_CONFIG','AXHUB_CONTROL_URL','AXHUB_CONTROL_TOKEN'])delete officialEnv[key];
+      rpc=new Rpc(officialBinary,officialEnv,workspace,path.join(directory,'official-read.stderr.log'));
+      await rpc.init();
+      const read=await rpc.call('thread/read',{threadId:thread.id,includeTurns:true});
+      assert.equal(read.thread.id,thread.id);
+      assert(JSON.stringify(read.thread).includes(userText),'Official backend lost the compacted thread user history');
+      assert(JSON.stringify(read.thread).includes(hiddenText),'Official backend lost the original assistant transcript');
+      result.officialReadBack=true;
+    }
     assert(!requests.some(entry=>entry.error),requests.find(entry=>entry.error)?.error);
     result.requestCount=requests.length;
     result.ok=true;
