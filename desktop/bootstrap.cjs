@@ -303,6 +303,17 @@ try {
   // The copied preload must register its local schemes synchronously, before ready.
   require(`../${require('../package.json').axhubUpstreamMain}`);
   startup.then(async () => {
+    const benchmark = process.argv.includes('--axhub-diff-benchmark') && process.env.AXHUB_DIFF_BENCHMARK_REPORT
+      && process.env.AXHUB_DIFF_BENCHMARK_FIXTURES && process.env.AXHUB_HOME && process.env.AXHUB_USER_DATA;
+    if (benchmark) {
+      await app.whenReady();
+      await require('./diff-benchmark.cjs').benchmarkDesktop({
+        app, BrowserWindow, backends, version: productVersion,
+        reportFile: process.env.AXHUB_DIFF_BENCHMARK_REPORT,
+        fixtureFile: process.env.AXHUB_DIFF_BENCHMARK_FIXTURES,
+      });
+      return;
+    }
     const smoke = process.argv.includes('--axhub-smoke-test') && process.env.AXHUB_SMOKE_REPORT && process.env.AXHUB_HOME && process.env.AXHUB_USER_DATA;
     if (smoke) { await app.whenReady(); await smokeDesktop(process.env.AXHUB_SMOKE_REPORT); }
   }).catch(startupError);

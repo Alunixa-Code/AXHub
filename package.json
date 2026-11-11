@@ -20,6 +20,7 @@
     "verify": "node scripts/verify.mjs",
     "verify:packaged": "node scripts/verify-packaged.mjs",
     "verify:compaction": "node scripts/run-compaction-verifier.mjs",
+    "verify:performance": "node scripts/verify-diff-performance.mjs",
     "prepare:desktop": "node scripts/patch-desktop.mjs"
   },
   "devDependencies": {
