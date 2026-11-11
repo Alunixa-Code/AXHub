@@ -3,12 +3,12 @@
   "version": "0.1.0",
   "platform": "win32",
   "architecture": "x64",
-  "applicationSourceRevision": "331cf16768963bca27b72d9749120491e5055983",
-  "verificationSourceRevision": "0e0dfdcf53e214a96367c0d336409d1bfcab6335",
-  "verifiedAt": "2026-11-11T04:10:07.264Z",
+  "applicationSourceRevision": "afb00fc41ab59ee0c50317981d71e2c9e1a5019d",
+  "verificationSourceRevision": "cc102f0a3b197bb59e496e52072bc494d08ec1a0",
+  "verifiedAt": "2026-11-11T04:28:41.692Z",
   "upstreamVersion": "26.1002.52244",
   "checksums": {
-    "appAsar": "fd3090e4759ef5d401fad5b52c09687b2026d966c707adad6a62a265bfed9748",
+    "appAsar": "2cd0eb1fd0c8968e481be430c9ecbf434c19db7f95f51e964cc63d2158666b61",
     "backend": "ad6c7487012f4c6ca8eb57849438e7ac3f8b78e0c3c0e9c1a3ee7739e2f8fb70",
     "gateway": "5999ae5da697622cc29860d346e8fd11c0fffdf9db4b28dfdb282b00f8a4e047",
     "credentialHelper": "11ae2f0423920b563fff0a83fd12217e4195fa535d22f5545ddba552c57a56f0"
@@ -59,6 +59,7 @@
     "accountFreeWorkspace": true,
     "desktopSharedSession": true,
     "desktopSessionSwitcher": true,
+    "desktopNativeStreaming": true,
     "localization": true,
     "credentialEncryption": {
       "backend": "windows_dpapi",
@@ -78,18 +79,18 @@
   "artifacts": [
     {
       "name": "AXHub-0.1.0-Setup-x64.exe.blockmap",
-      "bytes": 626027,
-      "sha256": "c503b51f1f751b4d0a010995835c57a35fd86177fae94bd5dddf417594e4efd9"
+      "bytes": 626100,
+      "sha256": "a578e542b429e70b51450b2a1ee967bcaeafb57cb8a759c33cbc05e36de65378"
     },
     {
       "name": "AXHub-0.1.0-Setup-x64.exe",
-      "bytes": 615016387,
-      "sha256": "2e2eaf2e9e6605f9aa1f96c0e9801a23334cbb96d3b08ebcd8e00cf6e5cde761"
+      "bytes": 615018227,
+      "sha256": "af3b454a311919d1caddd06246d16f51767108c7d6c7e3ddc001f970af8e8372"
     },
     {
       "name": "AXHub-0.1.0-portable-x64.exe",
-      "bytes": 614789111,
-      "sha256": "fd9aa28377749093b92b8e05e2acf59600f3af47aafc71b8b6e17fe7d182f582"
+      "bytes": 614790978,
+      "sha256": "0eb13b560c31239cfa4c438fadf3258b22e87bf66af772a61a710e1073da98f9"
     }
   ],
   "boundaries": [
