@@ -1,21 +1,21 @@
 {
   "product": "AXHub",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "platform": "win32",
   "architecture": "x64",
-  "applicationSourceRevision": "afb00fc41ab59ee0c50317981d71e2c9e1a5019d",
-  "verificationSourceRevision": "cc102f0a3b197bb59e496e52072bc494d08ec1a0",
-  "verifiedAt": "2026-11-11T04:28:41.692Z",
+  "applicationSourceRevision": "b526e60c4c299488f6532db3e66300202126d281",
+  "verificationSourceRevision": "56c42953bcd13ffbff8cdc9df2a46ab0bf1fcf59",
+  "verifiedAt": "2026-11-11T06:27:29.633Z",
   "upstreamVersion": "26.1002.52244",
   "checksums": {
-    "appAsar": "2cd0eb1fd0c8968e481be430c9ecbf434c19db7f95f51e964cc63d2158666b61",
-    "backend": "ad6c7487012f4c6ca8eb57849438e7ac3f8b78e0c3c0e9c1a3ee7739e2f8fb70",
-    "gateway": "5999ae5da697622cc29860d346e8fd11c0fffdf9db4b28dfdb282b00f8a4e047",
+    "appAsar": "249d06689379bec1478633b93036e3f791c59e04ae78d2a5e37750642380bb6b",
+    "backend": "53b729462096d4bd32e1aa399b84c764bb886a8c12c0302360fe99562211b751",
+    "gateway": "3ab372b39a24fa7dbcc0e06f1c1f623949d145fe313c91d1583064fda9225f97",
     "credentialHelper": "11ae2f0423920b563fff0a83fd12217e4195fa535d22f5545ddba552c57a56f0"
   },
   "tests": {
     "node": 9,
-    "rust": 19,
+    "rust": 32,
     "rustFormatting": true,
     "gitWhitespace": true
   },
@@ -50,6 +50,24 @@
   ],
   "verified": {
     "protocolRoundtrip": true,
+    "responsesCompaction": {
+      "ok": true,
+      "manual": true,
+      "nativeCipherReplay": true,
+      "allProtocolRecovery": true,
+      "otherResponsesProviderRecovery": true,
+      "repeatedCompaction": true,
+      "multipleCheckpointWindow": true,
+      "restartRecovery": true,
+      "invalidResponseRollback": true,
+      "missingCheckpointRejected": true,
+      "storageFailureRollback": true,
+      "automatic": true,
+      "tokenBudgetRouteDispatch": true,
+      "manualTokenBudgetRouteDispatch": true,
+      "officialReadBack": true,
+      "requestCount": 19
+    },
     "bindingPrecedence": true,
     "persistedTranscript": true,
     "officialBackendReadback": true,
@@ -78,19 +96,19 @@
   },
   "artifacts": [
     {
-      "name": "AXHub-0.1.0-Setup-x64.exe.blockmap",
-      "bytes": 626100,
-      "sha256": "a578e542b429e70b51450b2a1ee967bcaeafb57cb8a759c33cbc05e36de65378"
+      "name": "AXHub-0.1.1-Setup-x64.exe.blockmap",
+      "bytes": 627713,
+      "sha256": "4e32d6d06c99e9ed3754e04c8f3d666a9cf2f9cf98b11c3e7feac9cacc8c1169"
     },
     {
-      "name": "AXHub-0.1.0-Setup-x64.exe",
-      "bytes": 615018227,
-      "sha256": "af3b454a311919d1caddd06246d16f51767108c7d6c7e3ddc001f970af8e8372"
+      "name": "AXHub-0.1.1-Setup-x64.exe",
+      "bytes": 615005867,
+      "sha256": "27c94fbeefd18d044fdc40c80899ebcdf4a04aad86028181969bd501feb75b0b"
     },
     {
-      "name": "AXHub-0.1.0-portable-x64.exe",
-      "bytes": 614790978,
-      "sha256": "0eb13b560c31239cfa4c438fadf3258b22e87bf66af772a61a710e1073da98f9"
+      "name": "AXHub-0.1.1-portable-x64.exe",
+      "bytes": 614778608,
+      "sha256": "51e30cd739d092d540a01e8a13ae66966a766530951cfd09f8e6a3b2588adc26"
     }
   ],
   "boundaries": [
@@ -98,6 +116,7 @@
     "Native provider integration was verified against local HTTP/SSE fixtures, not paid provider accounts.",
     "Claude-compatible is an independently implemented seven-tool harness, not the proprietary Claude Code distribution.",
     "Claude-compatible and DSH local tools require explicit full-access and Never-approval conversation settings.",
-    "Hosted account entitlements, server-side compaction and the entire upstream extension matrix are not verified."
+    "Responses compaction is verified using local native JSON fixtures, not a paid provider account.",
+    "Hosted account entitlements and the entire upstream extension matrix are not verified."
   ]
 }
