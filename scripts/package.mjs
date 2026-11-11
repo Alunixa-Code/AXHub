@@ -104,6 +104,19 @@ async function stageApp() {
     fs.copyFileSync(input, destination);
     if (platform !== 'win32') fs.chmodSync(destination, 0o755);
   }
+  const licenses = path.join(resources, 'licenses');
+  fs.mkdirSync(licenses, { recursive: true });
+  const lock = readJson(path.join(root, 'upstream.lock.json'));
+  for (const [repository, commit, sourceFile, name] of [
+    ['codex', lock.codex.commit, 'LICENSE', 'codex-LICENSE.txt'],
+    ['codex', lock.codex.commit, 'NOTICE', 'codex-NOTICE.txt'],
+    ['proxy', lock.proxy.commit, 'LICENSE', 'CLIProxyAPI-LICENSE.txt'],
+    ['codex/axhub-v8', lock.v8.commit, 'LICENSE', 'rusty-v8-LICENSE.txt'],
+  ]) {
+    const content = execFileSync('git', ['-C', path.join(root, '.references', repository), 'show', `${commit}:${sourceFile}`]);
+    fs.writeFileSync(path.join(licenses, name), content);
+  }
+  fs.copyFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), path.join(licenses, 'AXHub-NOTICES.md'));
   // Do not silently fall back to the original bundled core. Preserve other
   // platform helpers and native modules required by the copied desktop.
   for (const name of ['codex', 'codex.exe']) {
@@ -151,6 +164,7 @@ async function stageApp() {
     execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
   }
   return {
+    sourceRevision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
     platform, arch, stage, bundle, executable, resources, fuseTarget, originalFuses, fuses,
     source, sourceVersion: provenance.version, sourceArchiveSha256: originalHash,
     patchedArchiveSha256: patchedHash, backendSha256: await sha256(backend), proxySha256: await sha256(proxy),

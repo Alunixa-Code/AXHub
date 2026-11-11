@@ -15,6 +15,7 @@ npm run patch
 npm run package -- --stage-only
 npm run verify
 npm run package -- --use-stage
+npm run verify:packaged
 ```
 
 Set `AXHUB_UPSTREAM_APP` at **build time** to use another copy of the same pinned `app` directory. The package stage contains the rebuilt `resources/bin/codex.exe`, `resources/bin/CLIProxyAPI.exe`, and the Windows credential helper. The release script creates NSIS and portable Windows packages under `.artifacts/releases/` only after the exact staged app passes verification.
@@ -28,3 +29,5 @@ The macOS stage assigns `org.axhub.desktop`, signs ad hoc by default, and target
 ## Verification boundaries
 
 The verifier hashes the binaries and ASAR, checks that only the ASAR integrity fuse changed, exercises the bundled `app-server` against four loopback HTTP fixtures, verifies edits with all three kernels and restores the persisted conversation. It then launches the actual staged Electron executable with a temporary profile, checks the settings UI and localization, records GPU feature status, starts the bundled gateway, and verifies process cleanup. This does not exercise real provider credentials, hosted account entitlements, or compatibility with older official session schema versions.
+
+On Windows, `verify:packaged` additionally hashes the generated installer and portable executables, starts the portable app, performs an actual temporary NSIS installation, compares installed payload hashes, launches the installed app, and runs its uninstaller. It rejects an existing AXHub installation outside the verification workspace instead of overwriting it. Registry entries and shortcuts created by the verification installation are removed by NSIS.
