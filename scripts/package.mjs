@@ -199,7 +199,7 @@ if (!stageOnly) {
     publish: 'never',
   });
   const built = await Promise.all(files.map(async file => ({ file, bytes: fs.statSync(file).size, sha256: await sha256(file) })));
-  const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').replace(/^\uFEFF/, '');
+  const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const releaseNotes = changelog.split(/^---\s*$/m, 1)[0].trim() + '\n';
   if (!releaseNotes.startsWith(`# AXHub ${meta.version}\n`)) throw new Error('CHANGELOG.md does not begin with this release version');
   fs.writeFileSync(path.join(artifactsDir, 'releases', `AXHub-${meta.version}-RELEASE-NOTES.md`), releaseNotes);

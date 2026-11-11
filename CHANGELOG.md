@@ -43,4 +43,4 @@
 
 Windows x64 具有实际安装和运行证据；macOS/Linux 流程尚未在对应平台实测喵~
 
-服务商测试使用本地 HTTP/SSE 与 JSON 夹具，未验证真实账户计费、托管服务权限或全部上游扩展功能；Claude-compatible 是独立兼容内核，不是完整的官方 Claude Code 工具集喵~
+服务商测试使用本地 HTTP/SSE 夹具，未验证真实账户计费、托管服务权限、服务器端压缩或全部上游扩展功能；Claude-compatible 是独立兼容内核，不是完整的官方 Claude Code 工具集喵~
