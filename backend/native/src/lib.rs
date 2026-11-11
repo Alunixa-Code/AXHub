@@ -1,5 +1,7 @@
+pub mod compaction;
 pub mod config;
 pub mod kernels;
+pub mod portable_history;
 pub mod protocols;
 pub mod tools;
 

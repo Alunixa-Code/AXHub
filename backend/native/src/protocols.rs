@@ -367,7 +367,7 @@ fn gemini_contents(request: &NativeRequest) -> Result<Vec<Value>> {
     Ok(messages)
 }
 
-fn responses_input(input: &[Value]) -> Vec<Value> {
+pub(crate) fn responses_input(input: &[Value]) -> Vec<Value> {
     input
         .iter()
         .filter_map(|item| {
@@ -390,6 +390,24 @@ fn responses_input(input: &[Value]) -> Vec<Value> {
 
 pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
     validate_endpoint(&request.route.provider.base_url)?;
+    let restored;
+    let request = if request
+        .input
+        .iter()
+        .any(crate::portable_history::is_compaction)
+    {
+        restored = NativeRequest {
+            input: crate::portable_history::for_route(
+                &crate::config::home(),
+                &request.route,
+                &request.input,
+            )?,
+            ..request.clone()
+        };
+        &restored
+    } else {
+        request
+    };
     let route = &request.route;
     let base = route.provider.base_url.trim_end_matches('/');
     let model = &route.model.model;

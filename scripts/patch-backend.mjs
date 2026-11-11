@@ -42,12 +42,51 @@ patch('Cargo.toml',s=>{
   s=once(s,'[workspace]','[workspace]\nexclude = ["axhub-native"]');
   return once(s,'v8 = { git = "https://github.com/openai-oss-forks/rusty_v8.git", rev = "90a65f887a0c0f048f3784afbcb320b373c8a2e0" }','v8 = { path = "../axhub-v8" }');
 });
-for(const [source,dest] of [['axhub.rs','core/src/axhub.rs'],['axhub_tools.rs','core/src/tools/handlers/axhub_tools.rs']]) {
+for(const [source,dest] of [['axhub.rs','core/src/axhub.rs'],['axhub_compact.rs','core/src/axhub_compact.rs'],['axhub_tools.rs','core/src/tools/handlers/axhub_tools.rs']]) {
   writeChanged(path.join(base,dest),fs.readFileSync(path.join(root,'backend/overlay',source)));
 }
 patch('core/Cargo.toml',s=>once(s,'[dependencies]','[dependencies]\naxhub-native = { path = "../axhub-native" }'));
-patch('core/src/lib.rs',s=>once(s,'mod client;','mod client;\nmod axhub;'));
+patch('core/src/lib.rs',s=>once(s,'mod client;','mod client;\nmod axhub;\nmod axhub_compact;'));
 patch('core/src/client.rs',s=>once(s,'        let wire_api = self.client.state.provider.info().wire_api;','        if std::env::var_os("AXHUB_MODE").is_some() {\n            return crate::axhub::stream(&self.client.state.thread_id.to_string(), &model_info.slug, prompt).await;\n        }\n        let wire_api = self.client.state.provider.info().wire_api;'));
+// The isolated host provider is a placeholder. Dispatch compaction from the
+// real per-conversation AXHub route, not the placeholder's capabilities.
+patch('core/src/tasks/compact.rs',s=>{
+  s=once(s,'if ctx.config.features.enabled(Feature::TokenBudget) {','if std::env::var_os("AXHUB_MODE").is_none() && ctx.config.features.enabled(Feature::TokenBudget) {');
+  return once(s,'let result = match ctx.provider.capabilities().remote_compaction {',`let capability = if std::env::var_os("AXHUB_MODE").is_some() {
+            RemoteCompactionSupport::Unsupported
+        } else {
+            ctx.provider.capabilities().remote_compaction
+        };
+        let result = match capability {`);
+});
+patch('core/src/session/turn.rs',s=>{
+  s=once(s,'auto_compaction_enabled && !turn_context.config.features.enabled(Feature::TokenBudget);',`auto_compaction_enabled && (std::env::var_os("AXHUB_MODE").is_some()
+            || !turn_context.config.features.enabled(Feature::TokenBudget));`);
+  s=once(s,'if turn_context.config.features.enabled(Feature::TokenBudget) {','if std::env::var_os("AXHUB_MODE").is_none() && turn_context.config.features.enabled(Feature::TokenBudget) {');
+  return once(s,'    match turn_context.provider.capabilities().remote_compaction {',`    let capability = if std::env::var_os("AXHUB_MODE").is_some() {
+        RemoteCompactionSupport::Unsupported
+    } else {
+        turn_context.provider.capabilities().remote_compaction
+    };
+    match capability {`);
+});
+patch('core/src/session/async_compaction.rs',s=>once(s,
+  '    features.enabled(Feature::AsyncCompaction)',
+  '    std::env::var_os("AXHUB_MODE").is_none() && features.enabled(Feature::AsyncCompaction)',
+));
+patch('core/src/compact.rs',s=>once(s,
+  `) -> CodexResult<String> {
+    let compaction_item = TurnItem::ContextCompaction(ContextCompactionItem::new());`,
+  `) -> CodexResult<String> {
+    if std::env::var_os("AXHUB_MODE").is_some()
+        && let Some(summary) = crate::axhub_compact::try_compact(
+            &sess, &turn_context, &replacement_step_context, &world_state,
+        ).await?
+    {
+        return Ok(summary);
+    }
+    let compaction_item = TurnItem::ContextCompaction(ContextCompactionItem::new());`,
+));
 patch('core/src/tools/handlers/mod.rs',s=>'pub(crate) mod axhub_tools;\n'+s);
 patch('core/src/tools/spec_plan.rs',s=>once(s,'    add_core_tool_sources(&context, &mut registry);\n\n    let registered_mcp_tools',`    add_core_tool_sources(&context, &mut registry);
     if std::env::var_os("AXHUB_MODE").is_some() {
