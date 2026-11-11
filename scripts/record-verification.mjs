@@ -17,6 +17,10 @@ const releaseNotes = path.join(root, '.artifacts/releases', `AXHub-${release.ver
 assert(fs.existsSync(releaseNotes) && fs.readFileSync(releaseNotes, 'utf8').startsWith(`# AXHub ${release.version}\n`),
   'Release notes must describe this exact version before recording verification');
 assert(smoke.ok && packaged.ok && packaged.cleanup, 'Run full desktop and packaged verification first');
+assert(smoke.proxyManagement?.ok && smoke.proxyManagement.managementAuth.validKeyAccepted
+  && smoke.proxyManagement.managementKeyStoredOnlyInOperatingSystemVault,
+  'Embedded OAuth management must pass its live local gateway verification');
+assert(smoke.desktop.oauthAccountsUI,'The localized account-pool panel must render in the actual desktop');
 assert(smoke.backend.crossProtocolRoundtrip && smoke.desktop.sharedSession && smoke.desktop.sessionSwitcher);
 assert(smoke.backend.compaction?.ok && smoke.backend.compaction.manual && smoke.backend.compaction.automatic,
   'The native manual and automatic compact RPC paths must pass');
@@ -95,6 +99,8 @@ const report = {
       })),
     },
     gatewayLifecycle: smoke.desktop.gateway,
+    embeddedOAuthManagement: smoke.proxyManagement,
+    localizedOAuthAccountsUI: smoke.desktop.oauthAccountsUI,
     installedPayloadHashes: packaged.installer.payloadHashes,
     installerStartup: packaged.installer.ok,
     portableStartup: packaged.portable.ok,

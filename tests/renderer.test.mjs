@@ -14,6 +14,19 @@ test('every supported locale contains all AXHub UI translation keys',()=>{
   assert.equal(localeFor('fr-CA'),'fr');
 });
 
+test('OAuth account-pool controls are translated in every supported locale',()=>{
+  for(const locale of ['en','zh-CN','zh-TW','ja','ko','es','fr','de']){
+    const strings=dictionaries[locale];
+    for(const key of ['accounts','addOAuthAccount','oauthProvider','oauthWaiting','oauthCancel','oauthRefresh',
+      'oauthRefreshAll','oauthEnable','oauthDisable','oauthDelete','poolStrategy','poolRoundRobin',
+      'poolWeighted','poolFillFirst','accountWeight']){
+      assert(strings[key]?.trim().length>0,`${locale}:${key}`);
+    }
+  }
+  assert.equal(dictionaries['zh-CN'].accounts,'OAuth 账号');
+  assert.equal(dictionaries['zh-TW'].accounts,'OAuth 帳號');
+});
+
 test('session switcher is scoped to a valid active local thread only',()=>{
   const id='01a1c5ef-7828-7512-89f6-c101d8eb6494';
   assert.equal(activeLocalThread(id,{pathname:'/'}),id);

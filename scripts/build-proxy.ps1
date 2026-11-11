@@ -8,8 +8,17 @@ $env:GOTOOLCHAIN = 'local'
 New-Item -ItemType Directory -Force -Path '.build\bin' | Out-Null
 $version = (Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version
 Push-Location -LiteralPath '.references\proxy'
+$overlay = $null
 try {
-    & $go build -trimpath -ldflags "-s -w -X main.Version=axhub-$version" -o "$root\.build\bin\CLIProxyAPI.exe" ./cmd/server
+    $overlay = (& node (Join-Path $root 'scripts\proxy-overlay.mjs') create).Trim()
+    if ($LASTEXITCODE -ne 0 -or !$overlay) { throw 'Could not prepare the pinned loopback OAuth callback patch' }
+    & $go build -trimpath -overlay $overlay -ldflags "-s -w -X main.Version=axhub-$version" -o "$root\.build\bin\CLIProxyAPI.exe" ./cmd/server
     if ($LASTEXITCODE -ne 0) { throw "CLIProxyAPI build failed: $LASTEXITCODE" }
-} finally { Pop-Location }
+} finally {
+    if ($overlay) {
+        & node (Join-Path $root 'scripts\proxy-overlay.mjs') clean $overlay
+        if ($LASTEXITCODE -ne 0) { throw 'Could not clean the managed CLIProxyAPI build overlay' }
+    }
+    Pop-Location
+}
 Get-FileHash -LiteralPath '.build\bin\CLIProxyAPI.exe' -Algorithm SHA256

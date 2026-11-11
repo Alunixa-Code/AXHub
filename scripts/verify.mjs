@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
 import * as asar from '@electron/asar';
 import { verifyBackend, startDesktopProvider } from './verify-backend.mjs';
+import { verifyProxyManagement } from './verify-proxy-management.mjs';
 
 const require = createRequire(import.meta.url);
 const { getCurrentFuseWire, FuseV1Options } = require('@electron/fuses');
@@ -38,6 +39,7 @@ assert.equal(await digest(backend),stage.backendSha256);
 assert.equal(await digest(proxy),stage.proxySha256);
 if(stage.vaultSha256)assert.equal(await digest(path.join(stage.resources,'bin/axhub-vault.exe')),stage.vaultSha256);
 assert.equal(await digest(archive),stage.patchedArchiveSha256);
+report.proxyManagement=await verifyProxyManagement(proxy);
 const fuses = await getCurrentFuseWire(stage.fuseTarget);
 assert.equal(fuses[FuseV1Options.EnableEmbeddedAsarIntegrityValidation],48);
 for(const [key,value] of Object.entries(stage.originalFuses)) {

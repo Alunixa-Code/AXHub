@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { HubStore, parseGatewayConfig } = require('../desktop/store.cjs');
@@ -95,8 +96,130 @@ test('embedded gateway config is loopback-only and maintains its generated clien
     assert.equal(parsed.server.host,'127.0.0.1');
     assert.equal(parsed.access['api-keys'][0],store.keys['proxy-client']);
     assert.equal(parsed.oauth['auth-dir'],path.join(store.home,'axhub-proxy','auth').replaceAll('\\','/'));
+    assert.equal(parsed.management['allow-remote'],false);
+    assert.equal(parsed.management['secret-key'],'');
+    assert.equal(parsed.management['disable-control-panel'],true);
+    assert.equal(store.keys['proxy-management'].length,64);
     assert.equal(parsed.observability.usage['usage-statistics-enabled'],false);
     assert.throws(()=>store.proxyConfig('{"server":{"host":"0.0.0.0"}}'),/owned by AXHub/);
     assert(!store.proxyConfig().content.includes(store.keys['proxy-client']));
+    assert(!store.proxyConfig().content.includes(store.keys['proxy-management']));
+    assert(!JSON.stringify(store.state()).includes(store.keys['proxy-management']));
   } finally {cleanup();}
+});
+
+test('OAuth account actions authenticate only against the bundled loopback management API',async()=>{
+  const {EmbeddedGateway,validateOAuthAuthorizationUrl}=require('../desktop/services.cjs');
+  const key='fixture-management-key-that-never-enters-renderer-state';
+  const requests=[];
+  let oauthPoll=0;
+  const server=http.createServer(async(request,response)=>{
+    let body='';
+    for await(const chunk of request)body+=chunk;
+    requests.push({method:request.method,url:request.url,authorization:request.headers.authorization,body});
+    response.setHeader('Content-Type','application/json');
+    if(request.url.startsWith('/v8/management/credentials?')) {
+      response.end(JSON.stringify({total:1,files:[{
+        name:'claude-user@example.test.json',auth_index:'fixture-index',provider:'claude',
+        email:'user@example.test',status:'active',disabled:false,unavailable:false,
+        success:7,failed:1,weight:3,updated_at:'2026-11-11T00:00:00Z',access_token:'must-not-leak',
+        refresh_token:'must-not-leak-either',path:'C:\\private\\credential.json',
+      }]}));
+      return;
+    }
+    if(request.url==='/v8/management/oauth/auth-url') {
+      const {provider}=JSON.parse(body);
+      const hosts={codex:'auth.openai.com',claude:'claude.ai'};
+      response.end(JSON.stringify({status:'ok',url:`https://${hosts[provider]}/authorize`,state:'fixture-oauth-state-12345'}));
+      return;
+    }
+    if(request.url.startsWith('/v8/management/oauth/status?')) {
+      oauthPoll++;
+      response.end(JSON.stringify({status:oauthPoll===1?'wait':'ok',saved:oauthPoll>1,adopted:oauthPoll>1}));
+      return;
+    }
+    if(request.url.startsWith('/v8/management/oauth/session?')) {
+      response.end('{"status":"ok","cancelled":true}');
+      return;
+    }
+    if(request.url==='/v8/management/credentials/refresh') {
+      response.end('{"ok":true}');
+      return;
+    }
+    if(request.url==='/v8/management/credentials/status') {
+      response.end('{"ok":true}');
+      return;
+    }
+    if(request.url==='/v8/management/credentials/fields') {
+      response.end('{"status":"ok"}');
+      return;
+    }
+    if(request.url==='/v8/management/config/routing/strategy'&&request.method==='GET') {
+      response.end('"round-robin"');
+      return;
+    }
+    if(request.url==='/v8/management/config/routing/strategy'&&request.method==='PUT') {
+      response.end('{"status":"ok","config-version":8}');
+      return;
+    }
+    if(request.url.startsWith('/v8/management/credentials?name=')) {
+      response.end('{"ok":true}');
+      return;
+    }
+    response.writeHead(404);response.end('{"error":"not_found"}');
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const port=server.address().port;
+  const store={keys:{'proxy-management':key},data:{proxy:{port}}};
+  const gateway=new EmbeddedGateway(store,'.',{});
+  gateway.status.state='running';
+  try {
+    const accounts=await gateway.accounts();
+    assert.equal(accounts.total,1);
+    assert.deepEqual(accounts.files[0],{
+      name:'claude-user@example.test.json',auth_index:'fixture-index',provider:'claude',
+      email:'user@example.test',status:'active',disabled:false,unavailable:false,
+      success:7,failed:1,weight:3,updated_at:'2026-11-11T00:00:00Z',last_refresh:'',
+    });
+    assert(!JSON.stringify(accounts).includes('must-not-leak'));
+    assert(!JSON.stringify(accounts).includes('private'));
+    const started=await gateway.startOAuth('codex');
+    assert.deepEqual({state:started.state,provider:started.provider},{state:'fixture-oauth-state-12345',provider:'codex'});
+    assert.equal(started.url,'https://auth.openai.com/authorize');
+    assert.equal(JSON.stringify(gateway.oauthSessions()).includes(started.url),false);
+    assert.equal((await gateway.oauthStatus(started.state)).status,'wait');
+    assert.equal((await gateway.oauthStatus(started.state)).status,'ok');
+    assert.deepEqual(gateway.oauthSessions(),[]);
+    await gateway.startOAuth('claude');
+    assert.deepEqual(await gateway.cancelOAuth('fixture-oauth-state-12345'),{cancelled:true});
+    await gateway.refreshAccount('claude-user@example.test.json');
+    await gateway.setAccountDisabled('claude-user@example.test.json',true);
+    await gateway.deleteAccount('claude-user@example.test.json','fixture-index');
+    assert.equal(await gateway.routingStrategy(),'round-robin');
+    assert.equal(await gateway.setRoutingStrategy('weighted-round-robin'),'weighted-round-robin');
+    await assert.rejects(()=>gateway.setRoutingStrategy('external'),/supported account-pool strategy/);
+    await gateway.setAccountWeight('claude-user@example.test.json',10);
+    await assert.rejects(()=>gateway.setAccountWeight('claude-user@example.test.json',0),/between 1 and 1,000,000/);
+    await assert.rejects(()=>gateway.startOAuth('unsupported'),/supported OAuth provider/);
+    for(const url of [
+      'http://auth.openai.com/authorize','https://auth.openai.com.attacker.invalid/authorize',
+      'https://attacker.invalid/?next=https://auth.openai.com','https://user@auth.openai.com/authorize',
+      'https://auth.openai.com:444/authorize','https://auth.openai.com/authorize#fragment',
+    ])assert.throws(()=>validateOAuthAuthorizationUrl('codex',url),/untrusted sign-in URL/);
+    assert.equal(validateOAuthAuthorizationUrl('claude','https://claude.ai/oauth/authorize'),'https://claude.ai/oauth/authorize');
+    assert(requests.every(request=>request.authorization===`Bearer ${key}`));
+    const startRequest=requests.find(request=>request.url==='/v8/management/oauth/auth-url');
+    assert.deepEqual(JSON.parse(startRequest.body),{provider:'codex',is_webui:true});
+    const statusRequest=requests.find(request=>request.url.endsWith('/credentials/status'));
+    assert.deepEqual(JSON.parse(statusRequest.body),{name:'claude-user@example.test.json',disabled:true});
+    const routingSave=requests.find(request=>request.method==='PUT'&&request.url==='/v8/management/config/routing/strategy');
+    assert.equal(JSON.parse(routingSave.body),'weighted-round-robin');
+    const weightSave=requests.find(request=>request.url==='/v8/management/credentials/fields');
+    assert.deepEqual(JSON.parse(weightSave.body),{name:'claude-user@example.test.json',weight:10});
+    assert(requests.some(request=>request.method==='DELETE'&&request.url.includes('auth_index=fixture-index')));
+    await assert.rejects(()=>gateway.managementRequest('GET','http://attacker.invalid/v8/management/credentials'),/Invalid embedded gateway management route/);
+  } finally {
+    gateway.pendingOAuth.clear();
+    await new Promise(resolve=>server.close(resolve));
+  }
 });

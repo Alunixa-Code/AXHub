@@ -1,6 +1,6 @@
 'use strict';
 const electron = require('electron');
-const { app, ipcMain, BrowserWindow, session, dialog } = electron;
+const { app, ipcMain, BrowserWindow, session, dialog, shell } = electron;
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -96,6 +96,30 @@ function installIPC() {
         }
         case 'start-proxy': value = await gateway.start(); store.data.proxy.enabled = true; store.save(); notify(); break;
         case 'stop-proxy': value = await gateway.stop(); store.data.proxy.enabled = false; store.save(); notify(); break;
+        case 'proxy-accounts': value = await gateway.accounts(); break;
+        case 'proxy-oauth-pending': value = gateway.oauthSessions(); break;
+        case 'proxy-oauth-start': {
+          const flow = await gateway.startOAuth(request.data.provider);
+          try { await shell.openExternal(flow.url); }
+          catch (error) { await gateway.cancelOAuth(flow.state).catch(() => {}); throw error; }
+          value = {state:flow.state,provider:flow.provider};
+          notify(); break;
+        }
+        case 'proxy-oauth-status': {
+          value = await gateway.oauthStatus(request.data.state);
+          if (value.status === 'ok' || value.status === 'error') notify();
+          break;
+        }
+        case 'proxy-oauth-cancel': value = await gateway.cancelOAuth(request.data.state); notify(); break;
+        case 'proxy-account-refresh': await gateway.refreshAccount(request.data.name); value = {ok:true}; notify(); break;
+        case 'proxy-account-refresh-all': await gateway.refreshAllAccounts(); value = {ok:true}; notify(); break;
+        case 'proxy-account-status': await gateway.setAccountDisabled(request.data.name,request.data.disabled); value = {ok:true}; notify(); break;
+        case 'proxy-account-weight': await gateway.setAccountWeight(request.data.name,request.data.weight); value = {ok:true}; notify(); break;
+        case 'proxy-account-delete': await gateway.deleteAccount(request.data.name,request.data.auth_index); value = {ok:true}; notify(); break;
+        case 'proxy-routing-strategy': value = await gateway.routingStrategy(); break;
+        case 'proxy-routing-strategy-save':
+          value = await gateway.setRoutingStrategy(request.data.strategy);
+          store.setGatewayStrategy(value); notify(); break;
         case 'directory': {
           const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), { properties: ['openDirectory'] });
           value = result.canceled ? null : result.filePaths[0]; break;
@@ -147,7 +171,7 @@ async function start() {
   if (store.data.proxy.enabled) gateway.start().catch(() => notify());
 }
 async function smokeDesktop(reportFile) {
-  const evidence = { config: store.file, home, bin, gpu: {}, ui: false, workspace: false, backend: [], gateway: false };
+  const evidence = { config: store.file, home, bin, gpu: {}, ui: false, workspace: false, backend: [], gateway: false, oauthAccountsUI:false };
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const expectedThread=process.env.AXHUB_SMOKE_THREAD;
   const expectedTitle=process.env.AXHUB_SMOKE_THREAD_TITLE;
@@ -202,6 +226,21 @@ async function smokeDesktop(reportFile) {
                 document.documentElement.lang = original;
                 return label.includes('原生协议');
               })()`);
+              evidence.oauthAccountsUI=await contents.executeJavaScript(`(async () => {
+                const original=document.documentElement.lang;
+                document.documentElement.lang='zh-CN';
+                await new Promise(resolve=>setTimeout(resolve,180));
+                const tab=[...document.querySelectorAll('.axhub-nav-item')]
+                  .find(button=>button.textContent.includes('账号'));
+                tab?.click();
+                await new Promise(resolve=>setTimeout(resolve,180));
+                const heading=document.querySelector('.axhub-content h1')?.textContent??'';
+                const prompt=document.querySelector('.axhub-content')?.innerText??'';
+                document.documentElement.lang=original;
+                return heading.includes('OAuth 账号')&&prompt.includes('请先启动内置网关')
+                  &&Boolean(document.querySelector('.axhub-content button'));
+              })()`);
+              if(evidence.oauthAccountsUI)fs.writeFileSync(path.join(path.dirname(reportFile),'oauth-accounts.png'),(await window.capturePage()).toPNG());
             }
             if (expectedThread) {
               evidence.sessionSwitcher=await contents.executeJavaScript(`(async () => {
@@ -273,7 +312,7 @@ async function smokeDesktop(reportFile) {
     const gatewayState = await gateway.start();
     evidence.gateway = gatewayState.state === 'running';
     evidence.gatewayPid = gatewayState.pid;
-    evidence.ok = Boolean(evidence.workspace && evidence.settings && evidence.localized && evidence.ui && evidence.backend.length && evidence.gateway
+    evidence.ok = Boolean(evidence.workspace && evidence.settings && evidence.localized && evidence.oauthAccountsUI && evidence.ui && evidence.backend.length && evidence.gateway
       && (!expectedThread || (evidence.sharedSession && evidence.sessionSwitcher)));
     if (process.env.AXHUB_SMOKE_SEND_TEXT && !evidence.streamedConversation) {
       evidence.ok=false;

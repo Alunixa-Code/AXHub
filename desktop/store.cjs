@@ -56,7 +56,8 @@ class HubStore {
     this.document.axhub ??= { providers: [], models: [], default_model: '', sessions: {}, proxy: { enabled: false, port: 8317 } };
     this.data = this.document.axhub;
     this.data.providers ??= []; this.data.models ??= []; this.data.sessions ??= {};
-    this.data.proxy ??= { enabled: false, port: 8317 };
+    this.data.proxy ??= { enabled: false, port: 8317, strategy:'round-robin' };
+    this.data.proxy.strategy ??= 'round-robin';
     this.keys = this.loadVault();
     this.catalogFile=path.join(home,'axhub.models.json');
     const templatePath=process.env.AXHUB_MODEL_TEMPLATE||path.join(__dirname,'model-template.json');
@@ -238,17 +239,34 @@ class HubStore {
     this.save();
     return this.state();
   }
+  setGatewayStrategy(value) {
+    const strategy=text(value,'account-pool strategy',32);
+    check(['round-robin','weighted-round-robin','fill-first'].includes(strategy),'Choose a supported account-pool strategy');
+    this.data.proxy.strategy=strategy;
+    this.save();
+    return strategy;
+  }
   gatewayProcessConfig() {
     const file = path.join(this.home, 'axhub-proxy', 'config.yaml');
     if (!this.keys['proxy-client']) {
       this.keys['proxy-client'] ??= crypto.randomBytes(24).toString('hex');
       this.saveVault();
     }
+    if (!this.keys['proxy-management']) {
+      this.keys['proxy-management'] = crypto.randomBytes(32).toString('hex');
+      this.saveVault();
+    }
     const config=parseGatewayConfig(this.proxyConfig().content);
     for (const key of ['host','port','remote-management','auth-dir','home','logging-to-file','request-log','usage-statistics-enabled','debug','pprof']) delete config[key];
     config['config-version']=8;
     config.server={host:'127.0.0.1',port:Number(this.data.proxy.port)||8317,discovery:{enabled:false}};
-    config.management={'allow-remote':false,'secret-key':'','disable-control-panel':true};
+    config.routing={...(config.routing??{}),strategy:this.data.proxy.strategy};
+    config.management={
+      'allow-remote':false,
+      'secret-key':'',
+      'disable-control-panel':true,
+      'disable-auto-update-panel':true,
+    };
     config.oauth={...config.oauth,'auth-dir':path.join(this.home,'axhub-proxy','auth').replaceAll('\\','/')};
     config.access={'api-keys':[this.keys['proxy-client']]};
     config.observability={logs:{'logging-to-file':false,'request-log':false},usage:{'usage-statistics-enabled':false}};

@@ -72,7 +72,7 @@ open=async(initialPage='providers')=>{
   const sidebar=document.createElement('nav');sidebar.className='axhub-sidebar';sidebar.setAttribute('aria-label',tr('settings'));layout.appendChild(sidebar);
   const content=document.createElement('main');content.className='axhub-content';layout.appendChild(content);
   close=()=>backdrop.remove();
-  const categories=[['providers','◈'],['models','⌘'],['instructions','¶'],['runtime','◉']];
+  const categories=[['providers','◈'],['models','⌘'],['instructions','¶'],['accounts','♙'],['runtime','◉']];
   function drawNav(){
     sidebar.replaceChildren(text('div',tr('settings'),'axhub-nav-label'));
     for(const [key,symbol] of categories){const button=text('button',null,`axhub-nav-item${page===key?' active':''}`);button.type='button';button.appendChild(text('span',symbol,'axhub-nav-glyph'));button.appendChild(text('span',tr(key)));button.addEventListener('click',()=>{page=key;draw();});sidebar.appendChild(button);}
@@ -193,6 +193,144 @@ open=async(initialPage='providers')=>{
     content.appendChild(buttons);
     const help=text('p',`AXHub ${state.version}    ·    ${tr('project')}    ·    ${state.home}`,'axhub-hint');content.appendChild(help);
   }
+  const oauthProviders=[
+    ['codex','providerCodex'],['claude','providerClaude'],['antigravity','providerAntigravity'],
+    ['kimi','providerKimi'],['kimi-ai','providerKimiAi'],['xai','providerXai'],
+    ['devin','providerDevin'],['meta','providerMeta'],
+  ];
+  const oauthProviderLabel=provider=>tr((oauthProviders.find(([id])=>id===provider)?.[1])??'oauthProvider');
+  let oauthPollTimer=null;
+  async function runAccountOperation(actionName,data,successKey){
+    try {
+      await window.axhubBridge.invoke(actionName,data);
+      toast(tr(successKey));
+      await draw();
+    } catch { toast(tr('oauthSignInFailed')); }
+  }
+  async function renderAccounts(){
+    content.appendChild(card(tr('accounts'),tr('accountsSub')));
+    const revision=drawVersion;
+    const gatewayStatus=state.gateway?.state??'stopped';
+    if(gatewayStatus!=='running'){
+      content.appendChild(text('p',tr('oauthNotRunning'),'axhub-hint'));
+      content.appendChild(action(tr('start'),async()=>{
+        try{await window.axhubBridge.invoke('start-proxy');await draw();}
+        catch{toast(tr('oauthSignInFailed'));}
+      },'primary'));
+      return;
+    }
+    let accountResult,pending,strategy;
+    try{
+      [accountResult,pending,strategy]=await Promise.all([
+        window.axhubBridge.invoke('proxy-accounts'),
+        window.axhubBridge.invoke('proxy-oauth-pending'),
+        window.axhubBridge.invoke('proxy-routing-strategy'),
+      ]);
+    }catch{
+      content.appendChild(text('p',tr('oauthSignInFailed'),'axhub-hint'));
+      return;
+    }
+    if(!panel.isConnected||page!=='accounts'||revision!==drawVersion)return;
+    const actions=text('div',null,'axhub-section-heading');
+    actions.appendChild(text('span',tr('accounts'),'axhub-eyebrow'));
+    actions.appendChild(action(tr('oauthRefreshAll'),()=>runAccountOperation('proxy-account-refresh-all',{},'oauthRefreshDone'),'quiet small'));
+    content.appendChild(actions);
+    const login=text('section',null,'axhub-binding');
+    login.appendChild(text('h2',tr('addOAuthAccount')));
+    const loginRow=text('div',null,'axhub-binding-fields');
+    const providerSelect=select(tr('oauthProvider'),'oauth-provider',oauthProviders.map(([id,key])=>[id,tr(key)]),'codex');
+    loginRow.append(providerSelect,action(tr('addOAuthAccount'),async()=>{
+      try{
+        await window.axhubBridge.invoke('proxy-oauth-start',{provider:providerSelect.querySelector('select').value});
+        toast(tr('oauthBrowserOpened'));
+        await draw();
+      }catch{toast(tr('oauthStartFailure'));}
+    },'primary'));
+    login.appendChild(loginRow);
+    content.appendChild(login);
+    const routing=text('section',null,'axhub-binding');
+    routing.appendChild(text('h2',tr('poolStrategy')));
+    const routingRow=text('div',null,'axhub-binding-fields');
+    const strategySelect=select(tr('poolStrategy'),'pool-strategy',[
+      ['round-robin',tr('poolRoundRobin')],['weighted-round-robin',tr('poolWeighted')],['fill-first',tr('poolFillFirst')],
+    ],strategy);
+    routingRow.append(strategySelect,action(tr('savePoolStrategy'),()=>runAccountOperation(
+      'proxy-routing-strategy-save',{strategy:strategySelect.querySelector('select').value},'poolStrategySaved'),'primary'));
+    routing.append(routingRow,text('p',tr('poolStrategyHelp'),'axhub-hint'));
+    content.appendChild(routing);
+    if(pending.length){
+      const pendingHeading=text('div',tr('oauthWaiting'),'axhub-eyebrow');
+      content.appendChild(pendingHeading);
+      for(const flow of pending){
+        const row=text('div',null,'axhub-row');
+        const details=text('div',null,'axhub-row-main');
+        details.appendChild(text('strong',oauthProviderLabel(flow.provider)));
+        details.appendChild(text('small',tr('oauthWaiting')));
+        row.append(details,action(tr('oauthCancel'),()=>runAccountOperation('proxy-oauth-cancel',{state:flow.state},'oauthSignInFailed'),'quiet small'));
+        content.appendChild(row);
+      }
+    }
+    if(!accountResult.files.length)content.appendChild(text('div',tr('noOAuthAccounts'),'axhub-empty'));
+    for(const account of accountResult.files){
+      const row=text('div',null,'axhub-row');
+      row.appendChild(text('span',account.disabled?'Ⅱ':'●',`axhub-status-dot${account.disabled?'':' saved'}`));
+      const details=text('div',null,'axhub-row-main');
+      details.appendChild(text('strong',account.email||account.name||oauthProviderLabel(account.provider)));
+      details.appendChild(text('small',`${oauthProviderLabel(account.provider)} · ${account.status} · ${account.disabled?tr('oauthDisabled'):tr('oauthEnabled')}`));
+      if(account.failed||account.success)details.appendChild(text('small',`${account.success} / ${account.failed}`));
+      const buttons=text('div',null,'axhub-row-actions');
+      if(strategy==='weighted-round-robin'){
+        const weightWrap=field(tr('accountWeight'),'weight',Number.isInteger(account.weight)?account.weight:1,'number');
+        const weightInput=weightWrap.querySelector('input');weightInput.min='1';weightInput.max='1000000';
+        buttons.appendChild(weightWrap);
+        buttons.appendChild(action(tr('save'),()=>runAccountOperation('proxy-account-weight',{
+          name:account.name,weight:Number(weightInput.value),
+        },'accountWeightSaved'),'quiet small'));
+      }
+      buttons.appendChild(action(tr('oauthRefresh'),()=>runAccountOperation('proxy-account-refresh',{name:account.name},'oauthRefreshDone'),'quiet small'));
+      buttons.appendChild(action(account.disabled?tr('oauthEnable'):tr('oauthDisable'),()=>runAccountOperation('proxy-account-status',{name:account.name,disabled:!account.disabled},'oauthRefreshDone'),'quiet small'));
+      buttons.appendChild(action(tr('oauthDelete'),async()=>{
+        if(confirm(tr('oauthDeleteConfirm')))await runAccountOperation('proxy-account-delete',{name:account.name,auth_index:account.auth_index},'oauthDeleteDone');
+      },'quiet small'));
+      row.append(details,buttons);content.appendChild(row);
+    }
+    clearTimeout(oauthPollTimer);
+    if(pending.length){
+      oauthPollTimer=setTimeout(async()=>{
+        if(!panel.isConnected||page!=='accounts'||revision!==drawVersion)return;
+        for(const flow of pending){
+          try{
+            const result=await window.axhubBridge.invoke('proxy-oauth-status',{state:flow.state});
+            if(result.status==='ok'||result.status==='error'){
+              toast(tr(result.status==='ok'?'oauthConnected':'oauthSignInFailed'));
+              await draw();
+              return;
+            }
+          }catch{}
+        }
+        if(panel.isConnected&&page==='accounts'&&revision===drawVersion)await renderAccountsPoll(revision);
+      },1600);
+    }
+  }
+  async function renderAccountsPoll(revision){
+    if(!panel.isConnected||page!=='accounts'||revision!==drawVersion)return;
+    let pending;
+    try{pending=await window.axhubBridge.invoke('proxy-oauth-pending');}catch{return;}
+    if(!pending.length)return;
+    oauthPollTimer=setTimeout(async()=>{
+      if(!panel.isConnected||page!=='accounts'||revision!==drawVersion)return;
+      for(const flow of pending){
+        try{
+          const result=await window.axhubBridge.invoke('proxy-oauth-status',{state:flow.state});
+          if(result.status==='ok'||result.status==='error'){
+            toast(tr(result.status==='ok'?'oauthConnected':'oauthSignInFailed'));
+            await draw();return;
+          }
+        }catch{}
+      }
+      await renderAccountsPoll(revision);
+    },1600);
+  }
   let drawVersion=0;
   async function draw(){
     if(!panel.isConnected)return;
@@ -204,7 +342,7 @@ open=async(initialPage='providers')=>{
     drawNav();content.replaceChildren();
     try {state=await window.axhubBridge.invoke('state');} catch (error){toast(error.message);return;}
     if(revision!==drawVersion||!panel.isConnected)return;
-    ({providers:renderProviders,models:renderModels,instructions:renderInstructions,runtime:renderRuntime}[page]??renderProviders)();
+    await ({providers:renderProviders,models:renderModels,instructions:renderInstructions,accounts:renderAccounts,runtime:renderRuntime}[page]??renderProviders)();
     const main=panel.querySelector('.axhub-content');main.setAttribute('aria-busy','false');
   }
   const languageObserver=new MutationObserver(()=>{locale=currentLanguage();draw();});
@@ -217,7 +355,7 @@ open=async(initialPage='providers')=>{
     if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}
     if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
   });
-  close=()=>{languageObserver.disconnect();backdrop.remove();previousFocus?.focus();};
+  close=()=>{clearTimeout(oauthPollTimer);languageObserver.disconnect();backdrop.remove();previousFocus?.focus();};
   await draw();
   closeButton.focus();
 };
