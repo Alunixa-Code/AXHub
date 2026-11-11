@@ -1,3 +1,22 @@
+# AXHub 0.1.1
+
+2026-11-11 · Windows x64喵~
+
+## 新增与修复
+
+- 接入 Responses JSON `POST /responses/compact`，手动及自动压缩直接使用会话实际路由，而不依赖占位 provider capability 或普通 SSE `CompactionTrigger`喵~
+- 保留完整服务商输出窗口及 opaque checkpoint；单项和多项断点均可在同服务商间原样继续喵~
+- 使用按密文摘要命名、校验结构与内容摘要并原子写入的本机快照；校验写入成功后才替换会话，无法安全恢复时明确失败喵~
+- 跨 Responses 账户/模型及 Chat Completions、Anthropic、Gemini 协议时恢复原始共享历史；覆盖重复文本、嵌套/重复压缩、重启恢复与并发写入喵~
+- 严格拒绝重定向、SSE 替代 JSON、空/无效/截断/超限响应与缺少检查点；服务商错误正文不写入错误消息喵~
+
+## 验证
+
+- AXHub 原生 crate 32 项 Rust 测试和现有 Node 测试通过；新增真实 app-server 手动/自动 compact、四协议恢复、跨服务商、重启、回滚及存储失败验收喵~
+- 此版本验收通过后才构建并启动 Windows x64 安装版、便携版及实际卸载验证喵~
+
+---
+
 # AXHub 0.1.0
 
 2026-11-11 · Windows x64 喵~
@@ -24,4 +43,4 @@
 
 Windows x64 具有实际安装和运行证据；macOS/Linux 流程尚未在对应平台实测喵~
 
-服务商测试使用本地 HTTP/SSE 夹具，未验证真实账户计费、托管服务权限、服务器端压缩或全部上游扩展功能；Claude-compatible 是独立兼容内核，不是完整的官方 Claude Code 工具集喵~
+服务商测试使用本地 HTTP/SSE 与 JSON 夹具，未验证真实账户计费、托管服务权限或全部上游扩展功能；Claude-compatible 是独立兼容内核，不是完整的官方 Claude Code 工具集喵~

@@ -151,7 +151,7 @@ export async function verifyCompaction(binary,directory,Rpc) {
     await turn(userText);
     await compact();
     const firstCompact=requests.find(entry=>entry.compact);
-    assert(firstCompact,'Manual compaction never called /responses/compact');
+    assert(firstCompact,`Manual compaction never called /responses/compact; requests=${requests.map(r=>r.url??r.error).join(', ')}; events=${rpc.events.map(e=>e.method).join(', ')}`);
     assert(firstCompact.body.input.some(item=>JSON.stringify(item).includes(hiddenText)));
     assert(!JSON.stringify(firstCompact.output).includes(hiddenText));
     result.manual=true;
