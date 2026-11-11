@@ -12,6 +12,12 @@ const smoke = read('.artifacts/smoke-report.json');
 const packaged = read('.artifacts/packaged-verification.json');
 assert(smoke.ok && packaged.ok && packaged.cleanup, 'Run full desktop and packaged verification first');
 assert(smoke.backend.crossProtocolRoundtrip && smoke.desktop.sharedSession && smoke.desktop.sessionSwitcher);
+assert(smoke.backend.compaction?.ok && smoke.backend.compaction.manual && smoke.backend.compaction.automatic,
+  'The native manual and automatic compact RPC paths must pass');
+for (const gate of ['nativeCipherReplay','allProtocolRecovery','otherResponsesProviderRecovery','repeatedCompaction',
+  'restartRecovery','invalidResponseRollback','missingCheckpointRejected','storageFailureRollback','tokenBudgetRouteDispatch']) {
+  assert(smoke.backend.compaction[gate], `Compaction regression gate is missing: ${gate}`);
+}
 assert(smoke.desktop.streamedConversation, 'The actual desktop composer must render a native provider response');
 assert(packaged.installer.uninstalled && packaged.installer.shortcutsRemoved && packaged.installer.payloadHashes);
 assert.equal(release.stage, smoke.stage);
@@ -55,6 +61,7 @@ const report = {
   nativeProtocols: smoke.backend.protocols,
   verified: {
     protocolRoundtrip: smoke.backend.crossProtocolRoundtrip,
+    responsesCompaction: smoke.backend.compaction,
     bindingPrecedence: smoke.backend.bindingPrecedence,
     persistedTranscript: smoke.backend.persistence,
     officialBackendReadback: smoke.backend.officialReadBack,
@@ -82,7 +89,8 @@ const report = {
     'Native provider integration was verified against local HTTP/SSE fixtures, not paid provider accounts.',
     'Claude-compatible is an independently implemented seven-tool harness, not the proprietary Claude Code distribution.',
     'Claude-compatible and DSH local tools require explicit full-access and Never-approval conversation settings.',
-    'Hosted account entitlements, server-side compaction and the entire upstream extension matrix are not verified.',
+    'Responses compaction is verified using local native JSON fixtures, not a paid provider account.',
+    'Hosted account entitlements and the entire upstream extension matrix are not verified.',
   ],
 };
 fs.mkdirSync(path.join(root, 'verification'), { recursive: true });

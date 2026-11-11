@@ -1,7 +1,7 @@
 {
   "name": "axhub",
   "productName": "AXHub",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Self-contained multi-provider coding workspace",
   "author": "AXHub contributors",
@@ -19,6 +19,7 @@
     "package": "node scripts/package.mjs",
     "verify": "node scripts/verify.mjs",
     "verify:packaged": "node scripts/verify-packaged.mjs",
+    "verify:compaction": "node scripts/run-compaction-verifier.mjs",
     "prepare:desktop": "node scripts/patch-desktop.mjs"
   },
   "devDependencies": {

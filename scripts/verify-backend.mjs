@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
+import { verifyCompaction } from './verify-compaction.mjs';
 
 const require=createRequire(import.meta.url);
 const { HubStore }=require('../desktop/store.cjs');
@@ -84,7 +85,7 @@ function fixtureStream(kind,text,ordinal) {
   return [{responseId:`r_${ordinal}`,candidates:[{content:{role:'model',parts:[{text}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:3,candidatesTokenCount:2}}];
 }
 
-class Rpc {
+export class Rpc {
   constructor(binary,env,workspace,stderrFile) {
     this.child=spawn(binary,['app-server','--listen','stdio://'],{cwd:workspace,env,windowsHide:true,stdio:['pipe','pipe','pipe']});
     this.seq=0;
@@ -123,10 +124,10 @@ class Rpc {
       this.send({id,method,params});
     });
   }
-  async wait(method,predicate) {
+  async wait(method,predicate,after=0) {
     const stop=Date.now()+25_000;
     while(Date.now()<stop) {
-      const value=this.events.find(event=>event.method===method&&predicate(event.params));
+      const value=this.events.slice(after).find(event=>event.method===method&&predicate(event.params));
       if(value)return value.params;
       if(this.error)throw this.error;
       await delay(75);
@@ -134,7 +135,7 @@ class Rpc {
     throw new Error(`${method} not observed; recent methods: ${this.events.slice(-12).map(e=>e.method).join(', ')}`);
   }
   async init(){
-    const result=await this.call('initialize',{clientInfo:{name:'axhub_verifier',title:'AXHub Verifier',version:'0.1.0'},capabilities:{experimentalApi:true}});
+    const result=await this.call('initialize',{clientInfo:{name:'axhub_verifier',title:'AXHub Verifier',version:require('../package.json').version},capabilities:{experimentalApi:true}});
     this.send({method:'initialized'});
     return result;
   }
@@ -265,6 +266,8 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
       assert(JSON.stringify(original.thread).includes(marker),'Official app-server could not read the AXHub transcript');
       result.officialReadBack=true;
     }
+    await rpc.stop();
+    result.compaction=await verifyCompaction(binary,path.join(directory,'compaction'),Rpc);
     result.ok=true;
     fs.writeFileSync(path.join(directory,'backend-report.json'),JSON.stringify(result,null,2)+'\n');
     return result;
