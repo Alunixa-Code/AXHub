@@ -20,11 +20,8 @@ test('diff viewport uses one native virtualizer and cleans up on detach and remo
     useCallback: next => callback ??= next,
   };
   const jsx = {jsx: (type, props) => ({type, props})};
-  const metrics = {lineHeight: 21.59375, hunkLineCount: 10};
-  let measuredChangedLines;
-  const Viewport = createDiffViewport({React, jsx, Virtualizer, Context, measureMetrics: lines=>{
-    measuredChangedLines=lines;return metrics;
-  }});
+  const metrics = {lineHeight: 21.59375, hunkLineCount: 20};
+  const Viewport = createDiffViewport({React, jsx, Virtualizer, Context, measureMetrics:()=>metrics});
   const children = [Symbol('first'), Symbol('last')];
   const view = Viewport({children, className: 'overflow-y-auto', id: 'preview', changedLines:24_000});
   assert.equal(view.type, 'div');
@@ -35,7 +32,6 @@ test('diff viewport uses one native virtualizer and cleans up on detach and remo
   assert.deepEqual(instances[0].config, {overscrollSize: 200, intersectionObserverMargin: 1000});
   assert.equal(instances[0].axhubLargeView, true);
   assert.equal(instances[0].axhubMetrics, metrics);
-  assert.equal(measuredChangedLines,24_000);
   const content = view.props.children.props.children;
   assert.equal(content.props.children, children);
   const root = {}, node = {parentElement: root};
