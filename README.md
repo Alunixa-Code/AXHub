@@ -60,7 +60,7 @@ npm run package -- --use-stage
 npm run verify:packaged
 ```
 
-验证报告分别保存在 `.artifacts/smoke-report.json`、`.artifacts/release-manifest.json` 与 `.artifacts/packaged-verification.json`，安装测试会实际运行便携版、安装版并卸载临时安装喵~
+验证报告分别保存在 `.artifacts/smoke-report.json`、`.artifacts/release-manifest.json` 与 `.artifacts/packaged-verification.json`，版本化发布说明位于 `.artifacts/releases/AXHub-<version>-RELEASE-NOTES.md`，安装测试会实际运行便携版、安装版并卸载临时安装喵~
 
 当前 Windows 验证覆盖四个本地 HTTP/SSE 服务商夹具、三种内核真实文件编辑、会话切换与恢复、官方后端读回、设置页与语言切换、GPU 状态、网关和子进程清理；不代表真实服务商账户、托管账户权限或所有宿主扩展均已验证喵~
 

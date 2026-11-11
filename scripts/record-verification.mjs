@@ -10,6 +10,9 @@ const read = file => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
 const release = read('.artifacts/release-manifest.json');
 const smoke = read('.artifacts/smoke-report.json');
 const packaged = read('.artifacts/packaged-verification.json');
+const releaseNotes = path.join(root, '.artifacts/releases', `AXHub-${release.version}-RELEASE-NOTES.md`);
+assert(fs.existsSync(releaseNotes) && fs.readFileSync(releaseNotes, 'utf8').startsWith(`# AXHub ${release.version}\n`),
+  'Release notes must describe this exact version before recording verification');
 assert(smoke.ok && packaged.ok && packaged.cleanup, 'Run full desktop and packaged verification first');
 assert(smoke.backend.crossProtocolRoundtrip && smoke.desktop.sharedSession && smoke.desktop.sessionSwitcher);
 assert(smoke.backend.compaction?.ok && smoke.backend.compaction.manual && smoke.backend.compaction.automatic,

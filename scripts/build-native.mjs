@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 
 const root=path.resolve(import.meta.dirname,'..');
 const lock=JSON.parse(fs.readFileSync(path.join(root,'upstream.lock.json'),'utf8'));
+const appVersion=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
 const windows=process.platform==='win32';
 const options={cwd:root,stdio:'inherit'};
 const node=file=>execFileSync(process.execPath,[path.join(root,'scripts',file)],options);
@@ -66,7 +67,7 @@ if(windows) {
   };
   execFileSync('cargo',[`+${lock.codex.rust}`,'build','--release','-p','codex-cli','--bin','codex','--target',target],{cwd:path.join(source,'codex-rs'),env,stdio:'inherit'});
   fs.copyFileSync(path.join(env.CARGO_TARGET_DIR,target,'release/codex'),path.join(bin,'codex'));
-  execFileSync('go',['build','-trimpath','-ldflags','-s -w -X main.Version=axhub-0.1.0','-o',path.join(bin,'CLIProxyAPI'),'./cmd/server'],{
+  execFileSync('go',['build','-trimpath','-ldflags',`-s -w -X main.Version=axhub-${appVersion}`,'-o',path.join(bin,'CLIProxyAPI'),'./cmd/server'],{
     cwd:path.join(root,'.references/proxy'),env:{...process.env,CGO_ENABLED:'0'},stdio:'inherit',
   });
   for(const file of ['codex','CLIProxyAPI'])fs.chmodSync(path.join(bin,file),0o755);
