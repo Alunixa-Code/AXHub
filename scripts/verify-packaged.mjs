@@ -198,6 +198,8 @@ const installer = byName(`AXHub-${packageJson.version}-Setup-${manifest.arch}.ex
 const runRoot = path.join(artifacts, `packaged-verify-${randomUUID()}`);
 const portableRoot = path.join(runRoot, 'portable');
 const installerRoot = path.join(runRoot, 'installed');
+const output = path.join(artifacts, 'packaged-verification.json');
+const evidenceRoot = path.join(artifacts, 'packaged-evidence');
 fs.mkdirSync(runRoot, { recursive: true });
 let results;
 let installed;
@@ -224,15 +226,30 @@ try {
     portable: { file: portable.file, sha256: portable.sha256, ...portableResult },
     installer: { file: installer.file, sha256: installer.sha256, payloadHashes: true, uninstalled, shortcutsRemoved: true, ...installerResult },
   };
+  for (const [name, source] of [['portable', portableRoot], ['installer', path.join(runRoot, 'installer')]]) {
+    const destination = path.join(evidenceRoot, name);
+    fs.mkdirSync(destination, { recursive: true });
+    for (const file of ['report.json','settings.png','workspace.png','workspace.txt']) {
+      if (fs.existsSync(path.join(source, file))) fs.copyFileSync(path.join(source, file), path.join(destination, file));
+    }
+  }
+  fs.writeFileSync(output, JSON.stringify(results, null, 2) + '\n');
 } finally {
   if (installed || fs.existsSync(path.join(installerRoot, 'Uninstall AXHub.exe'))) {
     await uninstall(installerRoot, runRoot);
   }
   if (results?.ok && fs.existsSync(runRoot)) {
     assertOwnedRun(fs.realpathSync(runRoot));
-    fs.rmSync(runRoot, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 });
+    try {
+      await fs.promises.rm(runRoot, { recursive: true, force: true, maxRetries: 15, retryDelay: 500 });
+      results.cleanup = true;
+    } catch (error) {
+      results.cleanup = false;
+      results.cleanupError = error.message;
+      fs.writeFileSync(output, JSON.stringify(results, null, 2) + '\n');
+      throw error;
+    }
   }
 }
-const output = path.join(artifacts, 'packaged-verification.json');
 fs.writeFileSync(output, JSON.stringify(results, null, 2) + '\n');
 console.log(JSON.stringify({ ...results, output }, null, 2));
