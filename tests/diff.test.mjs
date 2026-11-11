@@ -19,7 +19,8 @@ test('diff viewport uses one native virtualizer and cleans up on detach and remo
     useCallback: next => callback ??= next,
   };
   const jsx = {jsx: (type, props) => ({type, props})};
-  const Viewport = createDiffViewport({React, jsx, Virtualizer, Context});
+  const metrics = {lineHeight: 21.59375, hunkLineCount: 20};
+  const Viewport = createDiffViewport({React, jsx, Virtualizer, Context, measureMetrics: () => metrics});
   const children = [Symbol('first'), Symbol('last')];
   const view = Viewport({children, className: 'overflow-y-auto', id: 'preview'});
   assert.equal(view.type, 'div');
@@ -29,6 +30,7 @@ test('diff viewport uses one native virtualizer and cleans up on detach and remo
   assert.equal(view.props.children.props.value, instances[0]);
   assert.deepEqual(instances[0].config, {overscrollSize: 200, intersectionObserverMargin: 1000});
   assert.equal(instances[0].axhubLargeView, false);
+  assert.equal(instances[0].axhubMetrics, metrics);
   const content = view.props.children.props.children;
   assert.equal(content.props.children, children);
   const root = {}, node = {parentElement: root};
@@ -71,12 +73,13 @@ test('static diff patches require exact source landmarks and retain ordinary lim
   const patchedRoute = patchDiffRoute(route);
   assert.match(patchedRoute, /jsx\)\(AxhubDiffViewport/);
   assert.match(patchedRoute, /changedLines:T\+E/);
-  const diff = 'let V=Me,H=je>Gn;let rt=tt,at;';
+  const diff = 'let V=Me,H=je>Gn;let rt=tt,at;fileDiff:ot,metrics:te,viewType:be';
   const patchedDiff = patchDiffLimits(diff);
   assert.match(patchedDiff, /Se==null\?Me:axhubVirtualSummaryTooLarge\(l\)/);
   assert.match(patchedDiff, /Se==null\?tt:axhubVirtualMetadataTooLarge\(\$e\)/);
   assert.match(patchedDiff, /H=je>Gn/);
   assert.match(patchedDiff, /Se\?\.axhubLargeView===!0/);
+  assert.match(patchedDiff, /metrics:Se\?\.axhubMetrics\?\?te/);
   for (const [patch, source] of [[patchDiffRoute, route], [patchDiffLimits, diff]]) {
     assert.throws(() => patch(''), /anchor changed/);
     assert.throws(() => patch(source + source), /anchor changed/);

@@ -15,5 +15,7 @@ export function patchDiffLimits(source) {
     'let V=Se==null?Me:axhubVirtualSummaryTooLarge(l),H=je>Gn||Se?.axhubLargeView===!0');
   source = replaceOnce(source, 'let rt=tt,at;',
     'let rt=Se==null?tt:axhubVirtualMetadataTooLarge($e),at;');
+  source = replaceOnce(source, 'fileDiff:ot,metrics:te,viewType:be',
+    'fileDiff:ot,metrics:Se?.axhubMetrics??te,viewType:be');
   return 'import{virtualSummaryTooLarge as axhubVirtualSummaryTooLarge,virtualMetadataTooLarge as axhubVirtualMetadataTooLarge}from"./diff-limits.js";' + source;
 }

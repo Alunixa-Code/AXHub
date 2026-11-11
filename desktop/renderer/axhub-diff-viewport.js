@@ -5,4 +5,25 @@ import {createDiffViewport} from './diff-viewport.js';
 
 initializeVirtualizer();
 initializeContext();
-export const DiffViewport = createDiffViewport({React: react(), jsx: jsx(), Virtualizer, Context});
+let metricsKey, metrics;
+function measureMetrics() {
+  const parent = document.getElementById('root') ?? document.body;
+  const css = getComputedStyle(parent);
+  const key = [css.getPropertyValue('--diffs-font-size'), css.getPropertyValue('--diffs-line-height')].join('|');
+  if (metrics && key === metricsKey) return metrics;
+  // The host CSS uses 1.8× the user's code font while Pierre defaults to 20px.
+  // Measure a single isolated row once per font setting, not on scroll.
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;contain:layout style;'
+    + 'font-size:var(--diffs-font-size,12px);line-height:var(--diffs-line-height,20px);';
+  probe.textContent = 'M';
+  parent.appendChild(probe);
+  const height = probe.getBoundingClientRect().height;
+  probe.remove();
+  metrics = Object.freeze({lineHeight: height || 20, hunkLineCount: 20});
+  metricsKey = key;
+  return metrics;
+}
+export const DiffViewport = createDiffViewport({
+  React: react(), jsx: jsx(), Virtualizer, Context, measureMetrics,
+});
