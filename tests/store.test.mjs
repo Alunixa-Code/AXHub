@@ -105,6 +105,9 @@ test('embedded gateway config is loopback-only and maintains its generated clien
     assert(!store.proxyConfig().content.includes(store.keys['proxy-client']));
     assert(!store.proxyConfig().content.includes(store.keys['proxy-management']));
     assert(!JSON.stringify(store.state()).includes(store.keys['proxy-management']));
+    store.setGatewayStrategy('weighted-round-robin');
+    assert.equal(JSON.parse(fs.readFileSync(store.gatewayProcessConfig().file,'utf8')).routing.strategy,'weighted-round-robin');
+    assert.throws(()=>store.setGatewayStrategy('external'),/supported account-pool strategy/);
   } finally {cleanup();}
 });
 
@@ -129,7 +132,7 @@ test('OAuth account actions authenticate only against the bundled loopback manag
     }
     if(request.url==='/v8/management/oauth/auth-url') {
       const {provider}=JSON.parse(body);
-      const hosts={codex:'auth.openai.com',claude:'claude.ai',xai:'accounts.x.ai'};
+      const hosts={codex:'auth.openai.com',claude:'claude.ai',xai:'accounts.x.ai',meta:'attacker.invalid'};
       response.end(JSON.stringify({
         status:'ok',
         url:provider==='xai'?`https://${hosts[provider]}/device?user_code=AXHUB-DEVICE-FIXTURE`:`https://${hosts[provider]}/authorize`,
@@ -221,7 +224,21 @@ test('OAuth account actions authenticate only against the bundled loopback manag
       'https://attacker.invalid/?next=https://auth.openai.com','https://user@auth.openai.com/authorize',
       'https://auth.openai.com:444/authorize','https://auth.openai.com/authorize#fragment',
     ])assert.throws(()=>validateOAuthAuthorizationUrl('codex',url),/untrusted sign-in URL/);
-    assert.equal(validateOAuthAuthorizationUrl('claude','https://claude.ai/oauth/authorize'),'https://claude.ai/oauth/authorize');
+    for(const [provider,url] of [
+      ['codex','https://auth.openai.com/oauth/authorize'],
+      ['claude','https://claude.ai/oauth/authorize'],
+      ['antigravity','https://accounts.google.com/o/oauth2/v2/auth'],
+      ['kimi','https://auth.kimi.com/verify?user_code=fixture'],
+      ['kimi-ai','https://auth.kimi.ai/verify?user_code=fixture'],
+      ['xai','https://auth.x.ai/device?user_code=fixture'],
+      ['meta','https://auth.meta.com/device?user_code=fixture'],
+      ['devin','https://app.devin.ai/auth/cli/continue?state=fixture'],
+    ])assert.equal(validateOAuthAuthorizationUrl(provider,url),url);
+    const beforeMaliciousStart=requests.length;
+    await assert.rejects(()=>gateway.startOAuth('meta'),/untrusted sign-in URL/);
+    assert.deepEqual(gateway.oauthSessions(),[]);
+    assert(requests.slice(beforeMaliciousStart).some(request=>request.method==='DELETE'
+      &&request.url==='/v8/management/oauth/session?state=fixture-oauth-state-12345'));
     assert(requests.every(request=>request.authorization===`Bearer ${key}`));
     const startRequest=requests.find(request=>request.url==='/v8/management/oauth/auth-url');
     assert.deepEqual(JSON.parse(startRequest.body),{provider:'codex',is_webui:true});

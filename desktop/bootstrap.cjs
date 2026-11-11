@@ -118,8 +118,13 @@ function installIPC() {
         case 'proxy-account-delete': await gateway.deleteAccount(request.data.name,request.data.auth_index); value = {ok:true}; notify(); break;
         case 'proxy-routing-strategy': value = await gateway.routingStrategy(); break;
         case 'proxy-routing-strategy-save':
-          value = await gateway.setRoutingStrategy(request.data.strategy);
-          store.setGatewayStrategy(value); notify(); break;
+          {
+            const previous=store.data.proxy.strategy;
+            const requested=store.setGatewayStrategy(request.data.strategy);
+            try{value=await gateway.setRoutingStrategy(requested);}
+            catch(error){store.setGatewayStrategy(previous);throw error;}
+            notify(); break;
+          }
         case 'directory': {
           const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), { properties: ['openDirectory'] });
           value = result.canceled ? null : result.filePaths[0]; break;
@@ -316,8 +321,13 @@ async function smokeDesktop(reportFile) {
     evidence.gatewayPid = gatewayState.pid;
     if(evidence.gateway&&smokeWindow&&!smokeWindow.isDestroyed()){
       evidence.oauthAccountsGateway=await smokeWindow.webContents.executeJavaScript(`(async () => {
+        if(!document.querySelector('.axhub-panel[open]'))document.querySelector('.axhub-launch')?.click();
+        for(let attempt=0;attempt<40&&!document.querySelector('.axhub-panel[open]');attempt++)
+          await new Promise(resolve=>setTimeout(resolve,100));
+        if(!document.querySelector('.axhub-panel[open]'))return false;
         const original=document.documentElement.lang;
         document.documentElement.lang='zh-CN';
+        await new Promise(resolve=>setTimeout(resolve,150));
         const tab=[...document.querySelectorAll('.axhub-nav-item')]
           .find(button=>button.textContent.includes('账号'));
         tab?.click();

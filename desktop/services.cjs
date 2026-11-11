@@ -75,6 +75,13 @@ class EmbeddedGateway {
     const encodedBody=body===undefined?null:Buffer.from(JSON.stringify(body));
     if(encodedBody&&encodedBody.length>16*1024)throw new Error('Gateway management request exceeded its size limit');
     const response=await new Promise((resolve,reject)=>{
+      let settled=false;
+      const finish=(error,value)=>{
+        if(settled)return;
+        settled=true;
+        clearTimeout(deadline);
+        if(error)reject(error);else resolve(value);
+      };
       const request=http.request({
         hostname:'127.0.0.1',port:this.state().port,path:`${url.pathname}${url.search}`,method,
         headers:{
@@ -86,14 +93,14 @@ class EmbeddedGateway {
         const chunks=[];let size=0;
         incoming.on('data',chunk=>{
           size+=chunk.length;
-          if(size>1024*1024){incoming.destroy(new Error('Gateway management response exceeded its size limit'));return;}
+          if(size>1024*1024){incoming.destroy();finish(new Error('Gateway management response exceeded its size limit'));return;}
           chunks.push(chunk);
         });
-        incoming.on('end',()=>resolve({status:incoming.statusCode??0,body:Buffer.concat(chunks).toString('utf8')}));
-        incoming.on('error',reject);
+        incoming.on('end',()=>finish(null,{status:incoming.statusCode??0,body:Buffer.concat(chunks).toString('utf8')}));
+        incoming.on('error',error=>finish(error));
       });
-      request.setTimeout(5000,()=>request.destroy(new Error('Gateway management request timed out')));
-      request.on('error',reject);
+      const deadline=setTimeout(()=>request.destroy(new Error('Gateway management request timed out')),5000);
+      request.on('error',error=>finish(error));
       if(encodedBody)request.write(encodedBody);
       request.end();
     });

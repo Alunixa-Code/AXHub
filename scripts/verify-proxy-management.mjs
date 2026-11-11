@@ -66,7 +66,8 @@ export async function verifyProxyManagement(binary,options={}){
   fs.mkdirSync(artifacts,{recursive:true});
   const directory=fs.mkdtempSync(path.join(artifacts,'verify-proxy-management-'));
   const home=path.join(directory,'home');
-  const store=new HubStore(home,encryptedFixture());
+  const encryption=encryptedFixture();
+  const store=new HubStore(home,encryption);
   store.setGatewayPort(await takeLoopbackPort());
   const callbackPorts=[1455,54545,51121];
   for(const port of callbackPorts){
@@ -79,6 +80,10 @@ export async function verifyProxyManagement(binary,options={}){
     const started=await gateway.start();
     assert.equal(started.state,'running');
     child=gateway.child;
+    const gatewayListeners=await waitFor(()=>callbackListeners(started.port),
+      rows=>rows.some(row=>row.pid===child.pid),'The gateway listener was not owned by its bundled process');
+    const gatewayListener=gatewayListeners.find(row=>row.pid===child.pid);
+    assert.equal(gatewayListener.address,'127.0.0.1','The gateway management and request API must bind exclusively to loopback');
     const base=`http://127.0.0.1:${started.port}`;
     const endpoint=`${base}/v8/management/credentials?page=1&page_size=100`;
     const missing=await fetch(endpoint,{signal:AbortSignal.timeout(2000)});
@@ -92,11 +97,21 @@ export async function verifyProxyManagement(binary,options={}){
       'The local management key must be inherited through the target process environment, not written to its config file');
     assert.equal(JSON.stringify(store.state()).includes(key),false,'Management key leaked into renderer state');
     assert.equal(fs.readFileSync(store.vaultFile).includes(Buffer.from(key)),false,'Management key was not encrypted in the credential vault');
+    const reloaded=new HubStore(home,encryption);
+    assert.equal(reloaded.keys['proxy-management'],key,'Management credentials did not survive a store restart');
+    assert.equal(reloaded.keys['proxy-client'],store.keys['proxy-client'],'Gateway client credential did not survive a store restart');
     const listed=await fetch(endpoint,{headers:{Authorization:`Bearer ${key}`},signal:AbortSignal.timeout(2000)});
     assert.equal(listed.status,200);
     const result=await listed.json();
     assert.deepEqual(result.files,[]);
     assert.equal(result.total,0);
+    const initialStrategy=await gateway.routingStrategy();
+    assert.equal(initialStrategy,'round-robin');
+    await gateway.setRoutingStrategy('weighted-round-robin');
+    const weightedStrategy=await gateway.routingStrategy();
+    assert.equal(weightedStrategy,'weighted-round-robin');
+    await gateway.setRoutingStrategy('round-robin');
+    assert.equal(await gateway.routingStrategy(),'round-robin');
     const flow=await gateway.startOAuth('codex');
     assert.equal(new URL(flow.url).hostname,'auth.openai.com');
     const listeners=await waitFor(()=>callbackListeners(1455),rows=>rows.some(row=>row.pid===child.pid),
@@ -128,22 +143,22 @@ export async function verifyProxyManagement(binary,options={}){
       claude:{listenerHost:anthropicListener.address,childPidMatches:true,cancelledListenerClosed:true},
       antigravity:{listenerHost:googleListener.address,childPidMatches:true,cancelledListenerClosed:true},
       externalLoginCompleted:false,credentialFilesCreated:false};
-    const xai=await gateway.startOAuth('xai');
-    assert.equal(new URL(xai.url).hostname,'accounts.x.ai');
-    const deviceSession=gateway.oauthSessions().find(session=>session.state===xai.state);
-    assert.equal(deviceSession?.flow,'device');
-    assert.equal(deviceSession?.userCode,'AXHUB-DEVICE-FIXTURE');
-    assert(deviceSession.expiresAt>Date.now()&&deviceSession.expiresAt<=Date.now()+1800_000);
-    await gateway.cancelOAuth(xai.state);
+    const authDir=path.join(home,'axhub-proxy','auth');
+    const localAuthFiles=fs.existsSync(authDir)?fs.readdirSync(authDir):[];
+    assert.equal(localAuthFiles.filter(name=>name.endsWith('.json')||name.startsWith('.oauth-')).length,0,
+      'Cancelled sign-in created an OAuth credential or callback file');
     const unsupported=await fetch(`${base}/v8/management/oauth/auth-url?provider=axhub-fixture-invalid`,{
       headers:{Authorization:`Bearer ${key}`},signal:AbortSignal.timeout(3000),
     });
     assert([400,404].includes(unsupported.status),'An unregistered OAuth provider must be rejected without starting a login flow');
     return {
       ok:true,loopbackListener:'127.0.0.1',
+      gatewayListener:{address:gatewayListener.address,childPidMatches:true},
       managementAuth:{missingKeyRejected:true,wrongKeyRejected:true,validKeyAccepted:true},
       managementKeyStoredInEncryptedCredentialVault:true,
       managementKeyAbsentFromGatewayConfigAndRendererState:true,
+      vaultReloadPreservesGatewayKeys:true,
+      accountPoolRouting:{initial:initialStrategy,weightedRoundRobin:weightedStrategy,restored:await gateway.routingStrategy()},
       oauthCallback:callbackEvidence,
       accountList:{emptyState:true,oauthCredentialsCreated:false},
       unregisteredProviderRejected:true,
