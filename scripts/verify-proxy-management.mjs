@@ -35,17 +35,17 @@ async function takeLoopbackPort(){
   return port;
 }
 
-function callbackListeners(){
+function callbackListeners(port){
   if(process.platform==='win32'){
-    const script=`$ErrorActionPreference='Stop'; $rows=@(Get-NetTCPConnection -State Listen -LocalPort 1455 -ErrorAction SilentlyContinue | Select-Object LocalAddress,OwningProcess -Unique); ConvertTo-Json -Compress -InputObject $rows`;
+    const script=`$ErrorActionPreference='Stop'; $rows=@(Get-NetTCPConnection -State Listen -LocalPort ${port} -ErrorAction SilentlyContinue | Select-Object LocalAddress,OwningProcess -Unique); ConvertTo-Json -Compress -InputObject $rows`;
     const output=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',windowsHide:true}).replace(/^\uFEFF/,'').trim();
     if(!output)return [];
     const parsed=JSON.parse(output);
     return (Array.isArray(parsed)?parsed:[parsed]).map(row=>({address:row.LocalAddress,pid:Number(row.OwningProcess)}));
   }
-  const output=execFileSync('ss',['-ltnp','sport = :1455'],{encoding:'utf8'});
+  const output=execFileSync('ss',['-ltnp',`sport = :${port}`],{encoding:'utf8'});
   return output.split(/\r?\n/).slice(1).filter(Boolean).map(line=>({
-    address:/\s([\d.:*]+:1455)\s/.exec(line)?.[1]??'',
+    address:new RegExp(`\\\\s([\\\\d.:*]+:${port})\\\\s`).exec(line)?.[1]??'',
     pid:Number(/pid=(\d+)/.exec(line)?.[1]??0),
   }));
 }
@@ -68,7 +68,10 @@ export async function verifyProxyManagement(binary,options={}){
   const home=path.join(directory,'home');
   const store=new HubStore(home,encryptedFixture());
   store.setGatewayPort(await takeLoopbackPort());
-  assert.equal(callbackListeners().length,0,'The standard Codex callback port 1455 must be free for this isolated gateway test');
+  const callbackPorts=[1455,54545,51121];
+  for(const port of callbackPorts){
+    assert.equal(callbackListeners(port).length,0,`The provider OAuth callback port ${port} must be free for this isolated gateway test`);
+  }
   const gateway=new EmbeddedGateway(store,path.dirname(binary));
   let child;
   let callbackEvidence;
@@ -87,6 +90,8 @@ export async function verifyProxyManagement(binary,options={}){
     assert.equal(key.length,64);
     assert.equal(fs.readFileSync(path.join(home,'axhub-proxy','config.yaml'),'utf8').includes(key),false,
       'The local management key must be inherited through the target process environment, not written to its config file');
+    assert.equal(JSON.stringify(store.state()).includes(key),false,'Management key leaked into renderer state');
+    assert.equal(fs.readFileSync(store.vaultFile).includes(Buffer.from(key)),false,'Management key was not encrypted in the credential vault');
     const listed=await fetch(endpoint,{headers:{Authorization:`Bearer ${key}`},signal:AbortSignal.timeout(2000)});
     assert.equal(listed.status,200);
     const result=await listed.json();
@@ -94,23 +99,51 @@ export async function verifyProxyManagement(binary,options={}){
     assert.equal(result.total,0);
     const flow=await gateway.startOAuth('codex');
     assert.equal(new URL(flow.url).hostname,'auth.openai.com');
-    const listeners=await waitFor(callbackListeners,rows=>rows.some(row=>row.pid===child.pid),
+    const listeners=await waitFor(()=>callbackListeners(1455),rows=>rows.some(row=>row.pid===child.pid),
       'The bundled gateway did not create its Codex OAuth callback listener');
     const owned=listeners.find(row=>row.pid===child.pid);
     assert.equal(owned.address,'127.0.0.1','Codex OAuth callback listener must bind exclusively to loopback');
     await gateway.cancelOAuth(flow.state);
-    await waitFor(callbackListeners,rows=>!rows.some(row=>row.pid===child.pid),
+    await waitFor(()=>callbackListeners(1455),rows=>!rows.some(row=>row.pid===child.pid),
       'OAuth cancellation did not close the owned callback listener');
-    callbackEvidence={listenerHost:owned.address,childPidMatches:true,cancelledListenerClosed:true,
+    const anthropic=await gateway.startOAuth('claude');
+    assert.equal(new URL(anthropic.url).hostname,'claude.ai');
+    const anthropicListeners=await waitFor(()=>callbackListeners(54545),rows=>rows.some(row=>row.pid===child.pid),
+      'The bundled gateway did not create its Anthropic OAuth callback listener');
+    const anthropicListener=anthropicListeners.find(row=>row.pid===child.pid);
+    assert.equal(anthropicListener.address,'127.0.0.1','Anthropic callback listener must bind exclusively to loopback');
+    await gateway.cancelOAuth(anthropic.state);
+    await waitFor(()=>callbackListeners(54545),rows=>!rows.some(row=>row.pid===child.pid),
+      'Anthropic OAuth cancellation did not close the owned callback listener');
+    const antigravity=await gateway.startOAuth('antigravity');
+    assert.equal(new URL(antigravity.url).hostname,'accounts.google.com');
+    const googleListeners=await waitFor(()=>callbackListeners(51121),rows=>rows.some(row=>row.pid===child.pid),
+      'The bundled gateway did not create its Antigravity OAuth callback listener');
+    const googleListener=googleListeners.find(row=>row.pid===child.pid);
+    assert.equal(googleListener.address,'127.0.0.1','Antigravity callback listener must bind exclusively to loopback');
+    await gateway.cancelOAuth(antigravity.state);
+    await waitFor(()=>callbackListeners(51121),rows=>!rows.some(row=>row.pid===child.pid),
+      'Antigravity OAuth cancellation did not close the owned callback listener');
+    callbackEvidence={codex:{listenerHost:owned.address,childPidMatches:true,cancelledListenerClosed:true},
+      claude:{listenerHost:anthropicListener.address,childPidMatches:true,cancelledListenerClosed:true},
+      antigravity:{listenerHost:googleListener.address,childPidMatches:true,cancelledListenerClosed:true},
       externalLoginCompleted:false,credentialFilesCreated:false};
+    const xai=await gateway.startOAuth('xai');
+    assert.equal(new URL(xai.url).hostname,'accounts.x.ai');
+    const deviceSession=gateway.oauthSessions().find(session=>session.state===xai.state);
+    assert.equal(deviceSession?.flow,'device');
+    assert.equal(deviceSession?.userCode,'AXHUB-DEVICE-FIXTURE');
+    assert(deviceSession.expiresAt>Date.now()&&deviceSession.expiresAt<=Date.now()+1800_000);
+    await gateway.cancelOAuth(xai.state);
     const unsupported=await fetch(`${base}/v8/management/oauth/auth-url?provider=axhub-fixture-invalid`,{
       headers:{Authorization:`Bearer ${key}`},signal:AbortSignal.timeout(3000),
     });
     assert([400,404].includes(unsupported.status),'An unregistered OAuth provider must be rejected without starting a login flow');
     return {
-      ok:true,loopbackListener:options.listenerHost??'127.0.0.1',
+      ok:true,loopbackListener:'127.0.0.1',
       managementAuth:{missingKeyRejected:true,wrongKeyRejected:true,validKeyAccepted:true},
-      managementKeyStoredOnlyInOperatingSystemVault:true,
+      managementKeyStoredInEncryptedCredentialVault:true,
+      managementKeyAbsentFromGatewayConfigAndRendererState:true,
       oauthCallback:callbackEvidence,
       accountList:{emptyState:true,oauthCredentialsCreated:false},
       unregisteredProviderRejected:true,
@@ -118,6 +151,9 @@ export async function verifyProxyManagement(binary,options={}){
   }finally{
     await gateway.stop();
     if(child&&child.exitCode===null)child.kill();
+    if(child)await waitFor(
+      ()=>callbackPorts.flatMap(port=>callbackListeners(port)).filter(listener=>listener.pid===child.pid),
+      listeners=>listeners.length===0,'An OAuth callback listener survived its owned gateway process');
     const realRoot=fs.realpathSync(artifacts);
     const realTarget=fs.realpathSync(directory);
     assert(path.dirname(realTarget)===realRoot&&path.basename(realTarget).startsWith('verify-proxy-management-'),

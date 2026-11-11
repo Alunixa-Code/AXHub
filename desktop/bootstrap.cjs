@@ -175,6 +175,7 @@ async function smokeDesktop(reportFile) {
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const expectedThread=process.env.AXHUB_SMOKE_THREAD;
   const expectedTitle=process.env.AXHUB_SMOKE_THREAD_TITLE;
+  let smokeWindow;
   try {
     const deadline = Date.now() + 35_000;
     while (Date.now() < deadline) {
@@ -184,6 +185,7 @@ async function smokeDesktop(reportFile) {
         try {
           const visible = await contents.executeJavaScript(`Boolean(window.axhubBridge && document.querySelector('.axhub-launch'))`);
           if (visible && backends.size) {
+            smokeWindow=window;
             const workspace = await contents.executeJavaScript(`(() => {
               const root = document.getElementById('root');
               return {
@@ -312,7 +314,32 @@ async function smokeDesktop(reportFile) {
     const gatewayState = await gateway.start();
     evidence.gateway = gatewayState.state === 'running';
     evidence.gatewayPid = gatewayState.pid;
+    if(evidence.gateway&&smokeWindow&&!smokeWindow.isDestroyed()){
+      evidence.oauthAccountsGateway=await smokeWindow.webContents.executeJavaScript(`(async () => {
+        const original=document.documentElement.lang;
+        document.documentElement.lang='zh-CN';
+        const tab=[...document.querySelectorAll('.axhub-nav-item')]
+          .find(button=>button.textContent.includes('账号'));
+        tab?.click();
+        for(let attempt=0;attempt<40;attempt++){
+          await new Promise(resolve=>setTimeout(resolve,100));
+          const text=document.querySelector('.axhub-content')?.innerText??'';
+          const provider=document.querySelector('[name="oauth-provider"]');
+          const strategy=document.querySelector('[name="pool-strategy"]');
+          if(text.includes('尚未连接 OAuth 账号')&&provider&&strategy){
+            const state=await window.axhubBridge.invoke('state');
+            document.documentElement.lang=original;
+            return state.gateway.state==='running'&&text.includes('账号池路由')
+              &&[...strategy.options].some(option=>option.value==='weighted-round-robin');
+          }
+        }
+        document.documentElement.lang=original;
+        return false;
+      })()`);
+      if(evidence.oauthAccountsGateway)fs.writeFileSync(path.join(path.dirname(reportFile),'oauth-accounts-live.png'),(await smokeWindow.capturePage()).toPNG());
+    }
     evidence.ok = Boolean(evidence.workspace && evidence.settings && evidence.localized && evidence.oauthAccountsUI && evidence.ui && evidence.backend.length && evidence.gateway
+      && evidence.oauthAccountsGateway
       && (!expectedThread || (evidence.sharedSession && evidence.sessionSwitcher)));
     if (process.env.AXHUB_SMOKE_SEND_TEXT && !evidence.streamedConversation) {
       evidence.ok=false;

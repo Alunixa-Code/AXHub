@@ -34,6 +34,8 @@ jobs:
       - run: node --check desktop/diff-benchmark.cjs
       - run: node --check scripts/verify-diff-performance.mjs
       - run: node --check scripts/lib/performance-evidence.mjs
+      - run: node --check scripts/verify-proxy-management.mjs
+      - run: node --check scripts/proxy-overlay.mjs
       - run: rustup toolchain install 1.95.0 --profile minimal
       - run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml
       - if: runner.os == 'Windows'

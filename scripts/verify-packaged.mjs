@@ -229,7 +229,7 @@ try {
   for (const [name, source] of [['portable', portableRoot], ['installer', path.join(runRoot, 'installer')]]) {
     const destination = path.join(evidenceRoot, name);
     fs.mkdirSync(destination, { recursive: true });
-    for (const file of ['report.json','settings.png','oauth-accounts.png','workspace.png','workspace.txt']) {
+    for (const file of ['report.json','settings.png','oauth-accounts.png','oauth-accounts-live.png','workspace.png','workspace.txt']) {
       if (fs.existsSync(path.join(source, file))) fs.copyFileSync(path.join(source, file), path.join(destination, file));
     }
   }

@@ -18,9 +18,12 @@ assert(fs.existsSync(releaseNotes) && fs.readFileSync(releaseNotes, 'utf8').star
   'Release notes must describe this exact version before recording verification');
 assert(smoke.ok && packaged.ok && packaged.cleanup, 'Run full desktop and packaged verification first');
 assert(smoke.proxyManagement?.ok && smoke.proxyManagement.managementAuth.validKeyAccepted
-  && smoke.proxyManagement.managementKeyStoredOnlyInOperatingSystemVault,
-  'Embedded OAuth management must pass its live local gateway verification');
-assert(smoke.desktop.oauthAccountsUI,'The localized account-pool panel must render in the actual desktop');
+  && smoke.proxyManagement.managementKeyStoredInEncryptedCredentialVault
+  && smoke.proxyManagement.managementKeyAbsentFromGatewayConfigAndRendererState);
+assert(smoke.credentials?.backend==='windows_dpapi'&&smoke.credentials.encryptedAtRest,
+  'The gateway management key must use the application credential store backed by OS protection');
+assert(smoke.desktop.oauthAccountsUI && smoke.desktop.oauthAccountsGateway,
+  'The localized account-pool panel must render with the real embedded gateway running');
 assert(smoke.backend.crossProtocolRoundtrip && smoke.desktop.sharedSession && smoke.desktop.sessionSwitcher);
 assert(smoke.backend.compaction?.ok && smoke.backend.compaction.manual && smoke.backend.compaction.automatic,
   'The native manual and automatic compact RPC paths must pass');
@@ -101,6 +104,7 @@ const report = {
     gatewayLifecycle: smoke.desktop.gateway,
     embeddedOAuthManagement: smoke.proxyManagement,
     localizedOAuthAccountsUI: smoke.desktop.oauthAccountsUI,
+    liveOAuthAccountPoolUI: smoke.desktop.oauthAccountsGateway,
     installedPayloadHashes: packaged.installer.payloadHashes,
     installerStartup: packaged.installer.ok,
     portableStartup: packaged.portable.ok,

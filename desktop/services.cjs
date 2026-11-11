@@ -15,10 +15,11 @@ const OAUTH_HOSTS = Object.freeze({
   antigravity:new Set(['accounts.google.com']),
   kimi:new Set(['auth.kimi.com']),
   'kimi-ai':new Set(['auth.kimi.ai']),
-  xai:new Set(['accounts.x.ai']),
+  xai:new Set(['auth.x.ai','accounts.x.ai']),
   devin:new Set(['app.devin.ai']),
   meta:new Set(['auth.meta.com']),
 });
+const SINGLE_PENDING_OAUTH_PROVIDERS=new Set(['codex','claude','antigravity']);
 
 function validateOAuthAuthorizationUrl(provider,rawUrl){
   const allowed=OAUTH_HOSTS[provider];
@@ -40,7 +41,10 @@ class EmbeddedGateway {
   oauthSessions() {
     const now = Date.now();
     for (const [state, session] of this.pendingOAuth) if (now - session.startedAt > 30 * 60_000) this.pendingOAuth.delete(state);
-    return [...this.pendingOAuth].map(([state, session]) => ({state, provider:session.provider, startedAt:session.startedAt}));
+    return [...this.pendingOAuth].map(([state, session]) => ({
+      state,provider:session.provider,startedAt:session.startedAt,
+      flow:session.flow,userCode:session.userCode,expiresAt:session.expiresAt,
+    }));
   }
   async managementRequest(method, pathname, body) {
     if (this.status.state !== 'running') throw new Error('Start the embedded gateway before managing OAuth accounts');
@@ -132,11 +136,30 @@ class EmbeddedGateway {
   }
   async startOAuth(provider) {
     if (typeof provider !== 'string' || !OAUTH_PROVIDERS.has(provider)) throw new Error('Choose a supported OAuth provider');
+    this.oauthSessions();
+    if(SINGLE_PENDING_OAUTH_PROVIDERS.has(provider)
+      &&[...this.pendingOAuth.values()].some(session=>session.provider===provider)){
+      throw new Error('This provider already has a browser sign-in in progress');
+    }
     const result = await this.managementRequest('POST','/v8/management/oauth/auth-url',{provider,is_webui:true});
     if (result.status !== 'ok' || typeof result.state !== 'string' || result.state.length < 16
       || typeof result.url !== 'string') throw new Error('The gateway could not start this sign-in');
-    const authorizationUrl=validateOAuthAuthorizationUrl(provider,result.url);
-    this.pendingOAuth.set(result.state,{provider,startedAt:Date.now()});
+    const startedAt=Date.now();
+    const expiresIn=Number.isSafeInteger(result.expires_in)&&result.expires_in>0
+      ?Math.min(result.expires_in,1800):300;
+    this.pendingOAuth.set(result.state,{
+      provider,startedAt,
+      flow:typeof result.flow==='string'?result.flow:'browser',
+      userCode:typeof result.user_code==='string'?result.user_code.slice(0,128):'',
+      expiresAt:startedAt+expiresIn*1000,
+    });
+    let authorizationUrl;
+    try{authorizationUrl=validateOAuthAuthorizationUrl(provider,result.url);}
+    catch(error){
+      await this.managementRequest('DELETE',`/v8/management/oauth/session?state=${encodeURIComponent(result.state)}`).catch(()=>{});
+      this.pendingOAuth.delete(result.state);
+      throw error;
+    }
     return {state:result.state,provider,url:authorizationUrl};
   }
   async oauthStatus(state) {

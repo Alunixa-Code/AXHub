@@ -205,7 +205,7 @@ open=async(initialPage='providers')=>{
       await window.axhubBridge.invoke(actionName,data);
       toast(tr(successKey));
       await draw();
-    } catch { toast(tr('oauthSignInFailed')); }
+    } catch { toast(tr('accountOperationFailed')); }
   }
   async function renderAccounts(){
     content.appendChild(card(tr('accounts'),tr('accountsSub')));
@@ -265,8 +265,13 @@ open=async(initialPage='providers')=>{
         const row=text('div',null,'axhub-row');
         const details=text('div',null,'axhub-row-main');
         details.appendChild(text('strong',oauthProviderLabel(flow.provider)));
-        details.appendChild(text('small',tr('oauthWaiting')));
-        row.append(details,action(tr('oauthCancel'),()=>runAccountOperation('proxy-oauth-cancel',{state:flow.state},'oauthSignInFailed'),'quiet small'));
+        const remaining=Math.max(0,Math.ceil(((flow.expiresAt??0)-Date.now())/1000));
+        const expired=remaining===0;
+        const guidance=flow.userCode?`${tr('oauthUserCode')}: ${flow.userCode}`
+          :(flow.flow==='device'?tr('oauthBrowserWaiting'):tr('oauthWaiting'));
+        details.appendChild(text('small',expired?tr('oauthSessionExpired'):`${guidance}${remaining?` · ${Math.ceil(remaining/60)} min`:''}`));
+        row.append(details,action(tr('oauthCancel'),()=>runAccountOperation(
+          'proxy-oauth-cancel',{state:flow.state},'oauthCancelled'),'quiet small'));
         content.appendChild(row);
       }
     }
@@ -302,7 +307,7 @@ open=async(initialPage='providers')=>{
           try{
             const result=await window.axhubBridge.invoke('proxy-oauth-status',{state:flow.state});
             if(result.status==='ok'||result.status==='error'){
-              toast(tr(result.status==='ok'?'oauthConnected':'oauthSignInFailed'));
+              toast(tr(result.status==='ok'?'oauthConnected':result.error==='cancelled'?'oauthCancelled':'oauthSignInFailed'));
               await draw();
               return;
             }
@@ -323,7 +328,7 @@ open=async(initialPage='providers')=>{
         try{
           const result=await window.axhubBridge.invoke('proxy-oauth-status',{state:flow.state});
           if(result.status==='ok'||result.status==='error'){
-            toast(tr(result.status==='ok'?'oauthConnected':'oauthSignInFailed'));
+            toast(tr(result.status==='ok'?'oauthConnected':result.error==='cancelled'?'oauthCancelled':'oauthSignInFailed'));
             await draw();return;
           }
         }catch{}

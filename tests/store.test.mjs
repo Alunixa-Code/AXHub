@@ -129,8 +129,13 @@ test('OAuth account actions authenticate only against the bundled loopback manag
     }
     if(request.url==='/v8/management/oauth/auth-url') {
       const {provider}=JSON.parse(body);
-      const hosts={codex:'auth.openai.com',claude:'claude.ai'};
-      response.end(JSON.stringify({status:'ok',url:`https://${hosts[provider]}/authorize`,state:'fixture-oauth-state-12345'}));
+      const hosts={codex:'auth.openai.com',claude:'claude.ai',xai:'accounts.x.ai'};
+      response.end(JSON.stringify({
+        status:'ok',
+        url:provider==='xai'?`https://${hosts[provider]}/device?user_code=AXHUB-DEVICE-FIXTURE`:`https://${hosts[provider]}/authorize`,
+        state:'fixture-oauth-state-12345',
+        ...(provider==='xai'?{flow:'device',user_code:'AXHUB-DEVICE-FIXTURE',expires_in:900}:{}),
+      }));
       return;
     }
     if(request.url.startsWith('/v8/management/oauth/status?')) {
@@ -187,11 +192,21 @@ test('OAuth account actions authenticate only against the bundled loopback manag
     assert.deepEqual({state:started.state,provider:started.provider},{state:'fixture-oauth-state-12345',provider:'codex'});
     assert.equal(started.url,'https://auth.openai.com/authorize');
     assert.equal(JSON.stringify(gateway.oauthSessions()).includes(started.url),false);
+    const requestCountBeforeDuplicate=requests.length;
+    await assert.rejects(()=>gateway.startOAuth('codex'),/already has a browser sign-in/);
+    assert.equal(requests.length,requestCountBeforeDuplicate);
     assert.equal((await gateway.oauthStatus(started.state)).status,'wait');
     assert.equal((await gateway.oauthStatus(started.state)).status,'ok');
     assert.deepEqual(gateway.oauthSessions(),[]);
     await gateway.startOAuth('claude');
     assert.deepEqual(await gateway.cancelOAuth('fixture-oauth-state-12345'),{cancelled:true});
+    const deviceFlow=await gateway.startOAuth('xai');
+    assert.equal(new URL(deviceFlow.url).hostname,'accounts.x.ai');
+    const deviceSession=gateway.oauthSessions().find(session=>session.state===deviceFlow.state);
+    assert.equal(deviceSession.flow,'device');
+    assert.equal(deviceSession.userCode,'AXHUB-DEVICE-FIXTURE');
+    assert(deviceSession.expiresAt>Date.now()&&deviceSession.expiresAt<=Date.now()+900_000);
+    await gateway.cancelOAuth(deviceFlow.state);
     await gateway.refreshAccount('claude-user@example.test.json');
     await gateway.setAccountDisabled('claude-user@example.test.json',true);
     await gateway.deleteAccount('claude-user@example.test.json','fixture-index');
