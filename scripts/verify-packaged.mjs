@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -23,6 +24,34 @@ const byName = name => {
   if (!item) throw new Error(`Missing packaged artifact: ${name}`);
   return item;
 };
+
+function assertOwnedRun(directory) {
+  const relative = path.relative(artifacts, path.resolve(directory));
+  assert(relative && !path.isAbsolute(relative) && !relative.startsWith('..'),
+    'Verification files must stay in the artifact workspace');
+  assert(relative.split(path.sep)[0].startsWith('packaged-verify-'),
+    'Only a packaged-verification directory may be removed or uninstalled');
+}
+
+async function digest(file) {
+  const hash = createHash('sha256');
+  await pipeline(fs.createReadStream(file), hash);
+  return hash.digest('hex');
+}
+
+function existingInstallations() {
+  const script = `$ErrorActionPreference='Stop'; $found=@(); foreach($root in @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall')) { if(Test-Path -LiteralPath $root) { foreach($key in (Get-ChildItem -LiteralPath $root)) { $item=Get-ItemProperty -LiteralPath $key.PSPath; if($item.DisplayName -match '^AXHub(?: |$)') { $found+=@{uninstall=$item.UninstallString;registry=$key.Name} } } } }; ConvertTo-Json -Compress -InputObject @($found)`;
+  return JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+    { encoding: 'utf8', windowsHide: true }).replace(/^\uFEFF/, '').trim());
+}
+
+function guardExistingInstallation() {
+  for (const entry of existingInstallations()) {
+    const executable = /^"([^"]+)"/.exec(entry.uninstall ?? '')?.[1];
+    assert(executable, 'An existing AXHub installation has an unrecognized uninstall command');
+    assertOwnedRun(path.dirname(executable));
+  }
+}
 
 function cleanEnvironment(base, home, profile, report) {
   const env = { ...base, AXHUB_HOME: home, AXHUB_USER_DATA: profile, AXHUB_SMOKE_REPORT: report };
@@ -85,6 +114,7 @@ async function runSmoke(executable, runRoot, label) {
       await new Promise(resolve => child.once('close', resolve));
       throw new Error(`${label} did not exit cleanly`);
     }
+    assert.equal(child.exitCode, 0, `${label} exited with a failure status`);
     for (const pid of [...(report.backend ?? []), report.gatewayPid].filter(Boolean)) {
       try {
         process.kill(pid, 0);
@@ -114,38 +144,81 @@ async function closeWritable(stream) {
 }
 
 async function runInstaller(installer, installRoot) {
+  assertOwnedRun(installRoot);
   fs.mkdirSync(installRoot, { recursive: true });
-  const child = spawn(installer, ['/S', `/D=${installRoot}`], {
+  const child = spawn(installer, ['/currentuser', '/S', `/D=${installRoot}`], {
     cwd: root,
     windowsHide: true,
     stdio: 'ignore',
     env: cleanEnvironment(process.env, path.join(installRoot, 'home'), path.join(installRoot, 'profile'), path.join(installRoot, 'install-report.json')),
   });
-  const [code] = await new Promise(resolve => child.once('close', (...args) => resolve(args)));
+  const code = await processExit(child, 'NSIS installer');
   if (code !== 0) throw new Error(`NSIS installer exited with code ${code}`);
   const executable = path.join(installRoot, 'AXHub.exe');
   if (!fs.existsSync(executable)) throw new Error(`NSIS installer did not create ${executable}`);
   return executable;
 }
 
-const portable = byName(`AXHub-${packageJson.version}-portable-x64.exe`);
-const installer = byName(`AXHub-${packageJson.version}-Setup-x64.exe`);
+async function processExit(child, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { child.kill(); reject(new Error(`${label} timed out`)); }, 150_000);
+    child.once('error', error => { clearTimeout(timer); reject(error); });
+    child.once('close', code => { clearTimeout(timer); resolve(code); });
+  });
+}
+
+async function uninstall(installRoot, runRoot) {
+  assertOwnedRun(installRoot);
+  assertOwnedRun(runRoot);
+  const original = path.join(installRoot, 'Uninstall AXHub.exe');
+  if (!fs.existsSync(original)) return false;
+  const copy = path.join(runRoot, 'uninstall-test-copy.exe');
+  fs.copyFileSync(original, copy);
+  const code = await processExit(spawn(copy, ['/currentuser', '/S', `_?=${installRoot}`],
+    { cwd: runRoot, windowsHide: true, stdio: 'ignore' }), 'NSIS uninstaller');
+  assert.equal(code, 0, 'NSIS uninstaller failed');
+  assert(!fs.existsSync(path.join(installRoot, 'AXHub.exe')), 'NSIS uninstaller retained the app');
+  assert.equal(existingInstallations().length, 0, 'NSIS uninstall left AXHub registrations');
+  return true;
+}
+
+const portable = byName(`AXHub-${packageJson.version}-portable-${manifest.arch}.exe`);
+const installer = byName(`AXHub-${packageJson.version}-Setup-${manifest.arch}.exe`);
 const runRoot = path.join(artifacts, `packaged-verify-${randomUUID()}`);
 const portableRoot = path.join(runRoot, 'portable');
 const installerRoot = path.join(runRoot, 'installed');
 fs.mkdirSync(runRoot, { recursive: true });
 let results;
+let installed;
 try {
+  guardExistingInstallation();
+  for (const item of [portable, installer]) {
+    assert.equal(fs.statSync(item.file).size, item.bytes, 'Packaged artifact size changed');
+    assert.equal(await digest(item.file), item.sha256, 'Packaged artifact checksum changed');
+  }
   const portableResult = await runSmoke(portable.file, portableRoot, 'portable');
-  const installed = await runInstaller(installer.file, installerRoot);
+  installed = await runInstaller(installer.file, installerRoot);
+  for (const [relative, hash] of [
+    ['resources/app.asar', manifest.patchedArchiveSha256],
+    ['resources/bin/codex.exe', manifest.backendSha256],
+    ['resources/bin/CLIProxyAPI.exe', manifest.proxySha256],
+    ['resources/bin/axhub-vault.exe', manifest.vaultSha256],
+  ]) assert.equal(await digest(path.join(installerRoot, relative)), hash, `Installed payload mismatch: ${relative}`);
   const installerResult = await runSmoke(installed, path.join(runRoot, 'installer'), 'installer');
+  const uninstalled = await uninstall(installerRoot, runRoot);
+  installed = null;
+  assert(uninstalled, 'The temporary installation did not contain its uninstaller');
   results = {
     ok: true,
     portable: { file: portable.file, sha256: portable.sha256, ...portableResult },
-    installer: { file: installer.file, sha256: installer.sha256, ...installerResult },
+    installer: { file: installer.file, sha256: installer.sha256, payloadHashes: true, uninstalled, ...installerResult },
   };
 } finally {
-  if (fs.existsSync(runRoot)) fs.rmSync(runRoot, { recursive: true, force: true });
+  if (installed) await uninstall(installerRoot, runRoot);
+  if (results?.ok && fs.existsSync(runRoot)) {
+    assertOwnedRun(fs.realpathSync(runRoot));
+    fs.rmSync(runRoot, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 });
+  }
 }
 const output = path.join(artifacts, 'packaged-verification.json');
 fs.writeFileSync(output, JSON.stringify(results, null, 2) + '\n');

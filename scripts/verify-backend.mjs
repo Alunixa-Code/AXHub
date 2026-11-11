@@ -149,10 +149,13 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
   fs.mkdirSync(workspace,{recursive:true});
   const file=path.join(workspace,fixtureFile);
   fs.writeFileSync(file,'base\n');
-  const officialHome=path.join(directory,'official');
-  const sentinel=path.join(officialHome,'config.toml');
-  fs.mkdirSync(officialHome,{recursive:true});
-  fs.writeFileSync(sentinel,'# untouched official configuration fixture\n');
+  const sentinel=path.join(home,'config.toml');
+  const officialInstructions=path.join(home,'AGENTS.md');
+  const officialConfig='model = "official-config-must-not-be-used"\n';
+  const officialInstructionMarker='AXHUB_OFFICIAL_GLOBAL_INSTRUCTIONS_SENTINEL';
+  fs.mkdirSync(home,{recursive:true});
+  fs.writeFileSync(sentinel,officialConfig);
+  fs.writeFileSync(officialInstructions,officialInstructionMarker);
   const log=[];
   const server=http.createServer(async(req,res)=>{
     const scenario=cases.find(c=>c.endpoint===req.url);
@@ -189,6 +192,13 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
     const account=await rpc.call('account/read',{refreshToken:false});
     assert.equal(account.requiresOpenaiAuth,false);
     result.accountFree=true;
+    const environmentProbe=process.platform==='win32'
+      ? ['powershell.exe','-NoProfile','-NonInteractive','-Command',`if ($env:AXHUB_CONTROL_URL -or $env:AXHUB_CONTROL_TOKEN) { Write-Output 'unexpected-control'; exit 1 }; Write-Output 'isolated-control'`]
+      : ['/bin/sh','-c','if [ -n "${AXHUB_CONTROL_URL:-}${AXHUB_CONTROL_TOKEN:-}" ]; then printf unexpected-control; exit 1; fi; printf isolated-control'];
+    const execution=await rpc.call('command/exec',{command:environmentProbe,cwd:workspace,timeoutMs:10000,sandboxPolicy:{type:'dangerFullAccess'}});
+    assert.equal(execution.exitCode,0,'A child command inherited the AXHub control capability');
+    assert.equal(execution.stdout.trim(),'isolated-control');
+    result.controlCapabilityIsolated=true;
     const list=await rpc.call('model/list',{});
     for(const scenario of cases)assert(list.data.some(model=>model.model===scenario.id),`Missing model ${scenario.id}`);
     // This disposable fixture authorizes edits only to the file created above.
@@ -196,7 +206,7 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
     assert(thread?.id);
     for(const [index,scenario] of cases.entries()) {
       store.select({thread_id:thread.id,model_id:scenario.id,kernel:scenario.kernel});
-      const {turn}=await rpc.call('turn/start',{threadId:thread.id,input:[{type:'text',text:index===0?marker:`Switch fixture to ${scenario.id}.`,textElements:[]}]});
+      const {turn}=await rpc.call('turn/start',{threadId:thread.id,model:'responses',input:[{type:'text',text:index===0?marker:`Switch fixture to ${scenario.id}.`,textElements:[]}]});
       const completed=await rpc.wait('turn/completed',params=>params.threadId===thread.id&&params.turn?.id===turn.id);
       const fixtureFailure=log.find(entry=>entry.error);
       assert(!fixtureFailure,fixtureFailure?.error);
@@ -204,6 +214,7 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
       const request=log.find(entry=>entry.id===scenario.id);
       assert(request,`No native request to ${scenario.endpoint}`);
       assert(JSON.stringify(request.body).includes(marker),`Transcript not carried into ${scenario.id}`);
+      assert(!JSON.stringify(request.body).includes(officialInstructionMarker),'Official global instructions leaked into the AXHub request');
       assert(rpc.events.some(e=>e.method==='item/agentMessage/delta'&&e.params?.turnId===turn.id&&e.params.delta.includes(`AXHub ${scenario.id} fixture`)),`No streamed ${scenario.id} delta`);
       if(scenario.edit) {
         assert.equal(fs.readFileSync(file,'utf8').trim(),scenario.edit.to,`Edit from ${scenario.kernel} did not reach the file`);
@@ -211,6 +222,13 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
       }
       result.protocols.push({protocol:scenario.protocol,kernel:scenario.kernel,endpoint:request.url,continuedTranscript:true,...(scenario.edit?{edit:scenario.edit.name}:{})});
     }
+    store.select({thread_id:thread.id,model_id:null});
+    const {turn:unboundTurn}=await rpc.call('turn/start',{threadId:thread.id,model:'chat',input:[{type:'text',text:'Continue with the host model after clearing the AXHub binding.',textElements:[]}]});
+    const unboundCompleted=await rpc.wait('turn/completed',params=>params.threadId===thread.id&&params.turn?.id===unboundTurn.id);
+    assert.equal(unboundCompleted.turn.status,'completed');
+    assert.equal(log.at(-1)?.id,'chat','Clearing the saved binding did not restore live host model selection');
+    assert.equal(store.data.default_model,'responses','A conversation switch changed the global model default');
+    result.bindingPrecedence=true;
     await rpc.stop();
     rpc=new Rpc(binary,env,workspace,path.join(directory,'resume.stderr.log'));
     await rpc.init();
@@ -218,8 +236,10 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
     assert.equal(restored.thread.id,thread.id);
     assert(JSON.stringify(restored.thread).includes(marker),'Resumed transcript does not contain original marker');
     result.persistence=true;
-    assert.equal(fs.readFileSync(sentinel,'utf8'),'# untouched official configuration fixture\n');
+    assert.equal(fs.readFileSync(sentinel,'utf8'),officialConfig);
+    assert.equal(fs.readFileSync(officialInstructions,'utf8'),officialInstructionMarker);
     result.isolatedConfig=true;
+    result.isolatedInstructions=true;
     if(officialBinary) {
       await rpc.stop();
       const officialEnv={...env};
