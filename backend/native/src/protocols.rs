@@ -716,7 +716,7 @@ impl Decoder {
                             call.args.push_str(args);
                             events.push(NativeEvent::ToolDelta {
                                 id: call.id.clone(),
-                                    call_id: Some(call.id.clone()),
+                                call_id: Some(call.id.clone()),
                                 delta: args.to_owned(),
                             });
                         }

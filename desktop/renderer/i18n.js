@@ -135,17 +135,17 @@ for(const [locale,row] of Object.entries(rows)) {
   dictionaries[locale]=Object.fromEntries(keys.map((key,index)=>[key,row[index]]));
 }
 const extras={
-  en:['Additional headers (JSON)','No key','Bundled','AXHub only','Markdown','Kernel unavailable in this permission profile','This model’s default'],
-  'zh-CN':['附加请求头（JSON）','未设置密钥','已内置','仅 AXHub','Markdown','当前权限配置下不可使用此内核','模型默认内核'],
-  'zh-TW':['附加標頭（JSON）','未設定金鑰','已內建','僅 AXHub','Markdown','目前的權限設定不支援此核心','模型預設核心'],
-  ja:['追加ヘッダー（JSON）','キー未設定','同梱','AXHub のみ','Markdown','現在の権限ではこのカーネルを使えません','モデルの既定値'],
-  ko:['추가 헤더 (JSON)','키 미설정','내장됨','AXHub 전용','Markdown','현재 권한 프로필에서는 이 커널을 사용할 수 없습니다','모델 기본값'],
-  es:['Encabezados adicionales (JSON)','Sin clave','Integrado','Solo AXHub','Markdown','El núcleo no está disponible con estos permisos','Núcleo predeterminado del modelo'],
-  fr:['En-têtes supplémentaires (JSON)','Sans clé','Intégré','AXHub uniquement','Markdown','Noyau indisponible avec ces autorisations','Noyau par défaut du modèle'],
-  de:['Zusätzliche Header (JSON)','Kein Schlüssel','Integriert','Nur AXHub','Markdown','Kernel mit diesem Berechtigungsprofil nicht verfügbar','Standardkernel des Modells'],
+  en:['Additional headers (JSON)','No key','Bundled','AXHub only','Markdown','Kernel unavailable in this permission profile','This model’s default','Execution kernels'],
+  'zh-CN':['附加请求头（JSON）','未设置密钥','已内置','仅 AXHub','Markdown','当前权限配置下不可使用此内核','模型默认内核','执行内核'],
+  'zh-TW':['附加標頭（JSON）','未設定金鑰','已內建','僅 AXHub','Markdown','目前的權限設定不支援此核心','模型預設核心','執行核心'],
+  ja:['追加ヘッダー（JSON）','キー未設定','同梱','AXHub のみ','Markdown','現在の権限ではこのカーネルを使えません','モデルの既定値','実行カーネル'],
+  ko:['추가 헤더 (JSON)','키 미설정','내장됨','AXHub 전용','Markdown','현재 권한 프로필에서는 이 커널을 사용할 수 없습니다','모델 기본값','실행 커널'],
+  es:['Encabezados adicionales (JSON)','Sin clave','Integrado','Solo AXHub','Markdown','El núcleo no está disponible con estos permisos','Núcleo predeterminado del modelo','Núcleos de ejecución'],
+  fr:['En-têtes supplémentaires (JSON)','Sans clé','Intégré','AXHub uniquement','Markdown','Noyau indisponible avec ces autorisations','Noyau par défaut du modèle','Noyaux d’exécution'],
+  de:['Zusätzliche Header (JSON)','Kein Schlüssel','Integriert','Nur AXHub','Markdown','Kernel mit diesem Berechtigungsprofil nicht verfügbar','Standardkernel des Modells','Ausführungskernel'],
 };
 for(const [locale,row] of Object.entries(extras)){
-  for(const [i,key] of ['headers','noKey','bundled','axhubOnly','markdown','kernelUnavailable','modelDefault'].entries())dictionaries[locale][key]=row[i];
+  for(const [i,key] of ['headers','noKey','bundled','axhubOnly','markdown','kernelUnavailable','modelDefault','kernelTools'].entries())dictionaries[locale][key]=row[i];
 }
 const ports={en:'Loopback port','zh-CN':'回环端口','zh-TW':'本機連接埠',ja:'ループバックポート',ko:'루프백 포트',es:'Puerto local',fr:'Port de bouclage',de:'Loopback-Port'};
 for(const [locale,label] of Object.entries(ports))dictionaries[locale].gatewayPort=label;

@@ -62,7 +62,7 @@ const notify = () => {
     if (!window.isDestroyed()) window.webContents.send('axhub:changed');
   }
 };
-const state = () => ({ ...store.state(), gateway: gateway.state(), gpu: app.getGPUFeatureStatus(), version: '0.1.0', backend: { path: process.env.CODEX_CLI_PATH, pids: [...backends].map(child => child.pid).filter(Boolean) } });
+const state = () => ({ ...store.state(), gateway: gateway.state(), gpu: app.getGPUFeatureStatus(), version: '0.1.0', backend: { path: process.env.CODEX_CLI_PATH, pids: [...backends].map(child => child.pid).filter(Boolean) }, kernels:['codex','claude','dsh'] });
 
 function authorized(event) {
   if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame.parent) return false;

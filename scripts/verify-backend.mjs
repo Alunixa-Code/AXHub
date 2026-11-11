@@ -149,8 +149,9 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
   fs.mkdirSync(workspace,{recursive:true});
   const file=path.join(workspace,fixtureFile);
   fs.writeFileSync(file,'base\n');
-  const sentinel=path.join(home,'config.toml');
-  fs.mkdirSync(home,{recursive:true});
+  const officialHome=path.join(directory,'official');
+  const sentinel=path.join(officialHome,'config.toml');
+  fs.mkdirSync(officialHome,{recursive:true});
   fs.writeFileSync(sentinel,'# untouched official configuration fixture\n');
   const log=[];
   const server=http.createServer(async(req,res)=>{

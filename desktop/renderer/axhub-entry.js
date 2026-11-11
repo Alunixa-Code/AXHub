@@ -172,6 +172,7 @@ open=async(initialPage='providers')=>{
       ['◷',tr('sharedHistory'),state.home,'~/.codex/sessions'],
       ['◈',tr('isolatedConfig'),state.config_file,tr('axhubOnly')],
       ['◉',tr('acceleration'),state.gpu?.gpu_compositing??tr('offline'),'Electron'],
+      ['⚒',tr('kernelTools'),(state.kernels??['codex','claude','dsh']).join(' · '),tr('native')],
     ];
     const grid=text('div',null,'axhub-runtime-grid');
     for(const [symbol,title,detail,tag]of cards){const card=text('article',null,'axhub-runtime-card');card.append(text('span',symbol,'axhub-runtime-symbol'),text('small',title),text('strong',detail),text('span',tag,'axhub-runtime-tag'));grid.appendChild(card);}

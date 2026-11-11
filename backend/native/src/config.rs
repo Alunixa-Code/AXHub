@@ -156,28 +156,37 @@ pub fn config_path() -> PathBuf {
 
 pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result<Route> {
     let selection = config.sessions.get(thread);
-    let model_id = selection
-        .map(|s| s.model_id.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            if config
-                .models
-                .iter()
-                .any(|m| m.id == requested_model || m.model == requested_model)
-            {
-                requested_model
-            } else {
-                &config.default_model
-            }
-        });
+    let model_id = if config
+        .models
+        .iter()
+        .any(|m| m.id == requested_model || m.model == requested_model)
+    {
+        requested_model
+    } else {
+        selection
+            .map(|s| s.model_id.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&config.default_model)
+    };
+    let use_session_kernel = selection
+        .map(|selection| {
+            requested_model.is_empty()
+                || selection.model_id == requested_model
+                || config.models.iter().any(|candidate| {
+                    candidate.id == selection.model_id && candidate.model == requested_model
+                })
+        })
+        .unwrap_or(false);
     let mut model = config
         .models
         .iter()
         .find(|m| m.id == model_id || m.model == model_id)
         .with_context(|| format!("Choose a configured model in AXHub settings ({model_id})"))?
         .clone();
-    if let Some(kernel) = selection.and_then(|s| s.kernel) {
-        model.kernel = kernel;
+    if use_session_kernel {
+        if let Some(kernel) = selection.and_then(|s| s.kernel) {
+            model.kernel = kernel;
+        }
     }
     let provider = config
         .providers
@@ -214,8 +223,12 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
 
 pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
     let environment_route = || -> Result<(String, String)> {
-        let endpoint = std::env::var("AXHUB_CONTROL_URL").ok().context("Missing control endpoint")?;
-        let token = std::env::var("AXHUB_CONTROL_TOKEN").ok().context("Missing control token")?;
+        let endpoint = std::env::var("AXHUB_CONTROL_URL")
+            .ok()
+            .context("Missing control endpoint")?;
+        let token = std::env::var("AXHUB_CONTROL_TOKEN")
+            .ok()
+            .context("Missing control token")?;
         validate_control_endpoint(&endpoint)?;
         Ok((endpoint, token))
     };
@@ -238,7 +251,9 @@ pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
         let peer = response
             .remote_addr()
             .context("AXHub control response omitted its socket peer")?;
-        let expected_port = reqwest::Url::parse(&url)?.port_or_known_default().unwrap_or_default();
+        let expected_port = reqwest::Url::parse(&url)?
+            .port_or_known_default()
+            .unwrap_or_default();
         if !peer.ip().is_loopback() || peer.port() != expected_port {
             bail!("AXHub control response was not loopback");
         }
@@ -299,6 +314,48 @@ mod tests {
         );
         assert_eq!(select(&cfg, "a", "").unwrap().model.kernel, Kernel::Claude);
         assert_eq!(select(&cfg, "b", "").unwrap().model.kernel, Kernel::Codex);
+    }
+    #[test]
+    fn live_model_switch_wins_over_saved_thread_binding() {
+        let cfg = HubConfig {
+            providers: vec![Provider {
+                id: "p".into(),
+                base_url: "https://example.com/v1".into(),
+                ..Default::default()
+            }],
+            models: vec![
+                Model {
+                    id: "m1".into(),
+                    model: "model-one".into(),
+                    provider_id: "p".into(),
+                    kernel: Kernel::Codex,
+                    ..Default::default()
+                },
+                Model {
+                    id: "m2".into(),
+                    model: "model-two".into(),
+                    provider_id: "p".into(),
+                    kernel: Kernel::Dsh,
+                    ..Default::default()
+                },
+            ],
+            default_model: "m1".into(),
+            sessions: BTreeMap::from([(
+                "thread".into(),
+                Selection {
+                    model_id: "m1".into(),
+                    kernel: Some(Kernel::Claude),
+                },
+            )]),
+        };
+        assert_eq!(
+            select(&cfg, "thread", "model-one").unwrap().model.kernel,
+            Kernel::Claude
+        );
+        assert_eq!(
+            select(&cfg, "thread", "model-two").unwrap().model.kernel,
+            Kernel::Dsh
+        );
     }
     #[test]
     fn endpoint_policy() {
