@@ -132,10 +132,11 @@ const assets=path.join(unpacked,'webview/assets');
   const candidates=fs.readdirSync(assets).filter(name=>name.startsWith('app-initial-')&&name.endsWith('.js'));
   if(candidates.length!==1)throw new Error('Expected a single desktop route bundle');
   const file=path.join(assets,candidates[0]);
-  const source=fs.readFileSync(file,'utf8');
+  let source=fs.readFileSync(file,'utf8');
+  source=unique(source,'if(yi(`2929582856`)){','if(!1){');
   const anchor='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;return e[0]===i';
   const hook='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;let axhubThread=t?.params.conversationId??``;if(document.documentElement.dataset.axhubThread!==axhubThread)document.documentElement.dataset.axhubThread=axhubThread;return e[0]===i';
-  record(file,'observe-local-session-route',unique(source,anchor,hook));
+  record(file,'independent-version-lifecycle-and-local-session-route',unique(source,anchor,hook));
 }
 for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(assets,entry.name));
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
