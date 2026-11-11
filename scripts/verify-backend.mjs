@@ -68,12 +68,16 @@ function fixtureStream(kind,text,ordinal) {
       event('response.completed',{response:{id:`resp_${ordinal}`,status:'completed',usage:{input_tokens:3,output_tokens:2,total_tokens:5}}}),
     ];
   }
-  if(kind==='chat')return [{id:`chatcmpl_${ordinal}`,choices:[{index:0,delta:{role:'assistant',content:text},finish_reason:'stop'}]},'[DONE]'];
+  if(kind==='chat')return [{id:`chatcmpl_${ordinal}`,choices:[{index:0,delta:{role:'assistant',reasoning_content:'AXHub fixture thought',content:text},finish_reason:'stop'}]},'[DONE]'];
   if(kind==='messages')return [
     event('message_start',{message:{id:`msg_${ordinal}`,usage:{input_tokens:3,output_tokens:0}}}),
-    event('content_block_start',{index:0,content_block:{type:'text',text:''}}),
-    event('content_block_delta',{index:0,delta:{type:'text_delta',text}}),
+    event('content_block_start',{index:0,content_block:{type:'thinking',thinking:''}}),
+    event('content_block_delta',{index:0,delta:{type:'thinking_delta',thinking:'AXHub fixture thought'}}),
+    event('content_block_delta',{index:0,delta:{type:'signature_delta',signature:'opaque-fixture-signature'}}),
     event('content_block_stop',{index:0}),
+    event('content_block_start',{index:1,content_block:{type:'text',text:''}}),
+    event('content_block_delta',{index:1,delta:{type:'text_delta',text}}),
+    event('content_block_stop',{index:1}),
     event('message_delta',{delta:{stop_reason:'end_turn'},usage:{output_tokens:2}}),
     event('message_stop',{}),
   ];
@@ -222,6 +226,15 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
       }
       result.protocols.push({protocol:scenario.protocol,kernel:scenario.kernel,endpoint:request.url,continuedTranscript:true,...(scenario.edit?{edit:scenario.edit.name}:{})});
     }
+    store.select({thread_id:thread.id,model_id:'responses'});
+    const {turn:roundtripTurn}=await rpc.call('turn/start',{threadId:thread.id,input:[{type:'text',text:'Return to Responses after the other native protocols.',textElements:[]}]});
+    const roundtripCompleted=await rpc.wait('turn/completed',params=>params.threadId===thread.id&&params.turn?.id===roundtripTurn.id);
+    assert.equal(roundtripCompleted.turn.status,'completed');
+    const roundtrip=log.at(-1);
+    assert.equal(roundtrip?.id,'responses');
+    assert(!JSON.stringify(roundtrip.body).includes('axhub-native:'),'Responses received foreign signature metadata as OpenAI ciphertext');
+    assert(JSON.stringify(roundtrip.body).includes(marker),'The roundtrip lost its conversation context');
+    result.crossProtocolRoundtrip=true;
     store.select({thread_id:thread.id,model_id:null});
     const {turn:unboundTurn}=await rpc.call('turn/start',{threadId:thread.id,model:'chat',input:[{type:'text',text:'Continue with the host model after clearing the AXHub binding.',textElements:[]}]});
     const unboundCompleted=await rpc.wait('turn/completed',params=>params.threadId===thread.id&&params.turn?.id===unboundTurn.id);

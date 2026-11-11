@@ -367,6 +367,27 @@ fn gemini_contents(request: &NativeRequest) -> Result<Vec<Value>> {
     Ok(messages)
 }
 
+fn responses_input(input: &[Value]) -> Vec<Value> {
+    input
+        .iter()
+        .filter_map(|item| {
+            if item["type"] == "reasoning"
+                && item["encrypted_content"]
+                    .as_str()
+                    .is_some_and(|value| value.starts_with(NATIVE_META))
+            {
+                // Other providers' signatures are retained in the transcript, but are
+                // not OpenAI ciphertext. Replay their visible summary as assistant text.
+                let summary = text_content(&item["summary"]);
+                return (!summary.is_empty()).then(|| {
+                    json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":summary}]})
+                });
+            }
+            Some(item.clone())
+        })
+        .collect()
+}
+
 pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
     validate_endpoint(&request.route.provider.base_url)?;
     let route = &request.route;
@@ -378,7 +399,7 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
     let max = route.model.max_output_tokens.unwrap_or(8192);
     let (url, mut body) = match route.provider.protocol {
         NativeProtocol::Responses => {
-            let mut body = json!({"model":model,"instructions":request.instructions,"input":request.input,"tools":request.tools,"stream":true,"store":false,"parallel_tool_calls":true});
+            let mut body = json!({"model":model,"instructions":request.instructions,"input":responses_input(&request.input),"tools":request.tools,"stream":true,"store":false,"parallel_tool_calls":true,"max_output_tokens":max,"include":["reasoning.encrypted_content"]});
             if let Some(effort) = &route.model.reasoning_effort {
                 body["reasoning"] = json!({"effort":effort,"summary":"auto"});
             }
@@ -1043,6 +1064,29 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn responses_replay_preserves_native_reasoning_without_forwarding_foreign_signatures() {
+        let mut req = request(NativeProtocol::Responses);
+        req.input.push(json!({
+            "type":"reasoning",
+            "summary":[{"type":"summary_text","text":"Previously inspected the project"}],
+            "encrypted_content":encode_meta("anthropic",&json!([{"type":"thinking","thinking":"Previously inspected the project","signature":"foreign-signature"}])),
+        }));
+        req.input.push(json!({
+            "type":"reasoning",
+            "id":"rs_native",
+            "summary":[],
+            "encrypted_content":"openai-opaque",
+        }));
+        let body = prepare(&req).unwrap().body;
+        let encoded = body.to_string();
+        assert!(!encoded.contains(NATIVE_META));
+        assert!(!encoded.contains("foreign-signature"));
+        assert!(encoded.contains("Previously inspected the project"));
+        assert!(body["input"].as_array().unwrap().iter().any(|item| item["encrypted_content"] == "openai-opaque"));
+        assert_eq!(body["include"][0], "reasoning.encrypted_content");
+        assert_eq!(body["max_output_tokens"], 8192);
     }
     #[test]
     fn fragmented_chat_tools_and_reasoning_are_retained() {
