@@ -39,6 +39,10 @@ const snapshotScript = `(() => {
 
 async function runCase(window, fixture, directory, threadId) {
   const contents = window.webContents;
+  // Unmount the previous route, including its file-open state and observers.
+  contents.send('codex_desktop:message-for-view', {type: 'navigate-to-route', path: '/', replace: true});
+  await waitFor(() => contents.executeJavaScript(`Boolean(document.querySelector('#root [contenteditable="true"],#root textarea'))
+    && !document.querySelector('diffs-container')`), Boolean, 20_000, 'Previous diff route did not unmount');
   const unifiedDiff = fs.readFileSync(fixture.diffFile, 'utf8');
   const result = {
     id: fixture.id, files: fixture.files, changedLines: fixture.changedLines,

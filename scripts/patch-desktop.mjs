@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import * as asar from '@electron/asar';
+import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 const require=createRequire(import.meta.url);
 const acorn=require('acorn');
 
@@ -128,6 +129,17 @@ if(closeBody<0)throw new Error('Codex webview document structure changed');
 html=`${html.slice(0,closeBody)}\n<link rel="stylesheet" href="./assets/axhub.css">\n<script type="module" src="./assets/axhub-entry.js"></script>\n${html.slice(closeBody)}`;
 record(htmlPath,'localized-settings-entry',html);
 const assets=path.join(unpacked,'webview/assets');
+for(const [prefix,id,patch] of [
+  ['editor-diff-page-','native-diff-virtualized-viewport',patchDiffRoute],
+  ['code-diff-','bounded-virtualized-diff-preview',patchDiffLimits],
+]) {
+  const names=fs.readdirSync(assets).filter(name=>name.startsWith(prefix)&&name.endsWith('.js'));
+  if(names.length!==1)throw new Error(`Expected one pinned ${prefix} asset`);
+  const file=path.join(assets,names[0]);
+  const patched=patch(fs.readFileSync(file,'utf8'));
+  acorn.parse(patched,{ecmaVersion:'latest',sourceType:'module'});
+  record(file,id,patched);
+}
 {
   const candidates=fs.readdirSync(assets).filter(name=>name.startsWith('app-initial-')&&name.endsWith('.js'));
   if(candidates.length!==1)throw new Error('Expected a single desktop route bundle');

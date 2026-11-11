@@ -200,7 +200,7 @@ async function refreshStagedAssets() {
   if (metadata.version !== meta.version || metadata.main !== 'desktop/bootstrap.cjs') throw new Error('The refreshed application metadata is not AXHub');
   const archive = path.join(report.resources, 'app.asar');
   const pending = path.join(report.resources, 'app.asar.next');
-  fs.copyFileSync(patches.output, pending);
+  fs.copyFileSync(patches.output, pending, fs.constants.COPYFILE_EXCL);
   if (await sha256(pending) !== patches.patchedArchiveSha256) throw new Error('The staged archive copy was incomplete');
   fs.renameSync(pending, archive);
   if (fs.existsSync(`${patches.output}.unpacked`)) fs.cpSync(`${patches.output}.unpacked`, `${archive}.unpacked`, { recursive: true, verbatimSymlinks: true });
