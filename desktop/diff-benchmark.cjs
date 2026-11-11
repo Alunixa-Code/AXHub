@@ -39,7 +39,7 @@ const snapshotScript = `(() => {
   };
 })()`;
 
-async function runCase(window, fixture, directory, threadId, profile) {
+async function runCase(app, window, fixture, directory, threadId, profile) {
   const contents = window.webContents;
   // Unmount the previous route, including its file-open state and observers.
   contents.send('codex_desktop:message-for-view', {type: 'navigate-to-route', path: '/', replace: true});
@@ -133,8 +133,11 @@ async function runCase(window, fixture, directory, threadId, profile) {
     return coverage;
   })()`);
   window.show();
+  app.focus();
   window.focus();
-  await pause(250);
+  contents.focus();
+  await waitFor(()=>Promise.resolve(window.isFocused()),Boolean,5000,'The isolated benchmark window did not acquire native focus');
+  await pause(150);
   const beforeWheel = await contents.executeJavaScript('window.__axhubDiffBenchmark.scroller.scrollTop');
   for (let index = 0; index < 12; index++) {
     contents.sendInputEvent({type: 'mouseWheel', x: location.x, y: location.y,
@@ -295,7 +298,7 @@ async function benchmarkDesktop({app, BrowserWindow, backends, reportFile, fixtu
     await pause(300);
     save();
     for (const fixture of input.cases) {
-      report.cases.push(await runCase(window,fixture,path.dirname(reportFile),input.threadId,input.profile));
+      report.cases.push(await runCase(app,window,fixture,path.dirname(reportFile),input.threadId,input.profile));
       save();
     }
     report.performancePass = report.cases.every(item => item.performancePass);

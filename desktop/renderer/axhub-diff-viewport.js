@@ -6,10 +6,11 @@ import {createDiffViewport} from './diff-viewport.js';
 initializeVirtualizer();
 initializeContext();
 let metricsKey, metrics;
-function measureMetrics() {
+function measureMetrics(changedLines = 0) {
   const parent = document.getElementById('root') ?? document.body;
   const css = getComputedStyle(parent);
-  const key = [css.getPropertyValue('--diffs-font-size'), css.getPropertyValue('--diffs-line-height')].join('|');
+  const hunkLineCount = changedLines > 2000 ? 10 : 20;
+  const key = [css.getPropertyValue('--diffs-font-size'), css.getPropertyValue('--diffs-line-height'), hunkLineCount].join('|');
   if (metrics && key === metricsKey) return metrics;
   // The host CSS uses 1.8× the user's code font while Pierre defaults to 20px.
   // Measure a single isolated row once per font setting, not on scroll.
@@ -20,7 +21,7 @@ function measureMetrics() {
   parent.appendChild(probe);
   const height = probe.getBoundingClientRect().height;
   probe.remove();
-  metrics = Object.freeze({lineHeight: height || 20, hunkLineCount: 20});
+  metrics = Object.freeze({lineHeight: height || 20, hunkLineCount});
   metricsKey = key;
   return metrics;
 }

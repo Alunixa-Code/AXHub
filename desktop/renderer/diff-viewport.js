@@ -9,7 +9,7 @@ export function createDiffViewport({React, jsx, Virtualizer, Context, measureMet
       intersectionObserverMargin: 1000,
     }));
     virtualizer.axhubLargeView = changedLines > 2000;
-    virtualizer.axhubMetrics = measureMetrics();
+    virtualizer.axhubMetrics = measureMetrics(changedLines);
     const attach = React.useCallback(node => {
       if (node?.parentElement) virtualizer.setup(node.parentElement, node);
       else virtualizer.cleanUp();
