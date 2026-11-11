@@ -208,6 +208,7 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
     // This disposable fixture authorizes edits only to the file created above.
     const {thread}=await rpc.call('thread/start',{cwd:workspace,model:'responses',ephemeral:false,sandbox:'danger-full-access',approvalPolicy:'never'});
     assert(thread?.id);
+    result.threadId=thread.id;
     for(const [index,scenario] of cases.entries()) {
       store.select({thread_id:thread.id,model_id:scenario.id,kernel:scenario.kernel});
       const {turn}=await rpc.call('turn/start',{threadId:thread.id,model:'responses',input:[{type:'text',text:index===0?marker:`Switch fixture to ${scenario.id}.`,textElements:[]}]});

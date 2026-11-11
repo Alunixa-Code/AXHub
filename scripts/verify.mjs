@@ -73,7 +73,7 @@ if (!desktopOnly) {
   report.backend = await verifyBackend(backend,path.join(testDir,'backend'),fs.existsSync(sourceCore)?sourceCore:null);
 }
 if (!backendOnly) {
-  const home=path.join(testDir,'home');
+  const home=report.backend?.threadId ? path.join(testDir,'backend','home') : path.join(testDir,'home');
   const profile=path.join(testDir,'profile');
   const childReport=path.join(testDir,'desktop.json');
   const probe=net.createServer();
@@ -84,6 +84,10 @@ if (!backendOnly) {
   const stdout=fs.createWriteStream(path.join(testDir,'desktop.stdout.log'));
   const stderr=fs.createWriteStream(path.join(testDir,'desktop.stderr.log'));
   const env={...process.env,AXHUB_HOME:home,AXHUB_USER_DATA:profile,AXHUB_SMOKE_REPORT:childReport};
+  if (report.backend?.threadId) {
+    env.AXHUB_SMOKE_THREAD=report.backend.threadId;
+    env.AXHUB_SMOKE_THREAD_TITLE='AXHub fixture memory';
+  }
   for(const key of ['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','OPENAI_API_KEY','CODEX_API_KEY','AXHUB_CONTROL_URL','AXHUB_CONTROL_TOKEN']) delete env[key];
   const child=spawn(stage.executable,['--axhub-smoke-test','--enable-logging=stderr',`--user-data-dir=${profile}`],{cwd:stage.stage,windowsHide:true,stdio:['ignore','pipe','pipe'],env});
   child.stdout.pipe(stdout);child.stderr.pipe(stderr);

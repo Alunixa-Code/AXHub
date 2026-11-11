@@ -148,6 +148,8 @@ async function start() {
 async function smokeDesktop(reportFile) {
   const evidence = { config: store.file, home, bin, gpu: {}, ui: false, workspace: false, backend: [], gateway: false };
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const expectedThread=process.env.AXHUB_SMOKE_THREAD;
+  const expectedTitle=process.env.AXHUB_SMOKE_THREAD_TITLE;
   try {
     const deadline = Date.now() + 35_000;
     while (Date.now() < deadline) {
@@ -167,6 +169,18 @@ async function smokeDesktop(reportFile) {
               };
             })()`);
             if (!workspace.ready) continue;
+            if (expectedThread) {
+              const shared = await contents.executeJavaScript(`(() => {
+                if(document.documentElement.dataset.axhubThread===${JSON.stringify(expectedThread)})return true;
+                const title=${JSON.stringify(expectedTitle)};
+                const target=[...document.querySelectorAll('#root button,#root a,#root [role="button"]')]
+                  .find(el=>el.textContent.trim()===title || el.getAttribute('aria-label')?.includes(title));
+                target?.click();
+                return false;
+              })()`);
+              if (!shared) continue;
+              evidence.sharedSession=true;
+            }
             evidence.workspace = true;
             fs.writeFileSync(path.join(path.dirname(reportFile),'workspace.txt'),workspace.text);
             fs.writeFileSync(path.join(path.dirname(reportFile),'workspace.png'),(await window.capturePage()).toPNG());
@@ -188,6 +202,27 @@ async function smokeDesktop(reportFile) {
                 return label.includes('原生协议');
               })()`);
             }
+            if (expectedThread) {
+              evidence.sessionSwitcher=await contents.executeJavaScript(`(async () => {
+                document.querySelector('.axhub-close')?.click();
+                document.querySelector('.axhub-thread-launch')?.click();
+                for(let attempt=0;attempt<40;attempt++){
+                  const model=document.querySelector('[name="session_model"]');
+                  const kernel=document.querySelector('[name="session_kernel"]');
+                  if(model&&kernel){
+                    model.value='messages';model.dispatchEvent(new Event('change',{bubbles:true}));
+                    kernel.value='claude';
+                    document.querySelector('.axhub-binding button')?.click();
+                    await new Promise(resolve=>setTimeout(resolve,300));
+                    const state=await window.axhubBridge.invoke('state');
+                    const selected=state.sessions?.[${JSON.stringify(expectedThread)}];
+                    return selected?.model_id==='messages'&&selected?.kernel==='claude';
+                  }
+                  await new Promise(resolve=>setTimeout(resolve,100));
+                }
+                return false;
+              })()`);
+            }
             break;
           }
         } catch { /* The renderer may still be navigating. */ }
@@ -199,7 +234,8 @@ async function smokeDesktop(reportFile) {
     const gatewayState = await gateway.start();
     evidence.gateway = gatewayState.state === 'running';
     evidence.gatewayPid = gatewayState.pid;
-    evidence.ok = Boolean(evidence.workspace && evidence.settings && evidence.localized && evidence.ui && evidence.backend.length && evidence.gateway);
+    evidence.ok = Boolean(evidence.workspace && evidence.settings && evidence.localized && evidence.ui && evidence.backend.length && evidence.gateway
+      && (!expectedThread || (evidence.sharedSession && evidence.sessionSwitcher)));
     if (!evidence.ok) evidence.error = 'The packaged window, settings panel, backend or gateway was not ready';
   } catch (error) {
     evidence.ok = false;
