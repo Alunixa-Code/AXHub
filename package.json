@@ -18,6 +18,7 @@
     "build:proxy": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-proxy.ps1",
     "package": "node scripts/package.mjs",
     "verify": "node scripts/verify.mjs",
+    "verify:packaged": "node scripts/verify-packaged.mjs",
     "prepare:desktop": "node scripts/patch-desktop.mjs"
   },
   "devDependencies": {
