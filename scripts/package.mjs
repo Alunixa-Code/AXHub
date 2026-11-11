@@ -17,6 +17,8 @@ const { platform, arch } = process;
 const suffix = platform === 'win32' ? '.exe' : '';
 const stageOnly = process.argv.includes('--stage-only');
 const useStage = process.argv.includes('--use-stage');
+const refreshStage = process.argv.includes('--refresh-stage');
+if (refreshStage && (useStage || !stageOnly)) throw new Error('--refresh-stage requires --stage-only and cannot use --use-stage');
 if (!['win32', 'darwin', 'linux'].includes(platform) || !['x64', 'arm64'].includes(arch)) {
   throw new Error(`Unsupported desktop host ${platform}/${arch}`);
 }
@@ -172,7 +174,44 @@ async function stageApp() {
   };
 }
 
-const report = useStage ? readJson(manifestFile) : await stageApp();
+async function refreshStagedAssets() {
+  const report = readJson(manifestFile);
+  const stageParent = fs.realpathSync(path.join(artifactsDir, 'stage'));
+  const actualStage = fs.realpathSync(report.stage);
+  if (path.dirname(actualStage) !== stageParent || report.platform !== platform || report.arch !== arch) {
+    throw new Error('Only this host architecture’s direct managed stage can be refreshed');
+  }
+  const expectedResources = path.join(actualStage, platform === 'darwin' ? 'AXHub.app/Contents/Resources' : 'resources');
+  if (fs.realpathSync(report.resources) !== fs.realpathSync(expectedResources)) throw new Error('The staged resource directory does not match its managed root');
+  const patches = readJson(path.join(root, '.build/desktop-patches.json'));
+  if (patches.sourceArchiveSha256 !== report.sourceArchiveSha256 || patches.sourceVersion !== report.sourceVersion) {
+    throw new Error('The frontend refresh must use the same pinned runtime source');
+  }
+  for (const [relative, hash] of [
+    ['app.asar', report.patchedArchiveSha256],
+    [`bin/codex${suffix}`, report.backendSha256],
+    [`bin/CLIProxyAPI${suffix}`, report.proxySha256],
+    ...(report.vaultSha256 ? [['bin/axhub-vault.exe', report.vaultSha256]] : []),
+  ]) if (await sha256(path.join(report.resources, relative)) !== hash) throw new Error(`Stage changed outside the packaging pipeline: ${relative}`);
+  const fuses = await getCurrentFuseWire(report.fuseTarget);
+  if (JSON.stringify(fuses) !== JSON.stringify(report.fuses)) throw new Error('Staged runtime fuses changed');
+  if (await sha256(patches.output) !== patches.patchedArchiveSha256) throw new Error('Patched archive checksum mismatch');
+  const metadata = JSON.parse(asar.extractFile(patches.output, 'package.json'));
+  if (metadata.version !== meta.version || metadata.main !== 'desktop/bootstrap.cjs') throw new Error('The refreshed application metadata is not AXHub');
+  const archive = path.join(report.resources, 'app.asar');
+  const pending = path.join(report.resources, 'app.asar.next');
+  fs.copyFileSync(patches.output, pending);
+  if (await sha256(pending) !== patches.patchedArchiveSha256) throw new Error('The staged archive copy was incomplete');
+  fs.renameSync(pending, archive);
+  if (fs.existsSync(`${patches.output}.unpacked`)) fs.cpSync(`${patches.output}.unpacked`, `${archive}.unpacked`, { recursive: true, verbatimSymlinks: true });
+  return {
+    ...report,
+    sourceRevision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
+    patchedArchiveSha256: patches.patchedArchiveSha256,
+  };
+}
+
+const report = useStage ? readJson(manifestFile) : refreshStage ? await refreshStagedAssets() : await stageApp();
 if (report.platform !== platform || report.arch !== arch) throw new Error('Staging manifest does not match this host');
 if (!useStage) fs.writeFileSync(manifestFile, JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify(report, null, 2));

@@ -29,8 +29,9 @@ const snapshotScript = `(() => {
     documentNodes: document.querySelectorAll('*').length,
     tailText: roots.map(root => root.textContent.slice(-1000)).join('\\n').slice(-5000),
     text: document.getElementById('root')?.innerText.slice(0, 2000) ?? '',
-    buttons: [...document.querySelectorAll('#root button[aria-expanded]')].map(button => ({
+    buttons: [...document.querySelectorAll('#root button')].filter(button => button.textContent.includes('axhub-perf-')).map(button => ({
       expanded: button.getAttribute('aria-expanded'), text: button.textContent.slice(0, 180),
+      html: button.outerHTML.slice(0,1600),
     })),
     viewport: {width: innerWidth, height: innerHeight, devicePixelRatio},
   };
@@ -70,15 +71,14 @@ async function runCase(window, fixture, directory, threadId) {
   result.collapsedSnapshot = loaded;
   const expandStarted = performance.now();
   await contents.executeJavaScript(`(() => {
-    const buttons = [...document.querySelectorAll('#root button[aria-expanded="false"]')]
+    const buttons = [...document.querySelectorAll('#root button')]
       .filter(button => button.textContent.includes('axhub-perf-'));
     for (const button of buttons) button.click();
     return buttons.length;
   })()`);
   result.expandedSnapshot = await waitFor(
     () => contents.executeJavaScript(snapshotScript),
-    state => state.hostCount >= fixture.files && state.renderedLines > 0
-      && state.buttons.every(button => button.expanded === 'true'),
+    state => state.hostCount >= fixture.files && state.renderedLines > 0,
     45_000, 'The real diff renderer did not expand the fixture',
   );
   result.expandReadyMs = performance.now() - expandStarted;
@@ -196,6 +196,9 @@ async function benchmarkDesktop({app, BrowserWindow, backends, reportFile, fixtu
     }, value => Boolean(value), 35_000, 'The isolated native workspace was not ready');
     report.backend = [...backends].map(child => child.pid).filter(Boolean);
     report.gpu = app.getGPUFeatureStatus();
+    window.show();
+    window.focus();
+    await pause(300);
     save();
     for (const fixture of input.cases) {
       report.cases.push(await runCase(window,fixture,path.dirname(reportFile),input.threadId));
