@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import {execFileSync,spawn} from 'node:child_process';
-import {randomBytes,createCipheriv} from 'node:crypto';
+import {randomBytes,createCipheriv,createDecipheriv} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createRequire} from 'node:module';
 
@@ -23,6 +23,13 @@ function encryptedFixture(){
       const cipher=createCipheriv('aes-256-gcm',key,iv);
       const encrypted=Buffer.concat([cipher.update(value,'utf8'),cipher.final()]);
       return Buffer.concat([iv,cipher.getAuthTag(),encrypted]);
+    },
+    decryptString(value){
+      const data=Buffer.from(value);
+      if(data.length<28)throw new Error('Invalid fixture credential envelope');
+      const decipher=createDecipheriv('aes-256-gcm',key,data.subarray(0,12));
+      decipher.setAuthTag(data.subarray(12,28));
+      return Buffer.concat([decipher.update(data.subarray(28)),decipher.final()]).toString('utf8');
     },
   };
 }
