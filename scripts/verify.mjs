@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
@@ -13,6 +13,7 @@ import { verifyBackend } from './verify-backend.mjs';
 const require = createRequire(import.meta.url);
 const { getCurrentFuseWire, FuseV1Options } = require('@electron/fuses');
 const { HubStore } = require('../desktop/store.cjs');
+const { windowsVault } = require('../desktop/encryption.cjs');
 const root = path.resolve(import.meta.dirname, '..');
 const artifacts = path.join(root, '.artifacts');
 const stage = JSON.parse(fs.readFileSync(path.join(artifacts,'stage-manifest.json'),'utf8'));
@@ -49,6 +50,21 @@ for (const file of [
   'desktop/bootstrap.cjs','desktop/store.cjs','desktop/node_modules/smol-toml/dist/index.cjs',
   'webview/assets/axhub-entry.js','webview/assets/axhub.css','webview/assets/i18n.js',
 ]) assert(asar.extractFile(archive,path.normalize(file)).length);
+for (const name of ['codex-LICENSE.txt','codex-NOTICE.txt','CLIProxyAPI-LICENSE.txt','rusty-v8-LICENSE.txt','AXHub-NOTICES.md']) {
+  assert(fs.statSync(path.join(stage.resources, 'licenses', name)).size > 0, `Bundled notice is missing: ${name}`);
+}
+if (process.platform === 'win32') {
+  const directory = path.join(stage.resources, 'bin');
+  const encryption = windowsVault(directory);
+  const fixture = `AXHub disposable credential fixture ${randomUUID()}`;
+  const protectedValue = encryption.encryptString(fixture);
+  assert(!protectedValue.includes(Buffer.from(fixture)), 'Credential plaintext appeared in its protected value');
+  assert.equal(windowsVault(directory).decryptString(protectedValue), fixture);
+  const damaged = Buffer.from(protectedValue);
+  damaged[damaged.length - 1] ^= 0xff;
+  assert.throws(() => encryption.decryptString(damaged), 'Credential tampering was accepted');
+  report.credentials = { backend: 'windows_dpapi', encryptedAtRest: true, roundtrip: true, tamperRejected: true };
+}
 
 const testDir = fs.mkdtempSync(path.join(artifacts,'verify-'));
 report.run = testDir;
