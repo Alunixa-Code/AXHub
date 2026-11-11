@@ -88,6 +88,10 @@ if (!backendOnly) {
     }
   } finally {
     if(child.exitCode===null)child.kill();
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    stdout.end();
+    stderr.end();
   }
 }
 report.ok=Boolean(report.backend?.ok&&report.desktop?.ok);
