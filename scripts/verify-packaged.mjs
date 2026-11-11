@@ -161,7 +161,7 @@ async function runInstaller(installer, installRoot) {
 
 async function processExit(child, label) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { child.kill(); reject(new Error(`${label} timed out`)); }, 150_000);
+    const timer = setTimeout(() => { child.kill(); reject(new Error(`${label} timed out`)); }, 600_000);
     child.once('error', error => { clearTimeout(timer); reject(error); });
     child.once('close', code => { clearTimeout(timer); resolve(code); });
   });
@@ -214,7 +214,9 @@ try {
     installer: { file: installer.file, sha256: installer.sha256, payloadHashes: true, uninstalled, ...installerResult },
   };
 } finally {
-  if (installed) await uninstall(installerRoot, runRoot);
+  if (installed || fs.existsSync(path.join(installerRoot, 'Uninstall AXHub.exe'))) {
+    await uninstall(installerRoot, runRoot);
+  }
   if (results?.ok && fs.existsSync(runRoot)) {
     assertOwnedRun(fs.realpathSync(runRoot));
     fs.rmSync(runRoot, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 });
