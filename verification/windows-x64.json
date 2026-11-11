@@ -1,20 +1,20 @@
 {
   "product": "AXHub",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "platform": "win32",
   "architecture": "x64",
-  "applicationSourceRevision": "b526e60c4c299488f6532db3e66300202126d281",
-  "verificationSourceRevision": "56c42953bcd13ffbff8cdc9df2a46ab0bf1fcf59",
-  "verifiedAt": "2026-11-11T06:27:29.633Z",
+  "applicationSourceRevision": "5f021a60a1d606372df6f4021621f7c698e58eb1",
+  "verificationSourceRevision": "5f021a60a1d606372df6f4021621f7c698e58eb1",
+  "verifiedAt": "2026-11-11T07:36:26.876Z",
   "upstreamVersion": "26.1002.52244",
   "checksums": {
-    "appAsar": "249d06689379bec1478633b93036e3f791c59e04ae78d2a5e37750642380bb6b",
+    "appAsar": "6d4499e30665fe36c224d37725b74eb9d778e25a84fe794dd1c110f59987d7cf",
     "backend": "53b729462096d4bd32e1aa399b84c764bb886a8c12c0302360fe99562211b751",
-    "gateway": "3ab372b39a24fa7dbcc0e06f1c1f623949d145fe313c91d1583064fda9225f97",
+    "gateway": "41107ebdf448fe6754e79ab52e9e0504dd799823fe000d8b02700f27db1fbe11",
     "credentialHelper": "11ae2f0423920b563fff0a83fd12217e4195fa535d22f5545ddba552c57a56f0"
   },
   "tests": {
-    "node": 9,
+    "node": 14,
     "rust": 32,
     "rustFormatting": true,
     "gitWhitespace": true
@@ -86,6 +86,95 @@
       "tamperRejected": true
     },
     "gpuCompositing": "enabled",
+    "massiveDiff": {
+      "fixtureSource": "git diff",
+      "gpuCompositing": "enabled",
+      "cases": [
+        {
+          "id": "single-large",
+          "files": 1,
+          "changedLines": 24000,
+          "diffBytes": 1981985,
+          "gitDiffSha256": "867468241ed0d4ae2e03d9a2ce9907b19c613a1629c9150ae6f2bacb47124f5e",
+          "routeReadyMs": 793.9091000000008,
+          "expandReadyMs": 1291.708700000001,
+          "scroll": {
+            "frames": 204,
+            "durationMs": 4012,
+            "medianFrameMs": 20,
+            "p95FrameMs": 25.100000000000364,
+            "p99FrameMs": 30.099999999998545,
+            "maxFrameMs": 60.100000000000364,
+            "framesOver50Ms": 1,
+            "maximumScroll": 257322,
+            "maximumRenderedLines": 160,
+            "scrollHeight": 259196,
+            "clientHeight": 776,
+            "longTasks": [
+              {
+                "start": 14808.699999988079,
+                "duration": 59
+              }
+            ]
+          },
+          "budgets": {
+            "p95FrameMs": true,
+            "maxFrameMs": true,
+            "boundedLineDOM": true,
+            "nativeWheel": true,
+            "usefulScroll": true,
+            "nativeInteractions": true
+          },
+          "coveredFiles": 1,
+          "contentReachable": true,
+          "interactions": {
+            "selection": true,
+            "cancelledCommentDraft": true,
+            "unifiedContent": true,
+            "unifiedRenderedLines": 80
+          }
+        },
+        {
+          "id": "multi-large",
+          "files": 20,
+          "changedLines": 40000,
+          "diffBytes": 3259580,
+          "gitDiffSha256": "6915f5fe8c127e61f037e63f182aa1f6e4103a33bd369108399cdd5c4b36890a",
+          "routeReadyMs": 196.70690000000104,
+          "expandReadyMs": 681.273799999999,
+          "scroll": {
+            "frames": 222,
+            "durationMs": 4011.2999999821186,
+            "medianFrameMs": 19.900000000001455,
+            "p95FrameMs": 30,
+            "p99FrameMs": 34.89999999999782,
+            "maxFrameMs": 35.099999999998545,
+            "framesOver50Ms": 0,
+            "maximumScroll": 432191,
+            "maximumRenderedLines": 160,
+            "scrollHeight": 433010,
+            "clientHeight": 776,
+            "longTasks": []
+          },
+          "budgets": {
+            "p95FrameMs": true,
+            "maxFrameMs": true,
+            "boundedLineDOM": true,
+            "nativeWheel": true,
+            "usefulScroll": true,
+            "nativeInteractions": true
+          },
+          "coveredFiles": 20,
+          "contentReachable": true,
+          "interactions": {
+            "selection": true,
+            "cancelledCommentDraft": true,
+            "unifiedContent": true,
+            "unifiedRenderedLines": 80
+          }
+        }
+      ]
+    },
     "gatewayLifecycle": true,
     "installedPayloadHashes": true,
     "installerStartup": true,
@@ -96,19 +185,19 @@
   },
   "artifacts": [
     {
-      "name": "AXHub-0.1.1-Setup-x64.exe.blockmap",
-      "bytes": 627713,
-      "sha256": "4e32d6d06c99e9ed3754e04c8f3d666a9cf2f9cf98b11c3e7feac9cacc8c1169"
+      "name": "AXHub-0.1.2-Setup-x64.exe.blockmap",
+      "bytes": 627615,
+      "sha256": "b8e218db9643ee5f5b9694a81800d5d83ede0bcda0dac01aba4df68b8d59883b"
     },
     {
-      "name": "AXHub-0.1.1-Setup-x64.exe",
-      "bytes": 615005867,
-      "sha256": "27c94fbeefd18d044fdc40c80899ebcdf4a04aad86028181969bd501feb75b0b"
+      "name": "AXHub-0.1.2-Setup-x64.exe",
+      "bytes": 615012451,
+      "sha256": "aadb5f945693fa2dd0bfc0b4e9570b231142a0dccac6a5b3e96403c7903b6f27"
     },
     {
-      "name": "AXHub-0.1.1-portable-x64.exe",
-      "bytes": 614778608,
-      "sha256": "51e30cd739d092d540a01e8a13ae66966a766530951cfd09f8e6a3b2588adc26"
+      "name": "AXHub-0.1.2-portable-x64.exe",
+      "bytes": 614785161,
+      "sha256": "0ffb02517392c9a6b6dac3910da466ca91d4e0c8df9a7cde9cda40fadb7b95be"
     }
   ],
   "boundaries": [
