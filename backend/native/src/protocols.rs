@@ -1084,7 +1084,13 @@ mod tests {
         assert!(!encoded.contains(NATIVE_META));
         assert!(!encoded.contains("foreign-signature"));
         assert!(encoded.contains("Previously inspected the project"));
-        assert!(body["input"].as_array().unwrap().iter().any(|item| item["encrypted_content"] == "openai-opaque"));
+        assert!(
+            body["input"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["encrypted_content"] == "openai-opaque")
+        );
         assert_eq!(body["include"][0], "reasoning.encrypted_content");
         assert_eq!(body["max_output_tokens"], 8192);
     }
