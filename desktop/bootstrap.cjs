@@ -364,15 +364,33 @@ async function smokeDesktop(reportFile) {
           if(provider)return provider.protocol==='responses'
             &&provider.base_url===\`http://127.0.0.1:\${state.gateway.port}/v1\`
             &&provider.has_key===true
+            &&!Object.hasOwn(provider,'api_key')
             &&document.querySelector('.axhub-content h1')?.textContent.includes('选择合适的内核');
         }
         return false;
       })()`);
+      if(evidence.oauthGatewayProvider){
+        evidence.oauthGatewayModelSelection=await smokeWindow.webContents.executeJavaScript(`(async () => {
+          const add=[...document.querySelectorAll('.axhub-content button')]
+            .find(button=>button.textContent.trim()==='添加模型');
+          add?.click();
+          for(let attempt=0;attempt<30;attempt++){
+            await new Promise(resolve=>setTimeout(resolve,100));
+            const provider=document.querySelector('.axhub-form [name="provider_id"]');
+            if(provider){
+              const connected=[...provider.options].some(option=>option.value==='axhub-gateway');
+              return connected;
+            }
+          }
+          return false;
+        })()`);
+        if(evidence.oauthGatewayModelSelection)fs.writeFileSync(path.join(path.dirname(reportFile),'oauth-provider-linked.png'),(await smokeWindow.capturePage()).toPNG());
+        await smokeWindow.webContents.executeJavaScript(`document.querySelector('.axhub-edit-footer .quiet')?.click()`);
+      }
       if(evidence.oauthAccountsGateway)fs.writeFileSync(path.join(path.dirname(reportFile),'oauth-accounts-live.png'),(await smokeWindow.capturePage()).toPNG());
-      if(evidence.oauthGatewayProvider)fs.writeFileSync(path.join(path.dirname(reportFile),'oauth-provider-linked.png'),(await smokeWindow.capturePage()).toPNG());
     }
     evidence.ok = Boolean(evidence.workspace && evidence.settings && evidence.localized && evidence.oauthAccountsUI && evidence.ui && evidence.backend.length && evidence.gateway
-      && evidence.oauthAccountsGateway && evidence.oauthGatewayProvider
+      && evidence.oauthAccountsGateway && evidence.oauthGatewayProvider && evidence.oauthGatewayModelSelection
       && (!expectedThread || (evidence.sharedSession && evidence.sessionSwitcher)));
     if (process.env.AXHUB_SMOKE_SEND_TEXT && !evidence.streamedConversation) {
       evidence.ok=false;

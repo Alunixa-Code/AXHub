@@ -22,8 +22,9 @@ assert(smoke.proxyManagement?.ok && smoke.proxyManagement.managementAuth.validKe
   && smoke.proxyManagement.managementKeyAbsentFromGatewayConfigAndRendererState);
 assert(smoke.credentials?.backend==='windows_dpapi'&&smoke.credentials.encryptedAtRest,
   'The gateway management key must use the application credential store backed by OS protection');
-assert(smoke.desktop.oauthAccountsUI && smoke.desktop.oauthAccountsGateway && smoke.desktop.oauthGatewayProvider,
-  'The localized account-pool panel and one-click model provider integration must render with the real gateway running');
+assert(smoke.desktop.oauthAccountsUI && smoke.desktop.oauthAccountsGateway && smoke.desktop.oauthGatewayProvider
+  && smoke.desktop.oauthGatewayModelSelection,
+  'The localized account-pool panel and connected model-provider selector must work with the real gateway running');
 assert(smoke.backend.crossProtocolRoundtrip && smoke.desktop.sharedSession && smoke.desktop.sessionSwitcher);
 assert(smoke.backend.compaction?.ok && smoke.backend.compaction.manual && smoke.backend.compaction.automatic,
   'The native manual and automatic compact RPC paths must pass');
@@ -106,6 +107,7 @@ const report = {
     localizedOAuthAccountsUI: smoke.desktop.oauthAccountsUI,
     liveOAuthAccountPoolUI: smoke.desktop.oauthAccountsGateway,
     embeddedGatewayModelProvider: smoke.desktop.oauthGatewayProvider,
+    embeddedGatewayModelSelection: smoke.desktop.oauthGatewayModelSelection,
     installedPayloadHashes: packaged.installer.payloadHashes,
     installerStartup: packaged.installer.ok,
     portableStartup: packaged.portable.ok,
