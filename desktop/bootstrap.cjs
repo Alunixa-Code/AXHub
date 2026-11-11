@@ -146,7 +146,7 @@ async function start() {
   if (store.data.proxy.enabled) gateway.start().catch(() => notify());
 }
 async function smokeDesktop(reportFile) {
-  const evidence = { config: store.file, home, bin, gpu: {}, ui: false, backend: [], gateway: false };
+  const evidence = { config: store.file, home, bin, gpu: {}, ui: false, workspace: false, backend: [], gateway: false };
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   try {
     const deadline = Date.now() + 35_000;
@@ -157,6 +157,17 @@ async function smokeDesktop(reportFile) {
         try {
           const visible = await contents.executeJavaScript(`Boolean(window.axhubBridge && document.querySelector('.axhub-launch'))`);
           if (visible && backends.size) {
+            const workspace = await contents.executeJavaScript(`(() => {
+              const root = document.getElementById('root');
+              return {
+                ready: Boolean(root && !root.querySelector('.startup-loader') && root.innerText.trim() && root.querySelector('button')),
+                text: root?.innerText.slice(0, 6000) ?? '',
+              };
+            })()`);
+            if (!workspace.ready) continue;
+            evidence.workspace = true;
+            fs.writeFileSync(path.join(path.dirname(reportFile),'workspace.txt'),workspace.text);
+            fs.writeFileSync(path.join(path.dirname(reportFile),'workspace.png'),(await window.capturePage()).toPNG());
             evidence.ui = true;
             evidence.url = contents.getURL();
             evidence.backend = [...backends].map(child => child.pid).filter(Boolean);
@@ -186,7 +197,7 @@ async function smokeDesktop(reportFile) {
     const gatewayState = await gateway.start();
     evidence.gateway = gatewayState.state === 'running';
     evidence.gatewayPid = gatewayState.pid;
-    evidence.ok = Boolean(evidence.settings && evidence.localized && evidence.ui && evidence.backend.length && evidence.gateway);
+    evidence.ok = Boolean(evidence.workspace && evidence.settings && evidence.localized && evidence.ui && evidence.backend.length && evidence.gateway);
     if (!evidence.ok) evidence.error = 'The packaged window, settings panel, backend or gateway was not ready';
   } catch (error) {
     evidence.ok = false;
