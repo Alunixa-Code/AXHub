@@ -202,6 +202,23 @@ async function smokeDesktop(reportFile) {
                 return label.includes('原生协议');
               })()`);
               if (evidence.sessionSwitcher && process.env.AXHUB_SMOKE_SEND_TEXT) {
+                evidence.fixturePermission=await contents.executeJavaScript(`(async () => {
+                  document.querySelector('.axhub-close')?.click();
+                  const controls=[...document.querySelectorAll('#root button')];
+                  const permissions=controls.find(el=>/^(请求批准|Ask for approval)$/.test(el.textContent.trim())
+                    || /^(更改权限|Change permissions)$/.test(el.getAttribute('aria-label')??''));
+                  permissions?.click();
+                  await new Promise(resolve=>setTimeout(resolve,200));
+                  const choice=[...document.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"]')]
+                    .find(el=>/完全访问权限|Full access/i.test(el.textContent));
+                  choice?.click();
+                  await new Promise(resolve=>setTimeout(resolve,200));
+                  const confirm=[...document.querySelectorAll('[role="dialog"] button')]
+                    .find(el=>/^(确认|Confirm|Turn on|使用完整访问权限)$/.test(el.textContent.trim()));
+                  confirm?.click();
+                  await new Promise(resolve=>setTimeout(resolve,500));
+                  return {opened:Boolean(permissions),selected:Boolean(choice),confirmed:Boolean(confirm)};
+                })()`);
                 const inserted=await contents.executeJavaScript(`(() => {
                   document.querySelector('.axhub-close')?.click();
                   const composer=document.querySelector('#root [contenteditable="true"]');
