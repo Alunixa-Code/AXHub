@@ -12,6 +12,7 @@ const smoke = read('.artifacts/smoke-report.json');
 const packaged = read('.artifacts/packaged-verification.json');
 assert(smoke.ok && packaged.ok && packaged.cleanup, 'Run full desktop and packaged verification first');
 assert(smoke.backend.crossProtocolRoundtrip && smoke.desktop.sharedSession && smoke.desktop.sessionSwitcher);
+assert(smoke.desktop.streamedConversation, 'The actual desktop composer must render a native provider response');
 assert(packaged.installer.uninstalled && packaged.installer.shortcutsRemoved && packaged.installer.payloadHashes);
 assert.equal(release.stage, smoke.stage);
 assert.equal(release.backendSha256, smoke.backendSha256);
@@ -63,6 +64,7 @@ const report = {
     accountFreeWorkspace: smoke.backend.accountFree && smoke.desktop.workspace,
     desktopSharedSession: smoke.desktop.sharedSession,
     desktopSessionSwitcher: smoke.desktop.sessionSwitcher,
+    desktopNativeStreaming: smoke.desktop.streamedConversation,
     localization: smoke.desktop.localized,
     credentialEncryption: smoke.credentials,
     gpuCompositing: smoke.desktop.gpu.gpu_compositing,
