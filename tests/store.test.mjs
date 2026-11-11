@@ -63,6 +63,16 @@ test('instruction scope cannot escape the shared home',()=>{
     assert.throws(()=>store.instructions('../config','bad'));
   } finally {cleanup();}
 });
+test('providers without credentials can be removed without a system keyring',()=>{
+  const {directory,cleanup}=setup();
+  try {
+    const store=new HubStore(directory,{isEncryptionAvailable:()=>false});
+    store.saveProvider({id:'local',name:'Local',base_url:'http://127.0.0.1:8317/v1',protocol:'responses'});
+    store.removeProvider('local');
+    assert.equal(store.state().providers.length,0);
+    assert(!fs.existsSync(store.vaultFile));
+  } finally {cleanup();}
+});
 test('local control API is authenticated, origin-protected and no-store',async()=>{
   const {store,cleanup}=setup();
   let control;

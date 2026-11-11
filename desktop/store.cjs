@@ -151,8 +151,13 @@ class HubStore {
   removeProvider(providerId) {
     const key = id(providerId);
     check(!this.data.models.some(m => m.provider_id === key), 'Remove or reassign this provider’s models first');
+    if (Object.hasOwn(this.keys, key)) {
+      const previous = this.keys[key];
+      delete this.keys[key];
+      try { this.saveVault(); } catch (error) { this.keys[key] = previous; throw error; }
+    }
     this.data.providers = this.data.providers.filter(p => p.id !== key);
-    delete this.keys[key]; this.saveVault(); this.save(); return this.state();
+    this.save(); return this.state();
   }
   saveModel(input) {
     const model = { id: id(input.id), name: text(input.name, 'model name', 160), provider_id: id(input.provider_id), model: text(input.model, 'upstream model', 256), kernel: input.kernel };

@@ -123,7 +123,7 @@ function disableTelemetryTraffic() {
 
 async function start() {
   fs.mkdirSync(home, { recursive: true });
-  if (process.platform !== 'win32' && fs.existsSync(path.join(home,'axhub.credentials.bin'))) await app.whenReady();
+  if (process.platform !== 'win32') await app.whenReady();
   store = new HubStore(home, selectEncryption(electron,bin));
   gateway = new EmbeddedGateway(store, bin, notify);
   control = await startControl(store);
