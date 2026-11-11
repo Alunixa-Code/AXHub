@@ -134,6 +134,8 @@ const assets=path.join(unpacked,'webview/assets');
   const file=path.join(assets,candidates[0]);
   let source=fs.readFileSync(file,'utf8');
   source=unique(source,'if(yi(`2929582856`)){','if(!1){');
+  const onboarding='return i||r?`login`:e.isLoading?null:!e.authMethod&&e.requiresAuth||e.authMethod===`chatgpt`&&e.hasChatGptToken===!1?`login`:t.status===`loading`?null:t.status===`allowed`?a===`loading`?null:a===`required`?`login`:o||(n||l||f||(u?.roots.length??0)>0?`app`:c&&!s||d?null:`welcome`):`app`';
+  source=unique(source,onboarding,'return `app`');
   const anchor='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;return e[0]===i';
   const hook='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;let axhubThread=t?.params.conversationId??``;if(document.documentElement.dataset.axhubThread!==axhubThread)document.documentElement.dataset.axhubThread=axhubThread;return e[0]===i';
   record(file,'independent-version-lifecycle-and-local-session-route',unique(source,anchor,hook));

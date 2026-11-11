@@ -160,7 +160,8 @@ async function smokeDesktop(reportFile) {
             const workspace = await contents.executeJavaScript(`(() => {
               const root = document.getElementById('root');
               return {
-                ready: Boolean(root && !root.querySelector('.startup-loader') && root.innerText.trim() && root.querySelector('button')
+                ready: Boolean(root && !root.querySelector('.startup-loader') && root.innerText.trim()
+                  && root.querySelector('[contenteditable="true"],textarea')
                   && !/Update required|This version of the app is no longer supported/.test(root.innerText)),
                 text: root?.innerText.slice(0, 6000) ?? '',
               };
