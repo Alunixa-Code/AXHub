@@ -90,6 +90,7 @@ function installIPC() {
         case 'save-proxy-port':
           if (!['stopped','failed'].includes(gateway.state().state)) throw new Error('Stop the gateway before changing its port');
           store.setGatewayPort(request.data.port); value = state(); notify(); break;
+        case 'connect-gateway-provider': value=store.connectGatewayProvider(); notify(); break;
         case 'save-proxy-config': {
           if (gateway.state().state !== 'stopped') throw new Error('Stop the gateway before editing its configuration');
           value = store.proxyConfig(request.data.content); break;
@@ -176,7 +177,7 @@ async function start() {
   if (store.data.proxy.enabled) gateway.start().catch(() => notify());
 }
 async function smokeDesktop(reportFile) {
-  const evidence = { config: store.file, home, bin, gpu: {}, ui: false, workspace: false, backend: [], gateway: false, oauthAccountsUI:false };
+  const evidence = { config: store.file, home, bin, gpu: {}, ui: false, workspace: false, backend: [], gateway: false, oauthAccountsUI:false, oauthGatewayProvider:false };
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const expectedThread=process.env.AXHUB_SMOKE_THREAD;
   const expectedTitle=process.env.AXHUB_SMOKE_THREAD_TITLE;
@@ -351,10 +352,27 @@ async function smokeDesktop(reportFile) {
         document.documentElement.lang=original;
         return false;
       })()`);
+      evidence.oauthGatewayProvider=await smokeWindow.webContents.executeJavaScript(`(async () => {
+        const button=[...document.querySelectorAll('.axhub-content button')]
+          .find(item=>item.textContent.includes('添加网关到模型'));
+        if(!button)return false;
+        button.click();
+        for(let attempt=0;attempt<40;attempt++){
+          await new Promise(resolve=>setTimeout(resolve,100));
+          const state=await window.axhubBridge.invoke('state');
+          const provider=state.providers.find(item=>item.id==='axhub-gateway');
+          if(provider)return provider.protocol==='responses'
+            &&provider.base_url===\`http://127.0.0.1:\${state.gateway.port}/v1\`
+            &&provider.has_key===true
+            &&document.querySelector('.axhub-content h1')?.textContent.includes('选择合适的内核');
+        }
+        return false;
+      })()`);
       if(evidence.oauthAccountsGateway)fs.writeFileSync(path.join(path.dirname(reportFile),'oauth-accounts-live.png'),(await smokeWindow.capturePage()).toPNG());
+      if(evidence.oauthGatewayProvider)fs.writeFileSync(path.join(path.dirname(reportFile),'oauth-provider-linked.png'),(await smokeWindow.capturePage()).toPNG());
     }
     evidence.ok = Boolean(evidence.workspace && evidence.settings && evidence.localized && evidence.oauthAccountsUI && evidence.ui && evidence.backend.length && evidence.gateway
-      && evidence.oauthAccountsGateway
+      && evidence.oauthAccountsGateway && evidence.oauthGatewayProvider
       && (!expectedThread || (evidence.sharedSession && evidence.sessionSwitcher)));
     if (process.env.AXHUB_SMOKE_SEND_TEXT && !evidence.streamedConversation) {
       evidence.ok=false;

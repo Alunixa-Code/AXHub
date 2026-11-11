@@ -248,6 +248,17 @@ open=async(initialPage='providers')=>{
     },'primary'));
     login.appendChild(loginRow);
     content.appendChild(login);
+    const gatewayProvider=state.providers.find(provider=>provider.id==='axhub-gateway');
+    const linkAction=action(gatewayProvider?tr('gatewayProviderExists'):tr('connectGatewayProvider'),async()=>{
+      if(gatewayProvider){page='models';await draw();return;}
+      try{
+        await window.axhubBridge.invoke('connect-gateway-provider');
+        toast(tr('gatewayProviderAdded'));
+        page='models';await draw();
+      }catch{toast(tr('accountOperationFailed'));}
+    },gatewayProvider?'quiet':'primary');
+    content.appendChild(linkAction);
+    if(gatewayProvider)content.appendChild(text('p',`${tr('gatewayProviderKeyStored')} · ${gatewayProvider.base_url}`,'axhub-hint'));
     const routing=text('section',null,'axhub-binding');
     routing.appendChild(text('h2',tr('poolStrategy')));
     const routingRow=text('div',null,'axhub-binding-fields');

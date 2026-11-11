@@ -126,6 +126,18 @@ class HubStore {
       kernels: KERNELS,
     };
   }
+  connectGatewayProvider() {
+    this.gatewayProcessConfig();
+    const proxyKey=this.keys['proxy-client'];
+    check(typeof proxyKey==='string'&&proxyKey.length>=32,'The secure gateway client credential is unavailable');
+    return this.saveProvider({
+      id:'axhub-gateway',
+      name:'Embedded CLIProxyAPI',
+      base_url:`http://127.0.0.1:${Number(this.data.proxy.port)||8317}/v1`,
+      protocol:'responses',
+      api_key:proxyKey,
+    });
+  }
   saveProvider(input) {
     const provider = {
       id: id(input.id), name: text(input.name, 'provider name', 160),
@@ -235,8 +247,17 @@ class HubStore {
   setGatewayPort(value) {
     const port=Number(value);
     check(Number.isInteger(port)&&port>=1024&&port<=65535, 'Choose a loopback port between 1024 and 65535');
+    const previousPort=this.data.proxy.port;
+    const provider=this.data.providers.find(item=>item.id==='axhub-gateway');
+    const previousUrl=provider?.base_url;
     this.data.proxy.port=port;
-    this.save();
+    if(provider)provider.base_url=`http://127.0.0.1:${port}/v1`;
+    try{this.save();}
+    catch(error){
+      this.data.proxy.port=previousPort;
+      if(provider)provider.base_url=previousUrl;
+      throw error;
+    }
     return this.state();
   }
   setGatewayStrategy(value) {

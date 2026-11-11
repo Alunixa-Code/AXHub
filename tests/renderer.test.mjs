@@ -20,7 +20,8 @@ test('OAuth account-pool controls are translated in every supported locale',()=>
     for(const key of ['accounts','addOAuthAccount','oauthProvider','oauthWaiting','oauthCancel','oauthRefresh',
       'oauthRefreshAll','oauthEnable','oauthDisable','oauthDelete','poolStrategy','poolRoundRobin',
       'poolWeighted','poolFillFirst','accountWeight','oauthBrowserWaiting','oauthSessionExpired',
-      'oauthUserCode','oauthCancelled','accountOperationFailed']){
+      'oauthUserCode','oauthCancelled','accountOperationFailed','connectGatewayProvider',
+      'gatewayProviderAdded','gatewayProviderExists','gatewayProviderKeyStored']){
       assert(strings[key]?.trim().length>0,`${locale}:${key}`);
     }
   }

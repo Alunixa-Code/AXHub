@@ -101,6 +101,16 @@ test('embedded gateway config is loopback-only and maintains its generated clien
     assert.equal(parsed.management['disable-control-panel'],true);
     assert.equal(store.keys['proxy-management'].length,64);
     assert.equal(parsed.observability.usage['usage-statistics-enabled'],false);
+    const linked=store.connectGatewayProvider();
+    assert.deepEqual(linked.providers.find(provider=>provider.id==='axhub-gateway'),{
+      id:'axhub-gateway',name:'Embedded CLIProxyAPI',base_url:'http://127.0.0.1:8317/v1',
+      protocol:'responses',key_env:'',headers:{},has_key:true,
+    });
+    assert.equal(store.keys['axhub-gateway'],store.keys['proxy-client']);
+    store.setGatewayPort(8320);
+    assert.equal(store.state().providers.find(provider=>provider.id==='axhub-gateway').base_url,
+      'http://127.0.0.1:8320/v1');
+    assert.equal(store.gatewayProcessConfig().file.endsWith(path.join('axhub-proxy','config.yaml')),true);
     assert.throws(()=>store.proxyConfig('{"server":{"host":"0.0.0.0"}}'),/owned by AXHub/);
     assert(!store.proxyConfig().content.includes(store.keys['proxy-client']));
     assert(!store.proxyConfig().content.includes(store.keys['proxy-management']));
