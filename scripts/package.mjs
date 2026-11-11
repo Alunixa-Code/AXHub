@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import * as asar from '@electron/asar';
+import { assertDiffPerformance } from './lib/performance-evidence.mjs';
 
 const require = createRequire(import.meta.url);
 const { flipFuses, getCurrentFuseWire, FuseV1Options, FuseVersion } = require('@electron/fuses');
@@ -216,6 +217,7 @@ if (report.platform !== platform || report.arch !== arch) throw new Error('Stagi
 if (!useStage) fs.writeFileSync(manifestFile, JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify(report, null, 2));
 if (!stageOnly) {
+  assertDiffPerformance(readJson(path.join(artifactsDir, 'diff-performance-report.json')), report, meta.version);
   const verificationFile = path.join(artifactsDir, 'smoke-report.json');
   const verified = readJson(verificationFile);
   if (!verified.ok || verified.stage !== report.stage || verified.backendSha256 !== report.backendSha256 || verified.patchedArchiveSha256 !== report.patchedArchiveSha256) {

@@ -14,6 +14,7 @@ npm run prepare:upstream
 npm run patch
 npm run package -- --stage-only
 npm run verify
+npm run verify:performance
 npm run package -- --use-stage
 npm run verify:packaged
 ```
@@ -31,3 +32,7 @@ The macOS stage assigns `org.axhub.desktop`, signs ad hoc by default, and target
 The verifier hashes the binaries and ASAR, checks that only the ASAR integrity fuse changed, exercises the bundled `app-server` against four loopback HTTP fixtures, verifies edits with all three kernels and restores the persisted conversation. It then launches the actual staged Electron executable with a temporary profile, checks the settings UI and localization, records GPU feature status, starts the bundled gateway, and verifies process cleanup. This does not exercise real provider credentials, hosted account entitlements, or compatibility with older official session schema versions.
 
 On Windows, `verify:packaged` additionally hashes the generated installer and portable executables, starts the portable app, performs an actual temporary NSIS installation, compares installed payload hashes, launches the installed app, and runs its uninstaller. It rejects an existing AXHub installation outside the verification workspace instead of overwriting it. Registry entries and shortcuts created by the verification installation are removed by NSIS.
+
+`verify:performance` launches an isolated actual Electron workspace and sends genuine Git diff payloads through the pinned native `/diff` route. It verifies 24,000 changed lines in one file and 40,000 changed lines across 20 files, content and last-line reachability, native mouse-wheel input, line selection and unified-layout switching. The 4-second full-range scroll stress test requires p95 frame intervals <=34ms, maximum <=150ms, and peak rendered line DOM <=2,000. The installer gate rejects stale or baseline-only performance evidence, a mismatched ASAR/backend/version, incomplete file coverage and failed interaction checks.
+
+Use `npm run verify:performance -- --profile` only for opt-in local CPU profiling; the native Electron debugger attaches solely during that isolated benchmark and writes disposable `.cpuprofile` files. Normal application startup does not attach a debugger. For frontend-only iteration, `npm run package -- --stage-only --refresh-stage` validates and atomically refreshes the current managed stage, without recopying or changing its native binaries. Create a new stage after changing binaries.

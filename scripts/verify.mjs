@@ -49,6 +49,7 @@ assert.equal(appPackage.main,'desktop/bootstrap.cjs');
 for (const file of [
   'desktop/bootstrap.cjs','desktop/store.cjs','desktop/node_modules/smol-toml/dist/index.cjs',
   'webview/assets/axhub-entry.js','webview/assets/axhub.css','webview/assets/i18n.js',
+  'webview/assets/axhub-diff-viewport.js','webview/assets/diff-viewport.js','webview/assets/diff-limits.js',
 ]) assert(asar.extractFile(archive,path.normalize(file)).length);
 for (const name of ['codex-LICENSE.txt','codex-NOTICE.txt','CLIProxyAPI-LICENSE.txt','rusty-v8-LICENSE.txt','AXHub-NOTICES.md']) {
   assert(fs.statSync(path.join(stage.resources, 'licenses', name)).size > 0, `Bundled notice is missing: ${name}`);

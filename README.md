@@ -4,7 +4,7 @@ AXHub 是基于固定版本 Codex Desktop 构建的第三方多服务商桌面�
 
 ## 安装与首次连接
 
-1. Windows x64 安装版为 `AXHub-0.1.1-Setup-x64.exe`，免安装版为 `AXHub-0.1.1-portable-x64.exe`，本机构建输出在 `.artifacts/releases/` 喵~
+1. Windows x64 安装版为 `AXHub-0.1.2-Setup-x64.exe`，免安装版为 `AXHub-0.1.2-portable-x64.exe`，本机构建输出在 `.artifacts/releases/` 喵~
 2. 启动后点击 AXHub 设置按钮，在「服务商」填写 Base URL、API 密钥及原生协议喵~
 3. 在「模型与内核」添加上游模型 ID，绑定服务商与内核，并指定默认模型喵~
 4. 打开项目开始对话；不需要登录 ChatGPT，实际模型服务仍需用户自己的服务商账户或可用本地端点喵~
@@ -21,6 +21,7 @@ Base URL 是服务商 API 根路径，例如包含 `/v1` 的地址；Gemini 的�
 - Responses 手动与自动服务器端压缩；服务商原生加密检查点在同一 Responses 服务商间原样往返，跨协议或服务商切换时从本机恢复检查点重建完整对话喵~
 - 新增界面支持简体中文、繁体中文、英语、日语、韩语、西班牙语、法语、德语，可跟随宿主语言或在面板内切换喵~
 - 静态、带锚点校验的前端补丁；独立应用标识与用户数据目录；保留其他 Electron Fuse 状态，仅关闭 ASAR 完整性校验；禁用上游更新入口并阻断已识别的遥测端点喵~
+- 独立 diff 页面接入宿主原生虚拟滚动，大型视图采用轻量文本高亮、受限预渲染及与代码字体匹配的行高，保留并排/统一布局和原生行选择喵~
 
 Claude-compatible 是独立兼容实现，不是 Anthropic 官方 Claude Code 发行版，也没有复制其非公开源码或完整工具目录喵~
 
@@ -56,11 +57,16 @@ npm run prepare:upstream
 npm run patch
 npm run package -- --stage-only
 npm run verify
+npm run verify:performance
 npm run package -- --use-stage
 npm run verify:packaged
 ```
 
-验证报告分别保存在 `.artifacts/smoke-report.json`、`.artifacts/release-manifest.json` 与 `.artifacts/packaged-verification.json`，版本化发布说明位于 `.artifacts/releases/AXHub-<version>-RELEASE-NOTES.md`，安装测试会实际运行便携版、安装版并卸载临时安装喵~
+验证报告分别保存在 `.artifacts/smoke-report.json`、`.artifacts/diff-performance-report.json`、`.artifacts/release-manifest.json` 与 `.artifacts/packaged-verification.json`，版本化发布说明位于 `.artifacts/releases/AXHub-<version>-RELEASE-NOTES.md`，安装测试会实际运行便携版、安装版并卸载临时安装喵~
+
+大 diff 门禁使用真实 Git diff、原生路由与渲染器验证单文件 24,000 行和 20 文件共 40,000 行，检查真实滚轮、逐文件内容和末行可达性、原生行选择、统一布局及滚动帧间隔，只有同一 ASAR 和后端的证据通过后才允许打包喵~
+
+虚拟化不会取消输入内存边界：单文件最多 200,000 个存储行、32Mi 文本代码单元和 64Ki 单行代码单元，超过上限仍使用原生「在编辑器中打开」入口；没有虚拟化容器的其他预览保留宿主原有限制喵~
 
 当前 Windows 验证覆盖四个本地 HTTP/SSE 服务商夹具、三种内核真实文件编辑、会话切换与恢复、官方后端读回、设置页与语言切换、GPU 状态、网关和子进程清理；不代表真实服务商账户、托管账户权限或所有宿主扩展均已验证喵~
 

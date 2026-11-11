@@ -26,6 +26,8 @@ const snapshotScript = `(() => {
     hostCount: hosts.length,
     renderedLines: roots.reduce((n, root) => n + root.querySelectorAll('[data-line]').length, 0),
     shadowNodes: roots.reduce((n, root) => n + root.querySelectorAll('*').length, 0),
+    selectedLines: roots.reduce((n, root) => n + root.querySelectorAll('[data-selected-line]').length, 0),
+    layouts: roots.map(root => root.querySelector('[data-diff]')?.getAttribute('data-diff-type')).filter(Boolean),
     documentNodes: document.querySelectorAll('*').length,
     tailText: roots.map(root => root.textContent.slice(-1000)).join('\\n').slice(-5000),
     text: document.getElementById('root')?.innerText.slice(0, 2000) ?? '',
@@ -71,6 +73,12 @@ async function runCase(window, fixture, directory, threadId, profile) {
     state => state.buttons.length === fixture.files && state.text.includes(fixture.firstFile),
     30_000, 'The real diff route did not render all fixture headers',
   );
+  await contents.executeJavaScript(`(() => {
+    const split=[...document.querySelectorAll('#root button')]
+      .find(button=>['Switch to split diff','切换到并排对比视图'].includes(button.getAttribute('aria-label')));
+    if(!split)throw new Error('The pinned native split layout control is missing');
+    split.click();
+  })()`);
   result.routeReadyMs = performance.now() - started;
   result.collapsedSnapshot = loaded;
   const expandStarted = performance.now();
@@ -197,6 +205,35 @@ async function runCase(window, fixture, directory, threadId, profile) {
     state => state.tailText.includes(fixture.lastMarker),
     20_000, 'The actual last changed line was not rendered at the bottom',
   );
+  const selectionPoint = await contents.executeJavaScript(`(() => {
+    for(const host of [...document.querySelectorAll('diffs-container')].reverse()) {
+      const cells=[...host.shadowRoot?.querySelectorAll('[data-additions] [data-column-number]')??[]];
+      for(const cell of cells) {
+        const rect=cell.getBoundingClientRect();
+        if(rect.height>0 && rect.top>100 && rect.bottom<innerHeight-30)
+          return {x:Math.round(rect.left+rect.width/2),y:Math.round(rect.top+rect.height/2)};
+      }
+    }
+    return null;
+  })()`);
+  if(!selectionPoint)throw new Error('No real visible addition gutter was available for selection');
+  contents.sendInputEvent({type:'mouseMove',...selectionPoint});
+  contents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...selectionPoint});
+  contents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...selectionPoint});
+  await waitFor(() => contents.executeJavaScript(snapshotScript),
+    state=>state.selectedLines>0, 5000, 'Native line selection did not survive virtualization');
+  await contents.executeJavaScript(`(() => {
+    const unified=[...document.querySelectorAll('#root button')]
+      .find(button=>['Switch to unified diff','切换至统一差异视图'].includes(button.getAttribute('aria-label')));
+    if(!unified)throw new Error('The pinned native unified layout control is missing');
+    unified.click();
+  })()`);
+  await pause(150);
+  await contents.executeJavaScript('window.__axhubDiffBenchmark.scroller.scrollTop=window.__axhubDiffBenchmark.scroller.scrollHeight');
+  const unifiedSnapshot=await waitFor(() => contents.executeJavaScript(snapshotScript),
+    state=>state.layouts.includes('unified') && state.tailText.includes(fixture.lastMarker),
+    15_000, 'Native unified layout did not render the last changed line');
+  result.interactions={selection:true,unifiedContent:true,unifiedRenderedLines:unifiedSnapshot.renderedLines};
   result.totalMs = performance.now() - started;
   result.lifecycleLongTasks = await contents.executeJavaScript(`(() => {
     const state=window.__axhubDiffBenchmark;
@@ -215,6 +252,7 @@ async function runCase(window, fixture, directory, threadId, profile) {
       result.scroll.maximumRenderedLines) <= 2000,
     nativeWheel: result.nativeWheel.moved && result.nativeWheel.focused,
     usefulScroll: result.scroll.maximumScroll > result.scroll.clientHeight * 5,
+    nativeInteractions: result.interactions.selection && result.interactions.unifiedContent,
   };
   result.performancePass = Object.values(result.budgets).every(Boolean);
   return result;

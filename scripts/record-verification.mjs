@@ -4,12 +4,15 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
+import { assertDiffPerformance } from './lib/performance-evidence.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = file => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
 const release = read('.artifacts/release-manifest.json');
 const smoke = read('.artifacts/smoke-report.json');
 const packaged = read('.artifacts/packaged-verification.json');
+const diffPerformance = read('.artifacts/diff-performance-report.json');
+assertDiffPerformance(diffPerformance, release, release.version);
 const releaseNotes = path.join(root, '.artifacts/releases', `AXHub-${release.version}-RELEASE-NOTES.md`);
 assert(fs.existsSync(releaseNotes) && fs.readFileSync(releaseNotes, 'utf8').startsWith(`# AXHub ${release.version}\n`),
   'Release notes must describe this exact version before recording verification');
@@ -79,6 +82,18 @@ const report = {
     localization: smoke.desktop.localized,
     credentialEncryption: smoke.credentials,
     gpuCompositing: smoke.desktop.gpu.gpu_compositing,
+    massiveDiff: {
+      fixtureSource: diffPerformance.fixtureSource,
+      gpuCompositing: diffPerformance.gpu.gpu_compositing,
+      cases: diffPerformance.cases.map(sample => ({
+        id: sample.id, files: sample.files, changedLines: sample.changedLines, diffBytes: sample.diffBytes,
+        gitDiffSha256: sample.gitDiffSha256,
+        routeReadyMs: sample.routeReadyMs, expandReadyMs: sample.expandReadyMs,
+        scroll: sample.scroll, budgets: sample.budgets,
+        coveredFiles: sample.fileCoverage.length, contentReachable: sample.contentReachable,
+        interactions: sample.interactions,
+      })),
+    },
     gatewayLifecycle: smoke.desktop.gateway,
     installedPayloadHashes: packaged.installer.payloadHashes,
     installerStartup: packaged.installer.ok,
