@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { pipeline } from 'node:stream/promises';
+
+const root = path.resolve(import.meta.dirname, '..');
+const read = file => JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
+const release = read('.artifacts/release-manifest.json');
+const smoke = read('.artifacts/smoke-report.json');
+const packaged = read('.artifacts/packaged-verification.json');
+assert(smoke.ok && packaged.ok && packaged.cleanup, 'Run full desktop and packaged verification first');
+assert(smoke.backend.crossProtocolRoundtrip && smoke.desktop.sharedSession && smoke.desktop.sessionSwitcher);
+assert(packaged.installer.uninstalled && packaged.installer.shortcutsRemoved && packaged.installer.payloadHashes);
+assert.equal(release.stage, smoke.stage);
+assert.equal(release.backendSha256, smoke.backendSha256);
+assert.equal(release.patchedArchiveSha256, smoke.patchedArchiveSha256);
+for (const item of release.artifacts) {
+  const hash = createHash('sha256');
+  await pipeline(fs.createReadStream(item.file), hash);
+  assert.equal(hash.digest('hex'), item.sha256, `Changed release artifact: ${path.basename(item.file)}`);
+  assert.equal(fs.statSync(item.file).size, item.bytes);
+}
+for (const [name, evidence] of [['portable', packaged.portable], ['Setup', packaged.installer]]) {
+  assert(release.artifacts.some(item => item.file === evidence.file && item.sha256 === evidence.sha256),
+    `Packaged ${name} evidence does not match this release`);
+}
+const options = { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024 };
+const nodeTests = fs.readdirSync(path.join(root, 'tests')).filter(name => name.endsWith('.test.mjs')).map(name => path.join('tests', name));
+const nodeOutput = execFileSync(process.execPath, ['--test', '--test-reporter=tap', ...nodeTests], options);
+const rustOutput = execFileSync('cargo', ['+1.95.0', 'test', '--locked', '--manifest-path', 'backend/native/Cargo.toml'], options);
+execFileSync('cargo', ['+1.95.0', 'fmt', '--manifest-path', 'backend/native/Cargo.toml', '--', '--check'], options);
+execFileSync('git', ['diff', '--check'], options);
+const nodePassed = Number(nodeOutput.match(/# pass (\d+)/)?.[1]);
+const rustPassed = [...rustOutput.matchAll(/test result: ok\. (\d+) passed/g)].reduce((sum, match) => sum + Number(match[1]), 0);
+assert(nodePassed > 0 && rustPassed > 0, 'Test runners did not produce a passing summary');
+const report = {
+  product: 'AXHub',
+  version: release.version,
+  platform: release.platform,
+  architecture: release.arch,
+  applicationSourceRevision: release.sourceRevision,
+  verificationSourceRevision: execFileSync('git', ['rev-parse', 'HEAD'], options).trim(),
+  verifiedAt: new Date().toISOString(),
+  upstreamVersion: release.sourceVersion,
+  checksums: {
+    appAsar: release.patchedArchiveSha256,
+    backend: release.backendSha256,
+    gateway: release.proxySha256,
+    credentialHelper: release.vaultSha256,
+  },
+  tests: { node: nodePassed, rust: rustPassed, rustFormatting: true, gitWhitespace: true },
+  nativeProtocols: smoke.backend.protocols,
+  verified: {
+    protocolRoundtrip: smoke.backend.crossProtocolRoundtrip,
+    bindingPrecedence: smoke.backend.bindingPrecedence,
+    persistedTranscript: smoke.backend.persistence,
+    officialBackendReadback: smoke.backend.officialReadBack,
+    isolatedConfiguration: smoke.backend.isolatedConfig,
+    isolatedInstructions: smoke.backend.isolatedInstructions,
+    controlCapabilityIsolation: smoke.backend.controlCapabilityIsolated,
+    accountFreeWorkspace: smoke.backend.accountFree && smoke.desktop.workspace,
+    desktopSharedSession: smoke.desktop.sharedSession,
+    desktopSessionSwitcher: smoke.desktop.sessionSwitcher,
+    localization: smoke.desktop.localized,
+    credentialEncryption: smoke.credentials,
+    gpuCompositing: smoke.desktop.gpu.gpu_compositing,
+    gatewayLifecycle: smoke.desktop.gateway,
+    installedPayloadHashes: packaged.installer.payloadHashes,
+    installerStartup: packaged.installer.ok,
+    portableStartup: packaged.portable.ok,
+    uninstall: packaged.installer.uninstalled,
+    shortcutCleanup: packaged.installer.shortcutsRemoved,
+    temporaryCleanup: packaged.cleanup,
+  },
+  artifacts: release.artifacts.map(({ file, ...item }) => ({ name: path.basename(file), ...item })),
+  boundaries: [
+    'Windows x64 is the verified delivery target; macOS/Linux have target-native pipelines but no execution evidence.',
+    'Native provider integration was verified against local HTTP/SSE fixtures, not paid provider accounts.',
+    'Claude-compatible is an independently implemented seven-tool harness, not the proprietary Claude Code distribution.',
+    'Claude-compatible and DSH local tools require explicit full-access and Never-approval conversation settings.',
+    'Hosted account entitlements, server-side compaction and the entire upstream extension matrix are not verified.',
+  ],
+};
+fs.mkdirSync(path.join(root, 'verification'), { recursive: true });
+fs.writeFileSync(path.join(root, 'verification/windows-x64.json'), JSON.stringify(report, null, 2) + '\n');
+fs.writeFileSync(path.join(root, '.artifacts/releases/SHA256SUMS.txt'),
+  report.artifacts.map(item => `${item.sha256}  ${item.name}`).join('\n') + '\n');
+console.log(JSON.stringify({ tests: report.tests, verified: report.verified, artifacts: report.artifacts }, null, 2));
