@@ -67,10 +67,8 @@ pub fn parse_response(value: Value) -> Result<CompactResponse> {
             checkpoints += 1;
         }
     }
-    // One opaque checkpoint is the supported replacement-window contract.
-    // Reject ambiguous windows instead of guessing what context can be discarded.
-    if checkpoints != 1 {
-        bail!("Provider must return exactly one compaction checkpoint");
+    if checkpoints == 0 {
+        bail!("Provider omitted the encrypted compaction checkpoint");
     }
     Ok(CompactResponse { id, output })
 }

@@ -14,7 +14,7 @@ assert(smoke.ok && packaged.ok && packaged.cleanup, 'Run full desktop and packag
 assert(smoke.backend.crossProtocolRoundtrip && smoke.desktop.sharedSession && smoke.desktop.sessionSwitcher);
 assert(smoke.backend.compaction?.ok && smoke.backend.compaction.manual && smoke.backend.compaction.automatic,
   'The native manual and automatic compact RPC paths must pass');
-for (const gate of ['nativeCipherReplay','allProtocolRecovery','otherResponsesProviderRecovery','repeatedCompaction',
+for (const gate of ['nativeCipherReplay','allProtocolRecovery','otherResponsesProviderRecovery','repeatedCompaction','multipleCheckpointWindow',
   'restartRecovery','invalidResponseRollback','missingCheckpointRejected','storageFailureRollback','tokenBudgetRouteDispatch']) {
   assert(smoke.backend.compaction[gate], `Compaction regression gate is missing: ${gate}`);
 }

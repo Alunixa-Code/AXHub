@@ -21,6 +21,27 @@ struct Checkpoint {
     origin: String,
     input: Vec<Value>,
     output: Vec<Value>,
+    integrity: String,
+}
+
+#[derive(Serialize)]
+struct CheckpointContents<'a> {
+    version: u32,
+    origin: &'a str,
+    input: &'a [Value],
+    output: &'a [Value],
+}
+
+fn checkpoint_integrity(checkpoint: &Checkpoint) -> String {
+    digest(
+        &serde_json::to_vec(&CheckpointContents {
+            version: checkpoint.version,
+            origin: &checkpoint.origin,
+            input: &checkpoint.input,
+            output: &checkpoint.output,
+        })
+        .expect("serializable recovery checkpoint"),
+    )
 }
 
 pub fn is_compaction(item: &Value) -> bool {
@@ -61,13 +82,21 @@ fn checkpoint_path(home: &Path, item: &Value) -> Result<PathBuf> {
         .join(format!("{}.json", digest(cipher(item)?.as_bytes()))))
 }
 
-fn comparable(item: &Value) -> Value {
-    let mut item = item.clone();
-    if let Some(object) = item.as_object_mut() {
-        object.remove("id");
-        object.remove("internal_chat_message_metadata_passthrough");
-    }
-    item
+fn same_item(left: &Value, right: &Value) -> bool {
+    let (Some(left), Some(right)) = (left.as_object(), right.as_object()) else {
+        return left == right;
+    };
+    let retained = |key: &&String| {
+        !matches!(
+            key.as_str(),
+            "id" | "internal_chat_message_metadata_passthrough"
+        )
+    };
+    left.keys().filter(retained).count() == right.keys().filter(retained).count()
+        && left
+            .iter()
+            .filter(|(key, _)| retained(key))
+            .all(|(key, value)| right.get(key) == Some(value))
 }
 
 fn load(path: &Path, marker: &Value) -> Result<Option<Checkpoint>> {
@@ -85,13 +114,14 @@ fn load(path: &Path, marker: &Value) -> Result<Option<Checkpoint>> {
     .context("Invalid local compaction recovery data")?;
     if checkpoint.version != 1
         || checkpoint.origin.len() != 64
+        || checkpoint_integrity(&checkpoint) != checkpoint.integrity
         || checkpoint.input.iter().any(is_compaction)
         || checkpoint
             .output
             .iter()
             .filter(|i| is_compaction(i))
             .count()
-            != 1
+            == 0
         || !checkpoint
             .output
             .iter()
@@ -116,17 +146,16 @@ fn restore(
     force_portable: bool,
 ) -> Result<Vec<Value>> {
     let mut history = input.to_vec();
-    let mut cursor = 0;
-    while cursor < history.len() {
+    let mut cursor = history.len();
+    while cursor > 0 {
+        cursor -= 1;
         if !is_compaction(&history[cursor]) {
-            cursor += 1;
             continue;
         }
         let checkpoint = load(&checkpoint_path(home, &history[cursor])?, &history[cursor])?;
         let can_replay = !force_portable && route.provider.protocol == NativeProtocol::Responses;
         let Some(checkpoint) = checkpoint else {
             if can_replay {
-                cursor += 1;
                 continue;
             }
             bail!(
@@ -134,10 +163,13 @@ fn restore(
             );
         };
         if can_replay && checkpoint.origin == origin(route) {
-            cursor += 1;
             continue;
         }
-        let marker = checkpoint.output.iter().position(is_compaction).unwrap();
+        let marker = checkpoint
+            .output
+            .iter()
+            .position(|item| is_compaction(item) && same_item(item, &history[cursor]))
+            .context("Compaction recovery marker does not match its output window")?;
         let mut matched = BTreeSet::from([cursor]);
         let mut before = cursor;
         // Matching relative to the unique cipher (not the first equal message)
@@ -145,7 +177,7 @@ fn restore(
         for expected in checkpoint.output[..marker].iter().rev() {
             let position = history[..before]
                 .iter()
-                .rposition(|item| comparable(item) == comparable(expected))
+                .rposition(|item| same_item(item, expected))
                 .context("Compacted history was changed; recovery would be incomplete")?;
             matched.insert(position);
             before = position;
@@ -154,7 +186,7 @@ fn restore(
         for expected in &checkpoint.output[marker + 1..] {
             let offset = history[after..]
                 .iter()
-                .position(|item| comparable(item) == comparable(expected))
+                .position(|item| same_item(item, expected))
                 .context("Compacted history was changed; recovery would be incomplete")?;
             after += offset;
             matched.insert(after);
@@ -169,9 +201,11 @@ fn restore(
             .map(|(_, item)| item.clone())
             .collect();
         replacement.extend(checkpoint.input);
-        cursor = replacement.len();
         replacement.extend_from_slice(&history[after..]);
         history = replacement;
+        // A later window may retain older opaque items. Expand that complete
+        // window first, before an older checkpoint can consume part of it.
+        cursor = history.len();
     }
     Ok(history)
 }
@@ -184,22 +218,59 @@ pub fn save(home: &Path, route: &Route, input: &[Value], output: &[Value]) -> Re
         .iter()
         .filter(|i| is_compaction(i))
         .collect::<Vec<_>>();
-    if markers.len() != 1 {
-        bail!("Cannot checkpoint an ambiguous compacted window");
+    if markers.is_empty() {
+        bail!("Cannot checkpoint an empty compacted window");
     }
-    let path = checkpoint_path(home, markers[0])?;
-    let checkpoint = Checkpoint {
+    let mut seen = BTreeSet::new();
+    for marker in &markers {
+        if !seen.insert(cipher(marker)?) {
+            bail!("Provider returned duplicate encrypted checkpoints");
+        }
+    }
+    let mut checkpoint = Checkpoint {
         version: 1,
         origin: origin(route),
         input: restore(home, route, input, true)?,
         output: output.to_vec(),
+        integrity: String::new(),
     };
+    checkpoint.integrity = checkpoint_integrity(&checkpoint);
     let data = serde_json::to_vec(&checkpoint)?;
     if data.len() as u64 > MAX_CHECKPOINT_BYTES {
         bail!("Local compaction recovery checkpoint exceeds the size limit");
     }
-    if let Some(existing) = load(&path, markers[0])? {
-        if existing != checkpoint {
+    let mut pending = Vec::new();
+    for marker in markers {
+        let path = checkpoint_path(home, marker)?;
+        if let Some(existing) = load(&path, marker)?
+            && existing != checkpoint
+        {
+            // The API may preserve an existing encrypted item while appending
+            // a new one. Its immutable old recovery file remains valid; the
+            // new item's file represents the entire replacement window.
+            if existing.origin == checkpoint.origin
+                && input
+                    .iter()
+                    .any(|item| is_compaction(item) && cipher(item).ok() == cipher(marker).ok())
+            {
+                continue;
+            }
+            bail!("Provider reused a compaction checkpoint for different context");
+        }
+        pending.push((path, marker));
+    }
+    if pending.is_empty() {
+        bail!("Provider did not return a checkpoint for the complete new context");
+    }
+    for (path, marker) in pending {
+        publish(&path, marker, &checkpoint, &data)?;
+    }
+    Ok(())
+}
+
+fn publish(path: &Path, marker: &Value, checkpoint: &Checkpoint, data: &[u8]) -> Result<()> {
+    if let Some(existing) = load(path, marker)? {
+        if existing != *checkpoint {
             bail!("Provider reused a compaction checkpoint for different context");
         }
         return Ok(());
@@ -218,15 +289,15 @@ pub fn save(home: &Path, route: &Route, input: &[Value], output: &[Value]) -> Re
         let mut file = options
             .open(&temporary)
             .context("Cannot create the compaction recovery checkpoint")?;
-        file.write_all(&data)
+        file.write_all(data)
             .context("Cannot write the compaction recovery checkpoint")?;
         file.sync_all()
             .context("Cannot flush the compaction recovery checkpoint")?;
         drop(file);
-        match fs::hard_link(&temporary, &path) {
+        match fs::hard_link(&temporary, path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if load(&path, markers[0])? == Some(checkpoint) {
+                if load(path, marker)?.as_ref() == Some(checkpoint) {
                     Ok(())
                 } else {
                     bail!("Concurrent compaction checkpoint conflicts with this context")

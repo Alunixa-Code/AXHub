@@ -81,7 +81,8 @@ export async function verifyCompaction(binary,directory,Rpc) {
         // The documented output retains user messages and replaces the rest.
         // In particular, the assistant-only memory must not appear in clear.
         const retained=body.input.filter(item=>item.type==='message'&&item.role==='user');
-        entry.output=[...retained,{type:'compaction',id:`cmp_item_${requests.length}`,encrypted_content:latestCipher}];
+        const prior=body.input.filter(item=>item.type==='compaction');
+        entry.output=[...retained,...prior,{type:'compaction',id:`cmp_item_${requests.length}`,encrypted_content:latestCipher}];
         res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
           id:`cmp_${requests.length}`,object:'response.compaction',output:entry.output,
           usage:{input_tokens:100,output_tokens:20,total_tokens:120},
@@ -173,7 +174,9 @@ export async function verifyCompaction(binary,directory,Rpc) {
     await compact();
     const cipherAfterSecond=latestCipher;
     assert(requests.filter(entry=>entry.compact).length===2);
+    assert(requests.filter(entry=>entry.compact).at(-1).output.filter(item=>item.type==='compaction').length>1);
     result.repeatedCompaction=true;
+    result.multipleCheckpointWindow=true;
     await rpc.stop();
     await start('resume.stderr.log');
     await rpc.call('thread/resume',{threadId:thread.id,cwd:workspace});

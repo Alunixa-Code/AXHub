@@ -101,13 +101,73 @@ fn compaction_envelope_is_strict_and_keeps_the_entire_window() {
         json!({"id":"x","object":"response.compaction","output":[]}),
         json!({"id":"x","object":"response.compaction","output":[message("assistant","not a checkpoint")]}),
         json!({"id":"x","object":"response.compaction","output":[marker("")]}),
-        json!({"id":"x","object":"response.compaction","output":[marker("a"),marker("b")]}),
         incomplete,
         with_error,
     ] {
         let error = parse_response(invalid).unwrap_err().to_string();
         assert!(!error.contains("credentials-must-not-be-echoed"));
     }
+}
+
+#[test]
+fn multiple_opaque_items_are_replayed_and_recovered_as_one_complete_window() {
+    let home = tempfile::tempdir().unwrap();
+    let compacted = vec![
+        marker("opaque-first"),
+        message("user", "retained between checkpoints"),
+        marker("opaque-second"),
+    ];
+    let response =
+        parse_response(json!({"id":"cmp_multi","object":"response.compaction","output":compacted}))
+            .unwrap();
+    assert_eq!(response.output, compacted);
+    save(home.path(), &route(), &input(), &compacted).unwrap();
+    assert_eq!(checkpoint_files(home.path()).len(), 2);
+    assert_eq!(
+        for_route(home.path(), &route(), &compacted).unwrap(),
+        compacted
+    );
+    let mut live = compacted;
+    live.push(message("user", "next turn"));
+    let mut expected = input();
+    expected.push(message("user", "next turn"));
+    assert_eq!(for_route(home.path(), &foreign(), &live).unwrap(), expected);
+    assert!(
+        save(
+            home.path(),
+            &route(),
+            &input(),
+            &[marker("same"), marker("same")]
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn later_compaction_can_retain_an_older_encrypted_item_without_overwriting_it() {
+    let home = tempfile::tempdir().unwrap();
+    save(home.path(), &route(), &input(), &output()).unwrap();
+    let mut live = output();
+    live.push(message("user", "later user"));
+    live.push(message("assistant", "later hidden answer"));
+    let mut compacted = output();
+    compacted.push(message("user", "later user"));
+    compacted.push(marker("new-later-checkpoint"));
+    save(home.path(), &route(), &live, &compacted).unwrap();
+    let mut expected = input();
+    expected.extend_from_slice(&live[2..]);
+    assert_eq!(
+        for_route(home.path(), &foreign(), &compacted).unwrap(),
+        expected
+    );
+    assert_eq!(
+        for_route(home.path(), &route(), &compacted).unwrap(),
+        compacted
+    );
+    assert_eq!(
+        for_route(home.path(), &foreign(), &output()).unwrap(),
+        input()
+    );
 }
 
 #[test]
@@ -255,6 +315,13 @@ fn missing_tampered_or_changed_context_fails_without_silent_loss() {
     fs::write(&files[0], b"{").unwrap();
     assert!(for_route(home.path(), &foreign(), &output()).is_err());
     assert!(for_route(home.path(), &route(), &output()).is_err());
+    fs::remove_file(&files[0]).unwrap();
+    save(home.path(), &route(), &input(), &output()).unwrap();
+    let mut tampered: Value = serde_json::from_slice(&fs::read(&files[0]).unwrap()).unwrap();
+    tampered["origin"] = json!("0".repeat(64));
+    fs::write(&files[0], serde_json::to_vec(&tampered).unwrap()).unwrap();
+    assert!(for_route(home.path(), &route(), &output()).is_err());
+    assert!(for_route(home.path(), &foreign(), &output()).is_err());
 }
 
 #[test]
