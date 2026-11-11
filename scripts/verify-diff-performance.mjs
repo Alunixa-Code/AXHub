@@ -51,6 +51,7 @@ for(const fixture of cases) {
   fixture.changedLines=fixture.files*fixture.linesPerFile*2;
   fixture.sha256=createHash('sha256').update(diff).digest('hex');
   fixture.firstFile=files[0];
+  fixture.markers=files.map((name,index)=>({name,prefix:`new_${fixture.id}_${index}_`}));
   fixture.lastMarker=`new_${fixture.id}_${fixture.files-1}_${fixture.linesPerFile-1}`;
 }
 const store=new HubStore(home,{isEncryptionAvailable:()=>false});
@@ -67,7 +68,7 @@ try {
   threadId=thread.id;
 } finally { await rpc.stop(); }
 const fixtureFile=path.join(directory,'fixtures.json');
-fs.writeFileSync(fixtureFile,JSON.stringify({mode,threadId,cases},null,2)+'\n');
+fs.writeFileSync(fixtureFile,JSON.stringify({mode,threadId,cases,profile:process.argv.includes('--profile')},null,2)+'\n');
 const reportFile=path.join(directory,'desktop.json');
 const stdout=fs.createWriteStream(path.join(directory,'desktop.stdout.log'));
 const stderr=fs.createWriteStream(path.join(directory,'desktop.stderr.log'));
@@ -92,8 +93,10 @@ try {
   const evidence={...report,directory,stage:stage.stage,sourceRevision:stage.sourceRevision,
     patchedArchiveSha256:stage.patchedArchiveSha256,backendSha256:stage.backendSha256};
   fs.writeFileSync(path.join(directory,'verification.json'),JSON.stringify(evidence,null,2)+'\n');
-  console.log(JSON.stringify(evidence,null,2));
-  assert(report.ok,`Large diff rendering/performance failed: ${report.error??'budget violation'}; ${directory}`);
+  console.log(JSON.stringify({ok:report.ok,error:report.error?.slice(0,350),directory,
+    cases:report.cases.map(item=>({id:item.id,routeReadyMs:item.routeReadyMs,expandReadyMs:item.expandReadyMs,
+      scroll:item.scroll,budgets:item.budgets,coverage:item.fileCoverage}))},null,2));
+  assert(report.ok,`Large diff rendering/performance failed: ${report.error?.slice(0,350)??'budget violation'}; ${directory}`);
   for(const pid of report.backend??[])assert.throws(()=>process.kill(pid,0),error=>error.code==='ESRCH',`Owned backend ${pid} survived the probe`);
   if(mode!=='baseline')fs.writeFileSync(path.join(root,'.artifacts/diff-performance-report.json'),JSON.stringify(evidence,null,2)+'\n');
 } finally {

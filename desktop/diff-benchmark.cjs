@@ -37,7 +37,7 @@ const snapshotScript = `(() => {
   };
 })()`;
 
-async function runCase(window, fixture, directory, threadId) {
+async function runCase(window, fixture, directory, threadId, profile) {
   const contents = window.webContents;
   // Unmount the previous route, including its file-open state and observers.
   contents.send('codex_desktop:message-for-view', {type: 'navigate-to-route', path: '/', replace: true});
@@ -82,7 +82,7 @@ async function runCase(window, fixture, directory, threadId) {
   })()`);
   result.expandedSnapshot = await waitFor(
     () => contents.executeJavaScript(snapshotScript),
-    state => state.hostCount >= fixture.files && state.renderedLines > 0,
+    state => state.hostCount > 0 && state.renderedLines > 0,
     45_000, 'The real diff renderer did not expand the fixture',
   );
   result.expandReadyMs = performance.now() - expandStarted;
@@ -100,6 +100,30 @@ async function runCase(window, fixture, directory, threadId) {
   })()`);
   if (!location) throw new Error('Expanded diff has no real scrolling surface');
   result.scrollSurface = location;
+  // Offscreen files are deliberately mounted lazily by the host. Verify every
+  // file's real content by visiting it, rather than requiring all files in DOM.
+  result.fileCoverage = await contents.executeJavaScript(`(async () => {
+    const markers=${JSON.stringify(fixture.markers)};
+    const coverage=[];
+    for(const marker of markers) {
+      const button=[...document.querySelectorAll('#root button')]
+        .find(button=>button.textContent.includes(marker.name));
+      if(!button)throw new Error('Missing native file header: '+marker.name);
+      button.scrollIntoView({block:'start'});
+      const deadline=performance.now()+10000;
+      let rendered=false;
+      while(performance.now()<deadline) {
+        rendered=[...document.querySelectorAll('diffs-container')]
+          .some(host=>host.shadowRoot?.textContent.includes(marker.prefix));
+        if(rendered)break;
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+      }
+      if(!rendered)throw new Error('Native file content was not reachable: '+marker.name);
+      coverage.push(marker.name);
+    }
+    window.__axhubDiffBenchmark.scroller.scrollTop=0;
+    return coverage;
+  })()`);
   window.show();
   window.focus();
   await pause(250);
@@ -113,6 +137,11 @@ async function runCase(window, fixture, directory, threadId) {
   const afterWheel = await contents.executeJavaScript('window.__axhubDiffBenchmark.scroller.scrollTop');
   result.nativeWheel = {focused: window.isFocused(), before: beforeWheel, after: afterWheel,
     moved: Math.abs(afterWheel-beforeWheel) > 20};
+  if(profile) {
+    contents.debugger.attach('1.3');
+    await contents.debugger.sendCommand('Profiler.enable');
+    await contents.debugger.sendCommand('Profiler.start');
+  }
   result.scroll = await contents.executeJavaScript(`(async () => {
     const state = window.__axhubDiffBenchmark;
     const scroller = state.scroller;
@@ -123,11 +152,18 @@ async function runCase(window, fixture, directory, threadId) {
     let previous = start;
     let frames = 0;
     let maximumScroll = 0;
+    let maximumRenderedLines = 0;
     await new Promise(resolve => {
       function frame(now) {
         gaps.push(now-previous);
         previous = now;
         frames++;
+        if(frames%12===0) {
+          let lines=0;
+          for(const host of document.querySelectorAll('diffs-container'))
+            lines+=host.shadowRoot?.querySelectorAll('[data-line]').length??0;
+          maximumRenderedLines=Math.max(maximumRenderedLines,lines);
+        }
         const elapsed = now-start;
         const maximum = scroller.scrollHeight-scroller.clientHeight;
         const progress = Math.min(elapsed/4000, 1);
@@ -145,10 +181,16 @@ async function runCase(window, fixture, directory, threadId) {
     return {
       frames, durationMs: end-start, medianFrameMs: percentile(.5), p95FrameMs: percentile(.95),
       p99FrameMs: percentile(.99), maxFrameMs: ordered.at(-1), framesOver50Ms: gaps.filter(n=>n>50).length,
-      maximumScroll, scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight,
+      maximumScroll, maximumRenderedLines, scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight,
       longTasks: state.longTasks.filter(entry => entry.start >= start && entry.start <= end),
     };
   })()`);
+  if(profile) {
+    const {profile:cpu}=await contents.debugger.sendCommand('Profiler.stop');
+    contents.debugger.detach();
+    result.cpuProfile=path.join(directory,fixture.id+'.cpuprofile');
+    fs.writeFileSync(result.cpuProfile,JSON.stringify(cpu));
+  }
   await contents.executeJavaScript('window.__axhubDiffBenchmark.scroller.scrollTop=window.__axhubDiffBenchmark.scroller.scrollHeight');
   result.finalSnapshot = await waitFor(
     () => contents.executeJavaScript(snapshotScript),
@@ -162,14 +204,15 @@ async function runCase(window, fixture, directory, threadId) {
     return state.longTasks;
   })()`);
   fs.writeFileSync(path.join(directory, `${fixture.id}.png`), (await window.capturePage()).toPNG());
-  result.renderedAllFiles = result.finalSnapshot.hostCount === fixture.files;
+  result.renderedAllFiles = result.fileCoverage.length === fixture.files;
   result.contentReachable = true;
   // Functional and performance evidence are deliberately separate: a baseline
   // may render correctly while still violating a frame/DOM budget.
   result.budgets = {
     p95FrameMs: result.scroll.p95FrameMs <= 34,
     maxFrameMs: result.scroll.maxFrameMs <= 150,
-    boundedLineDOM: Math.max(result.expandedSnapshot.renderedLines,result.finalSnapshot.renderedLines) <= 2000,
+    boundedLineDOM: Math.max(result.expandedSnapshot.renderedLines,result.finalSnapshot.renderedLines,
+      result.scroll.maximumRenderedLines) <= 2000,
     nativeWheel: result.nativeWheel.moved && result.nativeWheel.focused,
     usefulScroll: result.scroll.maximumScroll > result.scroll.clientHeight * 5,
   };
@@ -205,7 +248,7 @@ async function benchmarkDesktop({app, BrowserWindow, backends, reportFile, fixtu
     await pause(300);
     save();
     for (const fixture of input.cases) {
-      report.cases.push(await runCase(window,fixture,path.dirname(reportFile),input.threadId));
+      report.cases.push(await runCase(window,fixture,path.dirname(reportFile),input.threadId,input.profile));
       save();
     }
     report.performancePass = report.cases.every(item => item.performancePass);
