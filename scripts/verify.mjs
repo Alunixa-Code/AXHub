@@ -8,7 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRequire } from 'node:module';
 import * as asar from '@electron/asar';
-import { verifyBackend } from './verify-backend.mjs';
+import { verifyBackend, startDesktopProvider } from './verify-backend.mjs';
 
 const require = createRequire(import.meta.url);
 const { getCurrentFuseWire, FuseV1Options } = require('@electron/fuses');
@@ -76,6 +76,7 @@ if (!backendOnly) {
   const home=report.backend?.threadId ? path.join(testDir,'backend','home') : path.join(testDir,'home');
   const profile=path.join(testDir,'profile');
   const childReport=path.join(testDir,'desktop.json');
+  const fixture=report.backend?.threadId ? await startDesktopProvider(home) : null;
   const probe=net.createServer();
   await new Promise((resolve,reject)=>{probe.once('error',reject);probe.listen(0,'127.0.0.1',resolve);});
   const port=probe.address().port;
@@ -87,6 +88,7 @@ if (!backendOnly) {
   if (report.backend?.threadId) {
     env.AXHUB_SMOKE_THREAD=report.backend.threadId;
     env.AXHUB_SMOKE_THREAD_TITLE='AXHub fixture memory';
+    env.AXHUB_SMOKE_SEND_TEXT='AXHub desktop stream probe';
   }
   for(const key of ['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','OPENAI_API_KEY','CODEX_API_KEY','AXHUB_CONTROL_URL','AXHUB_CONTROL_TOKEN']) delete env[key];
   const child=spawn(stage.executable,['--axhub-smoke-test','--enable-logging=stderr',`--user-data-dir=${profile}`],{cwd:stage.stage,windowsHide:true,stdio:['ignore','pipe','pipe'],env});
@@ -106,12 +108,19 @@ if (!backendOnly) {
     for(const pid of [...report.desktop.backend,report.desktop.gatewayPid].filter(Boolean)) {
       assert.throws(()=>process.kill(pid,0),error=>error.code==='ESRCH',`Owned child ${pid} still running`);
     }
+    if (fixture) {
+      const request=fixture.requests.find(entry=>entry.protocol==='anthropic_messages');
+      assert(request,'The real desktop did not send to its selected native provider');
+      assert(JSON.stringify(request.body).includes('AXHub fixture memory'),'Desktop streaming lost the shared transcript');
+      assert(report.desktop.streamedConversation,'The desktop did not render the native provider reply');
+    }
   } finally {
     if(child.exitCode===null)child.kill();
     child.stdout?.destroy();
     child.stderr?.destroy();
     stdout.end();
     stderr.end();
+    await fixture?.close();
   }
 }
 report.ok=Boolean(report.backend?.ok&&report.desktop?.ok);

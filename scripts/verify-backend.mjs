@@ -274,3 +274,35 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
     await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
   }
 }
+
+export async function startDesktopProvider(home) {
+  const requests=[];
+  const server=http.createServer(async(req,res)=>{
+    try {
+      let content='';
+      for await(const chunk of req)content+=chunk.toString();
+      const body=JSON.parse(content);
+      const scenario=cases.find(entry=>entry.endpoint===req.url);
+      if(req.method!=='POST'||!scenario){res.writeHead(404).end();return;}
+      requests.push({protocol:scenario.protocol,body});
+      res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
+      for(const event of fixtureStream(scenario.id,'AXHub desktop streaming verified',requests.length)){
+        res.write(`data: ${typeof event==='string'?event:JSON.stringify(event)}\n\n`);
+      }
+      res.end();
+    } catch { res.writeHead(500).end(); }
+  });
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+  const store=new HubStore(home,{isEncryptionAvailable:()=>false});
+  for(const provider of store.data.providers)provider.base_url=`http://127.0.0.1:${server.address().port}/v1`;
+  // Only this disposable fixture opts in to unrestricted local file execution.
+  store.document.sandbox_mode='danger-full-access';
+  store.document.approval_policy='never';
+  // save() re-reads the existing document, so write the fixture permissions first.
+  const config=fs.readFileSync(store.file,'utf8')
+    .replace(/^sandbox_mode\s*=.*$/m,'sandbox_mode = "danger-full-access"')
+    .replace(/^approval_policy\s*=.*$/m,'approval_policy = "never"');
+  fs.writeFileSync(store.file,config);
+  store.save();
+  return {requests,close:()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();})};
+}
