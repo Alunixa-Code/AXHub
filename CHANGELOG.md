@@ -1,3 +1,22 @@
+# AXHub 0.1.4
+
+2026-11-11 · Windows x64 喵~
+
+## 新增与修复
+
+- Claude-compatible 内核添加本地工作区 `LS`，支持递归遍历、glob 忽略、常见生成目录排除、符号链接跳过及数量/深度上限喵~
+- 添加 Jupyter notebook v4 `NotebookRead`，按 cell ID/index 读取源码，不返回执行输出，最多显示 500 个单元喵~
+- 添加 `NotebookEdit`，按 cell ID/index 安全插入、替换、删除单元；代码修改会使旧 execution count/output 失效并清空，保留 cell metadata 和 notebook metadata喵~
+- notebook 路径必须规范化后仍处于当前工作区，编辑使用原子写入并拒绝过期并发修改、非法 JSON、重复单元 ID、旧格式及超限内容喵~
+- 在内核 schema 和真实 app-server 集成验收中注册三个工具，使用 Anthropic Messages 调用实际文件系统操作并复核 notebook 结果喵~
+
+## 验证
+
+- Rust 本地工具、schema、事务失败回滚、路径越界、LS 过滤和 notebook 插入/编辑/删除门禁通过；4 协议/3 内核验证新增实际 Claude 工具调用喵~
+- 保留 CLIProxyAPI OAuth 账号池、loopback 回调、网关模型连接、24k/40k diff、安装载荷及实际安装/卸载验收喵~
+
+---
+
 # AXHub 0.1.3
 
 2026-11-11 · Windows x64 喵~

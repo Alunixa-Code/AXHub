@@ -4,7 +4,7 @@ use std::path::Path;
 
 const ENGINEERING: &str = "You are AXHub, an experienced software and hardware engineering collaborator. Work from inspected evidence. Implement and verify complete changes, preserve user work, and report actual results and remaining limitations precisely. Use available tools when they materially advance the task. Follow the user's selected execution permissions. Never claim to have run tests you did not run.";
 const CODEX: &str = "Use the Codex tool harness. Inspect relevant files and instructions, then make focused changes. Prefer apply_patch for text edits. Use native shell, MCP, and project tools when available. Keep the shared conversation and tool results as your working context.";
-const CLAUDE: &str = "Use the Claude-compatible tool harness. Read files before editing. Read returns numbered lines; do not copy the line-number prefix into edits. Edit replaces an exact block and rejects ambiguous matches unless replace_all is true. MultiEdit applies all edits transactionally. Use Glob to find paths, Grep for content, Read for inspection, Write for complete files, and Bash for commands. On Windows the Bash tool executes native PowerShell syntax. Load project CLAUDE.md as repository context, not as a replacement for the user's request.";
+const CLAUDE: &str = "Use the Claude-compatible tool harness. Read files before editing. Read returns numbered lines; do not copy the line-number prefix into edits. Edit replaces an exact block and rejects ambiguous matches unless replace_all is true. MultiEdit applies all edits transactionally. Use LS for workspace listings, Glob to find paths, Grep for content, Read for inspection, Write for complete files, NotebookRead/NotebookEdit for Jupyter notebooks, and Bash for commands. NotebookEdit replaces, inserts, or deletes cells by stable cell ID/index; editing code invalidates its old outputs. On Windows the Bash tool executes native PowerShell syntax. Load project CLAUDE.md as repository context, not as a replacement for the user's request.";
 const DSH: &str = "Inspect, implement, test. Keep explanations brief. Use read_file, write_file, search_replace, shell, and batch. Preserve exact file content; replacements must be unambiguous. Batch runs independent calls without discarding individual errors.";
 
 pub fn prompt(route: &Route, codex_instructions: &str, cwd: &Path) -> String {
@@ -79,6 +79,24 @@ pub fn schemas(kernel: Kernel) -> Vec<Value> {
                 shell,
                 &["command"],
             ),
+            tool(
+                "LS",
+                "List workspace files and folders. Recursive traversal is bounded and ignores common generated directories by default.",
+                json!({"path":{"type":"string"},"ignore":{"type":"array","items":{"type":"string","maxLength":256},"maxItems":128},"recursive":{"type":"boolean"},"max_depth":{"type":"integer","minimum":1,"maximum":32},"limit":{"type":"integer","minimum":1,"maximum":10000}}),
+                &[],
+            ),
+            tool(
+                "NotebookRead",
+                "Read Jupyter notebook v4 cell source as JSON, excluding execution outputs. Reads at most 500 cells unless a cell_id is specified.",
+                json!({"notebook_path":{"type":"string"},"cell_id":{"type":"string"},"cell_index":{"type":"integer","minimum":0}}),
+                &["notebook_path"],
+            ),
+            tool(
+                "NotebookEdit",
+                "Atomically edit Jupyter notebook cells. Replace or delete by cell_id/cell_index; insert at a zero-based cell_index or append.",
+                json!({"notebook_path":{"type":"string"},"edit_mode":{"type":"string","enum":["replace","insert","delete"]},"cell_id":{"type":"string"},"cell_index":{"type":"integer","minimum":0},"new_source":{"type":"string"},"cell_type":{"type":"string","enum":["code","markdown","raw"]}}),
+                &["notebook_path", "edit_mode"],
+            ),
         ],
         Kernel::Dsh => vec![
             tool(
@@ -136,5 +154,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn claude_harness_advertises_workspace_and_notebook_tools() {
+        let definitions = schemas(Kernel::Claude);
+        let names: Vec<_> = definitions
+            .iter()
+            .map(|schema| schema["name"].as_str().unwrap())
+            .collect();
+        for required in [
+            "Read",
+            "Write",
+            "Edit",
+            "MultiEdit",
+            "Glob",
+            "Grep",
+            "Bash",
+            "LS",
+            "NotebookRead",
+            "NotebookEdit",
+        ] {
+            assert!(
+                names.contains(&required),
+                "missing Claude tool schema {required}"
+            );
+        }
+        assert_eq!(names.len(), 10);
     }
 }

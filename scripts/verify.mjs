@@ -74,6 +74,8 @@ report.run = testDir;
 if (!desktopOnly) {
   const sourceCore=path.join(stage.source,process.platform==='darwin'?'Contents/Resources':'resources',`codex${suffix}`);
   report.backend = await verifyBackend(backend,path.join(testDir,'backend'),fs.existsSync(sourceCore)?sourceCore:null);
+  for(const name of ['ls','notebookRead','notebookEdit'])assert.equal(report.backend.claudeLocalTools?.[name],true,
+    `The actual Claude-compatible app-server did not verify ${name}`);
 }
 if (!backendOnly) {
   const home=report.backend?.threadId ? path.join(testDir,'backend','home') : path.join(testDir,'home');

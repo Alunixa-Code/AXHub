@@ -17,6 +17,8 @@ const releaseNotes = path.join(root, '.artifacts/releases', `AXHub-${release.ver
 assert(fs.existsSync(releaseNotes) && fs.readFileSync(releaseNotes, 'utf8').startsWith(`# AXHub ${release.version}\n`),
   'Release notes must describe this exact version before recording verification');
 assert(smoke.ok && packaged.ok && packaged.cleanup, 'Run full desktop and packaged verification first');
+assert.deepEqual(smoke.backend.claudeLocalTools,{ls:true,notebookRead:true,notebookEdit:true},
+  'Real Claude-compatible local tooling integration gates must pass');
 assert(smoke.proxyManagement?.ok && smoke.proxyManagement.managementAuth.validKeyAccepted
   && smoke.proxyManagement.managementKeyStoredInEncryptedCredentialVault
   && smoke.proxyManagement.managementKeyAbsentFromGatewayConfigAndRendererState);
@@ -76,6 +78,7 @@ const report = {
   nativeProtocols: smoke.backend.protocols,
   verified: {
     protocolRoundtrip: smoke.backend.crossProtocolRoundtrip,
+    claudeLocalTools: smoke.backend.claudeLocalTools,
     responsesCompaction: smoke.backend.compaction,
     bindingPrecedence: smoke.backend.bindingPrecedence,
     persistedTranscript: smoke.backend.persistence,
@@ -119,7 +122,7 @@ const report = {
   boundaries: [
     'Windows x64 is the verified delivery target; macOS/Linux have target-native pipelines but no execution evidence.',
     'Native provider integration was verified against local HTTP/SSE fixtures, not paid provider accounts.',
-    'Claude-compatible is an independently implemented seven-tool harness, not the proprietary Claude Code distribution.',
+    'Claude-compatible is an independently implemented ten-tool local harness, not the proprietary Claude Code distribution.',
     'Claude-compatible and DSH local tools require explicit full-access and Never-approval conversation settings.',
     'Responses compaction is verified using local native JSON fixtures, not a paid provider account.',
     'Hosted account entitlements and the entire upstream extension matrix are not verified.',

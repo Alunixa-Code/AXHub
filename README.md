@@ -4,7 +4,7 @@ AXHub 是基于固定版本 Codex Desktop 构建的第三方多服务商桌面�
 
 ## 安装与首次连接
 
-1. Windows x64 安装版为 `AXHub-0.1.3-Setup-x64.exe`，免安装版为 `AXHub-0.1.3-portable-x64.exe`，本机构建输出在 `.artifacts/releases/` 喵~
+1. Windows x64 安装版为 `AXHub-0.1.4-Setup-x64.exe`，免安装版为 `AXHub-0.1.4-portable-x64.exe`，本机构建输出在 `.artifacts/releases/` 喵~
 2. 启动后点击 AXHub 设置按钮，在「服务商」填写 Base URL、API 密钥及原生协议喵~
 3. 在「模型与内核」添加上游模型 ID，绑定服务商与内核，并指定默认模型喵~
 4. 打开项目开始对话；不需要登录 ChatGPT，实际模型服务仍需用户自己的服务商账户或可用本地端点喵~
@@ -14,7 +14,7 @@ Base URL 是服务商 API 根路径，例如包含 `/v1` 的地址；Gemini 的�
 ## 已实现能力
 
 - Rust 进程内原生协议：Responses、Chat Completions、Anthropic Messages、Gemini Native；保留流式文本、推理、工具调用及各协议的签名元数据喵~
-- Codex 内核：沿用原生工具与 `apply_patch`；Claude-compatible 内核：独立实现 `Read`、`Write`、`Edit`、`MultiEdit`、`Glob`、`Grep`、`Bash`；DSH Minimal 内核：精简提示词与 `read_file`、`write_file`、`search_replace`、`shell`、`batch` 喵~
+- Codex 内核：沿用原生工具与 `apply_patch`；Claude-compatible 内核：独立实现 `Read`、`Write`、`Edit`、`MultiEdit`、`Glob`、`Grep`、`Bash`、`LS`、`NotebookRead`、`NotebookEdit`；DSH Minimal 内核：精简提示词与 `read_file`、`write_file`、`search_replace`、`shell`、`batch` 喵~
 - 同一会话可在 AXHub 的「模型与内核」页面切换模型及内核，对话记录保持不变，变更在下一轮生效喵~
 - 已保存的 AXHub 会话绑定优先于宿主保留的模型选择；选择「默认绑定」清除覆盖后，重新跟随宿主模型选择喵~
 - 全局与按内核指令编辑器、操作系统加密凭据存储、内置回环网关及动态端口设置喵~
@@ -33,6 +33,8 @@ Claude-compatible 是独立兼容实现，不是 Anthropic 官方 Claude Code �
 Codex 工具继续使用原生权限和审批机制；当前 Claude-compatible 与 DSH 本地工具需要会话显式选择 Full Access 与 Never 审批策略，否则会返回可读错误，不会自动提升权限喵~
 
 Windows 上 `Bash` 与 `shell` 使用原生 PowerShell，macOS/Linux 使用 `/bin/sh` 喵~
+
+Claude-compatible 的 `LS` 只枚举当前工作区且跳过符号链接；`NotebookRead` 与 `NotebookEdit` 限定于 Jupyter v4，读取不包含执行输出，编辑代码会清空过期结果并原子写入；这些是独立实现的本地工具集，并非完整的官方 Claude Code 工具目录喵~
 
 默认共享官方 `~/.codex` 下的会话、线程数据库、Skills 与 Worktrees，但设置及全局指令使用独立文件喵~
 

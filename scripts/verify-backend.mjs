@@ -16,15 +16,19 @@ const cases=[
   {id:'responses',protocol:'responses',kernel:'codex',endpoint:'/v1/responses',edit:{name:'apply_patch',from:'base',to:'codex'}},
   {id:'chat',protocol:'chat_completions',kernel:'dsh',endpoint:'/v1/chat/completions',edit:{name:'search_replace',from:'codex',to:'dsh'}},
   {id:'messages',protocol:'anthropic_messages',kernel:'claude',endpoint:'/v1/messages',edit:{name:'Edit',from:'dsh',to:'claude'}},
+  {id:'claude-ls',protocol:'anthropic_messages',kernel:'claude',endpoint:'/v1/messages',edit:{name:'LS',arguments:{path:'.',recursive:true},verify:'ls'}},
+  {id:'notebook-read',protocol:'anthropic_messages',kernel:'claude',endpoint:'/v1/messages',edit:{name:'NotebookRead',arguments:{notebook_path:'analysis.ipynb',cell_id:'fixture-cell'},verify:'notebook-read'}},
+  {id:'notebook-edit',protocol:'anthropic_messages',kernel:'claude',endpoint:'/v1/messages',edit:{name:'NotebookEdit',arguments:{notebook_path:'analysis.ipynb',edit_mode:'replace',cell_id:'fixture-cell',new_source:"print('notebook-edited')\n"},verify:'notebook-edit'}},
   {id:'gemini',protocol:'gemini_native',kernel:'dsh',endpoint:'/v1/models/mock-gemini:streamGenerateContent?alt=sse'},
 ];
 const fixtureFile='axhub-verification.txt';
+const notebookFixture='analysis.ipynb';
 
 function fixtureEdit(scenario,body,ordinal) {
   const {name,from,to}=scenario.edit;
   const callId=`call_axhub_${ordinal}`;
   const event=(type,fields)=>({type,...fields});
-  const args={file_path:fixtureFile,old_string:from,new_string:to};
+  const args=scenario.edit.arguments??{file_path:fixtureFile,old_string:from,new_string:to};
   if(scenario.id==='responses') {
     const tools=(body.tools??[]).flatMap(tool=>tool.type==='namespace'?(tool.tools??[]).map(child=>({...child,namespace:tool.name})): [tool]);
     const patchTool=tools.find(tool=>tool.name===name);
@@ -46,7 +50,7 @@ function fixtureEdit(scenario,body,ordinal) {
       '[DONE]',
     ];
   }
-  assert(body.tools?.some(tool=>tool.name===name),'Claude-compatible kernel did not advertise Edit');
+  assert(body.tools?.some(tool=>tool.name===name),`Claude-compatible kernel did not advertise ${name}`);
   return [
     event('message_start',{message:{id:`msg_${ordinal}`,usage:{input_tokens:6,output_tokens:0}}}),
     event('content_block_start',{index:0,content_block:{type:'tool_use',id:callId,name,input:{}}}),
@@ -69,8 +73,8 @@ function fixtureStream(kind,text,ordinal) {
       event('response.completed',{response:{id:`resp_${ordinal}`,status:'completed',usage:{input_tokens:3,output_tokens:2,total_tokens:5}}}),
     ];
   }
-  if(kind==='chat')return [{id:`chatcmpl_${ordinal}`,choices:[{index:0,delta:{role:'assistant',reasoning_content:'AXHub fixture thought',content:text},finish_reason:'stop'}]},'[DONE]'];
-  if(kind==='messages')return [
+  if(kind==='chat'||kind==='chat_completions')return [{id:`chatcmpl_${ordinal}`,choices:[{index:0,delta:{role:'assistant',reasoning_content:'AXHub fixture thought',content:text},finish_reason:'stop'}]},'[DONE]'];
+  if(kind==='messages'||kind==='anthropic_messages')return [
     event('message_start',{message:{id:`msg_${ordinal}`,usage:{input_tokens:3,output_tokens:0}}}),
     event('content_block_start',{index:0,content_block:{type:'thinking',thinking:''}}),
     event('content_block_delta',{index:0,delta:{type:'thinking_delta',thinking:'AXHub fixture thought'}}),
@@ -154,6 +158,16 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
   fs.mkdirSync(workspace,{recursive:true});
   const file=path.join(workspace,fixtureFile);
   fs.writeFileSync(file,'base\n');
+  const notebookPath=path.join(workspace,notebookFixture);
+  fs.writeFileSync(path.join(workspace,'notebook-listing-sentinel.txt'),'visible in LS fixture\n');
+  fs.writeFileSync(notebookPath,JSON.stringify({
+    cells:[{
+      cell_type:'code',execution_count:3,id:'fixture-cell',metadata:{fixture:'retain'},
+      outputs:[{output_type:'stream',name:'stdout',text:['stale\n']}],
+      source:["print('notebook-before')\n"],
+    }],
+    metadata:{kernelspec:{name:'python3'}},nbformat:4,nbformat_minor:5,
+  },null,2)+'\n');
   const sentinel=path.join(home,'config.toml');
   const officialInstructions=path.join(home,'AGENTS.md');
   const officialConfig='model = "official-config-must-not-be-used"\n';
@@ -163,16 +177,18 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
   fs.writeFileSync(officialInstructions,officialInstructionMarker);
   const log=[];
   const server=http.createServer(async(req,res)=>{
-    const scenario=cases.find(c=>c.endpoint===req.url);
-    if(req.method!=='POST'||!scenario){res.writeHead(404).end();return;}
+    if(req.method!=='POST'){res.writeHead(404).end();return;}
+    let scenario;
     try {
       let content='';
       for await(const chunk of req) content+=chunk.toString();
       const body=JSON.parse(content);
+      scenario=cases.find(c=>c.endpoint===req.url&&body.model===`mock-${c.id}`);
+      if(!scenario){res.writeHead(404).end();return;}
       const first=!log.some(entry=>entry.id===scenario.id);
       log.push({id:scenario.id,url:req.url,body});
       const responseText=`AXHub ${scenario.id} fixture`;
-      const events=first&&scenario.edit?fixtureEdit(scenario,body,log.length):fixtureStream(scenario.id,responseText,log.length);
+      const events=first&&scenario.edit?fixtureEdit(scenario,body,log.length):fixtureStream(scenario.protocol,responseText,log.length);
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
       for(const event of events)res.write(`data: ${typeof event==='string'?event:JSON.stringify(event)}\n\n`);
       res.end();
@@ -180,7 +196,8 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   let rpc,control;
-  const result={ok:false,protocols:[],persistence:false,isolatedConfig:false};
+  const result={ok:false,protocols:[],persistence:false,isolatedConfig:false,
+    claudeLocalTools:{ls:false,notebookRead:false,notebookEdit:false}};
   try {
     const base=`http://127.0.0.1:${server.address().port}/v1`;
     const store=new HubStore(home,{ isEncryptionAvailable:()=>false });
@@ -223,10 +240,30 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
       assert(!JSON.stringify(request.body).includes(officialInstructionMarker),'Official global instructions leaked into the AXHub request');
       assert(rpc.events.some(e=>e.method==='item/agentMessage/delta'&&e.params?.turnId===turn.id&&e.params.delta.includes(`AXHub ${scenario.id} fixture`)),`No streamed ${scenario.id} delta`);
       if(scenario.edit) {
-        assert.equal(fs.readFileSync(file,'utf8').trim(),scenario.edit.to,`Edit from ${scenario.kernel} did not reach the file`);
+        if(scenario.edit.verify==='ls') {
+          const toolResult=log.filter(entry=>entry.id===scenario.id).map(entry=>JSON.stringify(entry.body)).join('\n');
+          assert(toolResult.includes(fixtureFile),'Claude LS output did not contain workspace text file');
+          assert(toolResult.includes(notebookFixture),'Claude LS output did not contain notebook');
+          assert(toolResult.includes('notebook-listing-sentinel.txt'),'Claude LS output did not contain the listing sentinel');
+          result.claudeLocalTools.ls=true;
+        } else if(scenario.edit.verify==='notebook-read') {
+          const toolResult=log.filter(entry=>entry.id===scenario.id).map(entry=>JSON.stringify(entry.body)).join('\n');
+          assert(toolResult.includes('notebook-before'),'NotebookRead did not return selected cell source');
+          assert(!toolResult.includes('stale output'),'NotebookRead exposed saved execution output');
+          result.claudeLocalTools.notebookRead=true;
+        } else if(scenario.edit.verify==='notebook-edit') {
+          const notebook=JSON.parse(fs.readFileSync(notebookPath,'utf8'));
+          assert.equal(notebook.cells[0].source.join(''),"print('notebook-edited')\n");
+          assert.deepEqual(notebook.cells[0].outputs,[]);
+          assert.equal(notebook.cells[0].execution_count,null);
+          assert.equal(notebook.cells[0].metadata.fixture,'retain');
+          result.claudeLocalTools.notebookEdit=true;
+        } else {
+          assert.equal(fs.readFileSync(file,'utf8').trim(),scenario.edit.to,`Edit from ${scenario.kernel} did not reach the file`);
+        }
         assert(log.filter(entry=>entry.id===scenario.id).some(entry=>/function_call_output|custom_tool_call_output|tool_result|"role":"tool"/.test(JSON.stringify(entry.body))),`No native tool output sent for ${scenario.id}`);
       }
-      result.protocols.push({protocol:scenario.protocol,kernel:scenario.kernel,endpoint:request.url,continuedTranscript:true,...(scenario.edit?{edit:scenario.edit.name}:{})});
+      result.protocols.push({protocol:scenario.protocol,kernel:scenario.kernel,endpoint:request.url,continuedTranscript:true,...(scenario.edit?{edit:scenario.edit.name,...(scenario.edit.verify?{toolVerified:scenario.edit.verify}:{})}:{})});
     }
     store.select({thread_id:thread.id,model_id:'responses'});
     const {turn:roundtripTurn}=await rpc.call('turn/start',{threadId:thread.id,input:[{type:'text',text:'Return to Responses after the other native protocols.',textElements:[]}]});
