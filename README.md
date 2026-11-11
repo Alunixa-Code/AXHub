@@ -4,7 +4,7 @@ AXHub 是基于固定版本 Codex Desktop 构建的第三方多服务商桌面�
 
 ## 安装与首次连接
 
-1. Windows x64 安装版为 `AXHub-0.1.0-Setup-x64.exe`，免安装版为 `AXHub-0.1.0-portable-x64.exe`，本机构建输出在 `.artifacts/releases/` 喵~
+1. Windows x64 安装版为 `AXHub-0.1.1-Setup-x64.exe`，免安装版为 `AXHub-0.1.1-portable-x64.exe`，本机构建输出在 `.artifacts/releases/` 喵~
 2. 启动后点击 AXHub 设置按钮，在「服务商」填写 Base URL、API 密钥及原生协议喵~
 3. 在「模型与内核」添加上游模型 ID，绑定服务商与内核，并指定默认模型喵~
 4. 打开项目开始对话；不需要登录 ChatGPT，实际模型服务仍需用户自己的服务商账户或可用本地端点喵~

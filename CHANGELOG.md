@@ -12,8 +12,8 @@
 
 ## 验证
 
-- AXHub 原生 crate 32 项 Rust 测试和现有 Node 测试通过；新增真实 app-server 手动/自动 compact、四协议恢复、跨服务商、重启、回滚及存储失败验收喵~
-- 此版本验收通过后才构建并启动 Windows x64 安装版、便携版及实际卸载验证喵~
+- AXHub 原生 crate 32 项 Rust 测试、9 项 Node 测试通过；新增真实 app-server 手动/自动 compact、四协议恢复、跨服务商、重启、回滚及存储失败验收喵~
+- 完整 app-server、Electron、Windows x64 安装版/便携版与实际卸载验证完成后，才会将 0.1.1 列为已验证交付喵~
 
 ---
 
