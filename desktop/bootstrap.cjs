@@ -337,10 +337,15 @@ async function smokeDesktop(reportFile) {
           const provider=document.querySelector('[name="oauth-provider"]');
           const strategy=document.querySelector('[name="pool-strategy"]');
           if(text.includes('尚未连接 OAuth 账号')&&provider&&strategy){
+            await new Promise(resolve=>setTimeout(resolve,250));
+            const stableText=document.querySelector('.axhub-content')?.innerText??'';
+            const stableProvider=document.querySelector('[name="oauth-provider"]');
+            const stableStrategy=document.querySelector('[name="pool-strategy"]');
             const state=await window.axhubBridge.invoke('state');
-            document.documentElement.lang=original;
-            return state.gateway.state==='running'&&text.includes('账号池路由')
-              &&[...strategy.options].some(option=>option.value==='weighted-round-robin');
+            return state.gateway.state==='running'
+              &&stableText.includes('尚未连接 OAuth 账号')&&stableText.includes('账号池路由')
+              &&Boolean(stableProvider)&&Boolean(stableStrategy)
+              &&[...stableStrategy.options].some(option=>option.value==='weighted-round-robin');
           }
         }
         document.documentElement.lang=original;
