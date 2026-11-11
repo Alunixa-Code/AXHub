@@ -222,6 +222,13 @@ async function runCase(window, fixture, directory, threadId, profile) {
   contents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...selectionPoint});
   await waitFor(() => contents.executeJavaScript(snapshotScript),
     state=>state.selectedLines>0, 5000, 'Native line selection did not survive virtualization');
+  const cancelledDraft=await contents.executeJavaScript(`(() => {
+    const cancel=[...document.querySelectorAll('#root button')]
+      .find(button=>['Cancel','取消'].includes(button.textContent.trim()));
+    if(!cancel)return false;
+    cancel.click();
+    return true;
+  })()`);
   await contents.executeJavaScript(`(() => {
     const unified=[...document.querySelectorAll('#root button')]
       .find(button=>['Switch to unified diff','切换至统一差异视图'].includes(button.getAttribute('aria-label')));
@@ -231,9 +238,11 @@ async function runCase(window, fixture, directory, threadId, profile) {
   await pause(150);
   await contents.executeJavaScript('window.__axhubDiffBenchmark.scroller.scrollTop=window.__axhubDiffBenchmark.scroller.scrollHeight');
   const unifiedSnapshot=await waitFor(() => contents.executeJavaScript(snapshotScript),
-    state=>state.layouts.includes('unified') && state.tailText.includes(fixture.lastMarker),
+    // Pierre's actual DOM calls the native unified layout "single".
+    state=>state.layouts.includes('single') && state.tailText.includes(fixture.lastMarker),
     15_000, 'Native unified layout did not render the last changed line');
-  result.interactions={selection:true,unifiedContent:true,unifiedRenderedLines:unifiedSnapshot.renderedLines};
+  result.interactions={selection:true,cancelledCommentDraft:cancelledDraft,
+    unifiedContent:true,unifiedRenderedLines:unifiedSnapshot.renderedLines};
   result.totalMs = performance.now() - started;
   result.lifecycleLongTasks = await contents.executeJavaScript(`(() => {
     const state=window.__axhubDiffBenchmark;
