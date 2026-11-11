@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
+import {execFileSync,spawn} from 'node:child_process';
 import {randomBytes,createCipheriv} from 'node:crypto';
+import {setTimeout as delay} from 'node:timers/promises';
 import {createRequire} from 'node:module';
 
 const require=createRequire(import.meta.url);
@@ -34,6 +35,32 @@ async function takeLoopbackPort(){
   return port;
 }
 
+function callbackListeners(){
+  if(process.platform==='win32'){
+    const script=`$ErrorActionPreference='Stop'; $rows=@(Get-NetTCPConnection -State Listen -LocalPort 1455 -ErrorAction SilentlyContinue | Select-Object LocalAddress,OwningProcess -Unique); ConvertTo-Json -Compress -InputObject $rows`;
+    const output=execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{encoding:'utf8',windowsHide:true}).replace(/^\uFEFF/,'').trim();
+    if(!output)return [];
+    const parsed=JSON.parse(output);
+    return (Array.isArray(parsed)?parsed:[parsed]).map(row=>({address:row.LocalAddress,pid:Number(row.OwningProcess)}));
+  }
+  const output=execFileSync('ss',['-ltnp','sport = :1455'],{encoding:'utf8'});
+  return output.split(/\r?\n/).slice(1).filter(Boolean).map(line=>({
+    address:/\s([\d.:*]+:1455)\s/.exec(line)?.[1]??'',
+    pid:Number(/pid=(\d+)/.exec(line)?.[1]??0),
+  }));
+}
+
+async function waitFor(read,predicate,description,timeoutMs=8000){
+  const deadline=Date.now()+timeoutMs;
+  let value;
+  while(Date.now()<deadline){
+    value=read();
+    if(predicate(value))return value;
+    await delay(100);
+  }
+  throw new Error(`${description}: ${JSON.stringify(value)}`);
+}
+
 export async function verifyProxyManagement(binary,options={}){
   assert(path.isAbsolute(binary)&&fs.statSync(binary).isFile(),'Expected the staged bundled CLIProxyAPI binary');
   fs.mkdirSync(artifacts,{recursive:true});
@@ -41,8 +68,10 @@ export async function verifyProxyManagement(binary,options={}){
   const home=path.join(directory,'home');
   const store=new HubStore(home,encryptedFixture());
   store.setGatewayPort(await takeLoopbackPort());
+  assert.equal(callbackListeners().length,0,'The standard Codex callback port 1455 must be free for this isolated gateway test');
   const gateway=new EmbeddedGateway(store,path.dirname(binary));
   let child;
+  let callbackEvidence;
   try{
     const started=await gateway.start();
     assert.equal(started.state,'running');
@@ -63,6 +92,17 @@ export async function verifyProxyManagement(binary,options={}){
     const result=await listed.json();
     assert.deepEqual(result.files,[]);
     assert.equal(result.total,0);
+    const flow=await gateway.startOAuth('codex');
+    assert.equal(new URL(flow.url).hostname,'auth.openai.com');
+    const listeners=await waitFor(callbackListeners,rows=>rows.some(row=>row.pid===child.pid),
+      'The bundled gateway did not create its Codex OAuth callback listener');
+    const owned=listeners.find(row=>row.pid===child.pid);
+    assert.equal(owned.address,'127.0.0.1','Codex OAuth callback listener must bind exclusively to loopback');
+    await gateway.cancelOAuth(flow.state);
+    await waitFor(callbackListeners,rows=>!rows.some(row=>row.pid===child.pid),
+      'OAuth cancellation did not close the owned callback listener');
+    callbackEvidence={listenerHost:owned.address,childPidMatches:true,cancelledListenerClosed:true,
+      externalLoginCompleted:false,credentialFilesCreated:false};
     const unsupported=await fetch(`${base}/v8/management/oauth/auth-url?provider=axhub-fixture-invalid`,{
       headers:{Authorization:`Bearer ${key}`},signal:AbortSignal.timeout(3000),
     });
@@ -71,6 +111,7 @@ export async function verifyProxyManagement(binary,options={}){
       ok:true,loopbackListener:options.listenerHost??'127.0.0.1',
       managementAuth:{missingKeyRejected:true,wrongKeyRejected:true,validKeyAccepted:true},
       managementKeyStoredOnlyInOperatingSystemVault:true,
+      oauthCallback:callbackEvidence,
       accountList:{emptyState:true,oauthCredentialsCreated:false},
       unregisteredProviderRejected:true,
     };
