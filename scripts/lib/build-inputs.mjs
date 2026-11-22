@@ -10,8 +10,9 @@ export async function sha256(file) {
   return hash.digest('hex');
 }
 export function backendFingerprint(root) {
-  const names=execFileSync('git',['ls-files','-z','--','backend/native','backend/overlay','scripts/patch-backend.mjs',
-    'scripts/build-backend.ps1','scripts/prepare-v8.ps1','upstream.lock.json'],{cwd:root}).toString().split('\0').filter(Boolean).sort();
+  const names=execFileSync('git',['ls-files','-z','--','backend/native','backend/overlay','backend/vault','scripts/patch-backend.mjs',
+    'scripts/build-backend.ps1','scripts/prepare-v8.ps1','scripts/build-proxy.ps1','scripts/proxy-overlay.mjs',
+    'scripts/lib/proxy-patch.mjs','upstream.lock.json'],{cwd:root}).toString().split('\0').filter(Boolean).sort();
   const digest=createHash('sha256');
   for(const name of names) {
     // Git canonical line endings make the fingerprint portable between Windows
