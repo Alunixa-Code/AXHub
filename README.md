@@ -4,7 +4,7 @@ AXHub 是基于固定版本 Codex Desktop 构建的第三方多服务商桌面�
 
 ## 安装与首次连接
 
-1. Windows x64 安装版为 `AXHub-0.1.4-Setup-x64.exe`，免安装版为 `AXHub-0.1.4-portable-x64.exe`，本机构建输出在 `.artifacts/releases/` 喵~
+1. 本次 Windows x64 交付为 `AXHub-0.1.5-portable-x64.exe`，本机构建输出在 `.artifacts/releases/`，也可以直接运行阶段目录中的 `AXHub.exe` 喵~
 2. 启动后点击 AXHub 设置按钮，在「服务商」填写 Base URL、API 密钥及原生协议喵~
 3. 在「模型与内核」添加上游模型 ID，绑定服务商与内核，并指定默认模型喵~
 4. 打开项目开始对话；不需要登录 ChatGPT，实际模型服务仍需用户自己的服务商账户或可用本地端点喵~
@@ -15,9 +15,12 @@ Base URL 是服务商 API 根路径，例如包含 `/v1` 的地址；Gemini 的�
 
 - Rust 进程内原生协议：Responses、Chat Completions、Anthropic Messages、Gemini Native；保留流式文本、推理、工具调用及各协议的签名元数据喵~
 - Codex 内核：沿用原生工具与 `apply_patch`；Claude-compatible 内核：独立实现 `Read`、`Write`、`Edit`、`MultiEdit`、`Glob`、`Grep`、`Bash`、`LS`、`NotebookRead`、`NotebookEdit`；DSH Minimal 内核：精简提示词与 `read_file`、`write_file`、`search_replace`、`shell`、`batch` 喵~
-- 同一会话可在 AXHub 的「模型与内核」页面切换模型及内核，对话记录保持不变，变更在下一轮生效喵~
-- 已保存的 AXHub 会话绑定优先于宿主保留的模型选择；选择「默认绑定」清除覆盖后，重新跟随宿主模型选择喵~
-- 全局与按内核指令编辑器、操作系统加密凭据存储、内置回环网关及动态端口设置喵~
+- 输入框区域和原生模型下拉菜单均显示真实模型、所属服务商与默认内核；保存设置后实时刷新，支持直接切换模型和内核喵~
+- 原生模型选择与 AXHub 路由同步；旧会话的历史服务商名称由 AXHub 当前路由接管，保留原始会话记录喵~
+- 全局与按内核指令编辑器、系统凭据库或本机 AES-GCM 加密存储、内置回环网关及动态端口设置喵~
+- 服务商连接测试和模型拉取、URL 规范化、DeepSeek 等协议与内核建议、必填校验、删除和未保存修改确认喵~
+- 启动时只读导入官方项目列表、项目顺序与会话归类；可继续使用原生项目入口手动添加工作目录喵~
+- HTTP 失败显示上游错误消息和完整请求端点；400 等请求错误立即停止重试，429、5xx 和网络故障按原生策略重试喵~
 - Responses 手动与自动服务器端压缩；服务商原生加密检查点在同一 Responses 服务商间原样往返，跨协议或服务商切换时从本机恢复检查点重建完整对话喵~
 - 新增界面支持简体中文、繁体中文、英语、日语、韩语、西班牙语、法语、德语，可跟随宿主语言或在面板内切换喵~
 - 静态、带锚点校验的前端补丁；独立应用标识与用户数据目录；保留其他 Electron Fuse 状态，仅关闭 ASAR 完整性校验；禁用上游更新入口并阻断已识别的遥测端点喵~
@@ -39,7 +42,8 @@ Claude-compatible 的 `LS` 只枚举当前工作区且跳过符号链接；`Note
 默认共享官方 `~/.codex` 下的会话、线程数据库、Skills 与 Worktrees，但设置及全局指令使用独立文件喵~
 
 - `axhub.config.toml`：AXHub 服务商、模型及会话绑定配置喵~
-- `axhub.credentials.bin`：操作系统加密的 API 密钥喵~
+- `axhub.credentials.bin`：系统凭据库或本机 AES-GCM 加密的 API 密钥喵~
+- `axhub.credentials.key`：系统凭据库不可用时的本机加密密钥，请与凭据文件一起保留喵~
 - `axhub.instructions.md`：全局指令喵~
 - `axhub.<kernel>.instructions.md`：各内核指令喵~
 - `axhub.desktop-state.json`：独立宿主桌面偏好喵~
@@ -52,6 +56,19 @@ Claude-compatible 的 `LS` 只枚举当前工作区且跳过符号链接；`Note
 ## 验证与构建
 
 构建步骤见 `packaging/README.md`，锁定版本与提交见 `upstream.lock.json` 喵~
+
+本轮 Windows 修复采用人工桌面验收，执行以下命令即可生成阶段目录与便携版，不启动 Electron 或运行大型 Diff 压测喵~
+
+```powershell
+npm test
+cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml
+powershell -File scripts/build-backend.ps1
+node scripts/patch-desktop.mjs
+node scripts/package.mjs --stage-only
+npm run package:portable
+```
+
+项目主仓库为 `Alunixa-Code/AXHub`，Windows release workflow 会校验后端源码指纹和构建输入哈希，运行 Node/Rust 测试，再从缓存的 Electron 运行时与匹配源码的预编译后端生成 GitHub Release 便携版喵~
 
 ```powershell
 npm ci

@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { normalizeBaseUrl, providerErrors, modelErrors, recommendRoute } from '../desktop/renderer/form-logic.js';
 import { latestWindowsApp } from '../scripts/lib/desktop-baseline.mjs';
 import { patchBrandStrings } from '../scripts/lib/desktop-ui-patches.mjs';
+import { parse } from 'acorn';
 const require=createRequire(import.meta.url);
 const { HubStore, endpoint }=require('../desktop/store.cjs');
 const { inspectProvider }=require('../desktop/provider-client.cjs');
@@ -163,4 +164,13 @@ test('branding replaces display strings while retaining identifiers, URLs and ke
   const result=patchBrandStrings(source);
   assert(result.includes('与 AXHub 协作'));assert(result.includes('defaultMessage:`AXHub`'));
   assert(result.includes('"Codex Kernel"'));assert(result.includes('`codex`'));assert(result.includes('https://codex.example'));
+});
+test('desktop source modules parse without launching the application',()=>{
+  for(const directory of ['desktop','desktop/renderer']){
+    for(const name of fs.readdirSync(new URL(`../${directory}/`,import.meta.url))){
+      if(!/\.(?:js|cjs)$/.test(name))continue;
+      const source=fs.readFileSync(new URL(`../${directory}/${name}`,import.meta.url),'utf8');
+      assert.doesNotThrow(()=>parse(source,{ecmaVersion:'latest',sourceType:name.endsWith('.cjs')?'script':'module'}),`${directory}/${name}`);
+    }
+  }
 });

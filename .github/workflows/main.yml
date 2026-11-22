@@ -1,1 +1,12 @@
+name: AXHub Windows delivery
 
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    uses: ./.github/workflows/windows-release.yml

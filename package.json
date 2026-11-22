@@ -1,7 +1,7 @@
 {
   "name": "axhub",
   "productName": "AXHub",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "private": true,
   "description": "Self-contained multi-provider coding workspace",
   "author": "AXHub contributors",
@@ -17,6 +17,7 @@
     "build:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-backend.ps1",
     "build:proxy": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-proxy.ps1",
     "package": "node scripts/package.mjs",
+    "package:portable": "node scripts/package-windows-portable.mjs",
     "verify": "node scripts/verify.mjs",
     "verify:packaged": "node scripts/verify-packaged.mjs",
     "verify:compaction": "node scripts/run-compaction-verifier.mjs",

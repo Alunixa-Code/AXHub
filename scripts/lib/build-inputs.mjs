@@ -1,0 +1,22 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { pipeline } from 'node:stream/promises';
+
+export async function sha256(file) {
+  const hash=createHash('sha256');
+  await pipeline(fs.createReadStream(file),hash);
+  return hash.digest('hex');
+}
+export function backendFingerprint(root) {
+  const names=execFileSync('git',['ls-files','-z','--','backend/native','backend/overlay','scripts/patch-backend.mjs',
+    'scripts/build-backend.ps1','scripts/prepare-v8.ps1','upstream.lock.json'],{cwd:root}).toString().split('\0').filter(Boolean).sort();
+  const digest=createHash('sha256');
+  for(const name of names) {
+    // Git canonical line endings make the fingerprint portable between Windows
+    // worktrees with different core.autocrlf settings.
+    digest.update(name).update('\0').update(fs.readFileSync(path.join(root,name),'utf8').replaceAll('\r\n','\n')).update('\0');
+  }
+  return digest.digest('hex');
+}
