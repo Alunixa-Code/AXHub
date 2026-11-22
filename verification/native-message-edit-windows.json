@@ -1,0 +1,63 @@
+{
+  "date": "2026-11-22",
+  "sourceRevision": "6dc1352bd9a2c815d856b4942e9619ccba90adea",
+  "platform": "win32-x64",
+  "stage": ".artifacts/stage/win32-x64-BIxSV2",
+  "executable": ".artifacts/stage/win32-x64-BIxSV2/AXHub.exe",
+  "patchedArchiveSha256": "442ed0b8a07e253e181448376676556243e4485e498124939465735b5e47c1b1",
+  "backendSha256": "acf16324f2c6f9535c3f0ec1ecd81ca478650753eeffd6538695d87a2780ca8d",
+  "npmTest": {
+    "passed": 43,
+    "failed": 0,
+    "skipped": 0,
+    "usesStagedArchiveAndBackend": true,
+    "log": ".artifacts/edit-tests-final.log"
+  },
+  "cargoTest": {
+    "command": "cargo +1.95.0 test --manifest-path backend/native/Cargo.toml",
+    "passed": 42,
+    "failed": 0,
+    "log": ".artifacts/edit-native-tests.log"
+  },
+  "backendBuild": {
+    "profile": "release",
+    "success": true,
+    "log": ".artifacts/edit-backend-build.log"
+  },
+  "messageEdit": {
+    "toastKey": "localConversation.editLastMessageFailed",
+    "reproducedOriginalError": "thread/revert -32601: list_turns is not supported yet",
+    "chain": ["native Ft Edit", "native bt Send", "Qt", "aCi", "editLastUserTurn", "xin", "thread/revert", "turn/start"],
+    "kernels": ["codex", "claude", "dsh"],
+    "historyModes": ["legacy", "paginated"],
+    "previousTurnStates": ["completed", "failed HTTP 400"],
+    "passedCombinations": 12,
+    "errorToasts": 0,
+    "retainedPrefixVerified": true,
+    "originalMessageRemovedVerified": true,
+    "editedMessagePersistedVerified": true,
+    "upstreamModelId": "deepseek-v4.1-flash",
+    "fixtureBoundary": "Original native render/submit callbacks and real RPCs; isolated desktop host services and contenteditable transport",
+    "evidence": ".artifacts/message-edit/verification.json"
+  },
+  "modelLabel": {
+    "prefersSelectedModelDisplayName": true,
+    "fallsBackToModelIdOrSlug": true,
+    "customFallbackRegressionPassed": true
+  },
+  "effortPickerRegression": {
+    "renderedStops": 8,
+    "keyboardMaxAndUltra": true,
+    "pointerUltra": true,
+    "evidence": ".artifacts/effort-picker/verification.json"
+  },
+  "promptAudit": {
+    "report": "verification/prompt-audit.md",
+    "deletedParagraphs": 0,
+    "executionApprovalAndSandboxPreserved": true
+  },
+  "electronApplicationLaunched": false,
+  "largeDiffStressRun": false,
+  "macOSOrLinuxScriptsChanged": false,
+  "manualDesktopAcceptance": "pending"
+}
