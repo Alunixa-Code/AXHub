@@ -1,6 +1,18 @@
 import { tokenizer } from 'acorn';
 
 export function patchNativeModels(source) {
+  const projection='models:l,useHiddenModels:u}){let d=[]';
+  const projectionPatched='models:l,useHiddenModels:u,axhubAllEfforts:axhubAllEfforts=!1}){if(axhubAllEfforts){s=!0;a=new Set(l.flatMap(model=>model.supportedReasoningEfforts.map(option=>option.reasoningEffort)))}let d=[]';
+  if(!source.includes(projectionPatched)){
+    if(source.split(projection).length!==2)throw new Error('Native reasoning catalogue projection anchor changed');
+    source=source.replace(projection,projectionPatched);
+  }
+  const localProjection='includeUltraReasoningEffort:y,isCustomModelProvider:o,models:n,useHiddenModels:v.useHiddenModels';
+  const localProjectionPatched='includeUltraReasoningEffort:y,isCustomModelProvider:o,models:n,useHiddenModels:v.useHiddenModels,axhubAllEfforts:Boolean(globalThis.axhubBridge)&&i===`local`';
+  if(!source.includes(localProjectionPatched)){
+    if(source.split(localProjection).length!==2)throw new Error('Native local reasoning catalogue anchor changed');
+    source=source.replace(localProjection,localProjectionPatched);
+  }
   const anchor='queryFn:({queryKey:e})=>{let t=d.getQueryData(e)==null?`interactive`:`background`;return o&&d.removeQueries({exact:!0,queryKey:g}),fp(f,i).sendRequest(`model/list`';
   const replacement='queryFn:({queryKey:e})=>{globalThis.__axhubModelClients??=new WeakSet;if(!globalThis.__axhubModelClients.has(d)){globalThis.__axhubModelClients.add(d);window.addEventListener(`axhub:models-changed`,()=>d.invalidateQueries({queryKey:g}))}let t=d.getQueryData(e)==null?`interactive`:`background`;return o&&d.removeQueries({exact:!0,queryKey:g}),fp(f,i).sendRequest(`model/list`';
   if(!source.includes(replacement)){

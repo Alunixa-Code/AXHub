@@ -754,6 +754,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest reasoning depth with protocol-compatible mapping"
         }
       ],
       "shell_type": "shell_command",
@@ -1204,6 +1208,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest reasoning depth with protocol-compatible mapping"
         }
       ],
       "shell_type": "shell_command",
@@ -1567,6 +1575,14 @@
         {
           "effort": "xhigh",
           "description": "Extra high reasoning depth for complex problems"
+        },
+        {
+          "effort": "max",
+          "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest reasoning depth with protocol-compatible mapping"
         }
       ],
       "shell_type": "shell_command",
@@ -1696,6 +1712,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest reasoning depth with protocol-compatible mapping"
         }
       ],
       "shell_type": "shell_command",

@@ -80,14 +80,23 @@ export function patchSettingsNavigation(source) {
 export function patchEffortPicker(source) {
   source = replace(source, '(jt===`model`||ue?.isModelLocked===!0)&&(Mt=Ct.filter',
     '(globalThis.axhubBridge||jt===`model`||ue?.isModelLocked===!0)&&(Mt=Ct.filter');
+  source = replace(source, 'skipExperimentExposure:he||jt===`model`',
+    'skipExperimentExposure:Boolean(globalThis.axhubBridge)||he||jt===`model`');
   const descriptor = '{id:`composer.modelPicker.selectEffort.label`,defaultMessage:`Select effort`,description:`Placeholder shown in the Codex model picker trigger while adjusting the reasoning effort of an explicitly selected model.`}';
-  source = replace(source, `(0,hW.jsx)(q,${descriptor})`, '(0,hW.jsx)(q,{...IH[wt]})');
+  const originalOpen = `openLabel:jt===\`model\`&&!he?(0,hW.jsx)(q,${descriptor}):void 0`;
+  const legacyOpen = 'openLabel:jt===`model`&&!he?(0,hW.jsx)(q,{...IH[wt]}):void 0';
+  if (source.includes(legacyOpen)) source = source.replace(legacyOpen, originalOpen);
+  const selectionLabel = '(0,hW.jsxs)(`span`,{className:`flex min-w-0 items-center gap-1`,children:[(0,hW.jsx)(tU,{model:Ae,displayName:ke?.displayName,stripGptPrefix:!0}),(0,hW.jsx)(cV,{collapse:`none`,children:(0,hW.jsx)(q,{...IH[wt]})})]})';
+  source = replace(source, originalOpen,
+    `openLabel:globalThis.axhubBridge?${selectionLabel}:jt===\`model\`&&!he?(0,hW.jsx)(q,{...IH[wt]}):void 0`);
+  source = replace(source, 'selectedLabel:he?(0,hW.jsxs)(`span`,{className:`flex min-w-0 items-center gap-1`',
+    'selectedLabel:(globalThis.axhubBridge||he)?(0,hW.jsxs)(`span`,{className:`flex min-w-0 items-center gap-1`');
   source = replace(source, `j.formatMessage(${descriptor})`, 'j.formatMessage(IH[Ze.reasoningEffort])');
   return source;
 }
 
 export function patchEffortLocale(source, locale) {
-  const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'ultra'];
+  const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
   const labels = reasoningLabels[localeFor(locale)];
   for (const [index, effort] of efforts.entries()) {
     const key = `composer.mode.local.reasoning.${effort}.label${effort === 'low' ? '.v2' : ''}`;

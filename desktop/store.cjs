@@ -166,7 +166,7 @@ class HubStore {
       model.priority=this.data.models.length-index;
       model.is_default=configured.id===(this.data.default_model||'axhub-setup');
       model.default_reasoning_level='medium';
-      model.supported_reasoning_levels=['none','minimal','low','medium','high','xhigh','ultra']
+      model.supported_reasoning_levels=['none','minimal','low','medium','high','xhigh','max','ultra']
         .map(effort=>({effort,description:effort}));
       model.supports_reasoning_effort_updates=true;
       return model;

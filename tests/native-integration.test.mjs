@@ -95,7 +95,7 @@ test('editing an earlier message reverts its suffix and never sends when revert 
   assert.equal(sent, false);
 });
 
-test('the catalogue exposes ultra and removes legacy model effort overrides durably', t => {
+test('the catalogue exposes max and ultra and removes legacy model effort overrides durably', t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-effort-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   let store = new HubStore(directory, { isEncryptionAvailable: () => false });
@@ -108,7 +108,7 @@ test('the catalogue exposes ultra and removes legacy model effort overrides dura
   assert.equal(store.runtime('', 'm').model.reasoning_effort, undefined);
   assert(!fs.readFileSync(store.file, 'utf8').includes('reasoning_effort'));
   const model = JSON.parse(fs.readFileSync(store.catalogFile, 'utf8')).models[0];
-  assert.deepEqual(model.supported_reasoning_levels.map(level => level.effort), ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'ultra']);
+  assert.deepEqual(model.supported_reasoning_levels.map(level => level.effort), ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
   store.select({ model_id: 'm', kernel: 'claude' });
   assert.equal(store.runtime('', 'm').model.kernel, 'claude');
   store.select({ model_id: 'm', kernel: null });

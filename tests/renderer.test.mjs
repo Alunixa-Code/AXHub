@@ -5,12 +5,14 @@ import { activeLocalThread } from '../desktop/renderer/thread-route.js';
 import { reasoningLabels } from '../desktop/renderer/effort-labels.js';
 import { patchEffortLocale } from '../scripts/lib/desktop-integration-patches.mjs';
 
-test('native effort labels cover all seven slider stops in every supported language',()=>{
+test('native effort labels cover all eight slider stops in every supported language',()=>{
   for(const locale of Object.keys(dictionaries)){
-    assert.equal(reasoningLabels[locale].length,7);
-    assert.equal(new Set(reasoningLabels[locale]).size,7);
-    const source='"composer.mode.local.reasoning.ultra.label":`Ultra`';
-    assert(patchEffortLocale(source,locale).includes(JSON.stringify(reasoningLabels[locale][6])));
+    assert.equal(reasoningLabels[locale].length,8);
+    assert.equal(new Set(reasoningLabels[locale]).size,8);
+    const source='"composer.mode.local.reasoning.max.label":`Max`,"composer.mode.local.reasoning.ultra.label":`Ultra`';
+    const patched=patchEffortLocale(source,locale);
+    assert(patched.includes(JSON.stringify(reasoningLabels[locale][6])));
+    assert(patched.includes(JSON.stringify(reasoningLabels[locale][7])));
   }
 });
 

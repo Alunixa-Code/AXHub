@@ -40,6 +40,7 @@ fn composer_effort_is_legal_for_every_chat_kernel() {
             ("high", "high"),
             ("xhigh", "high"),
             ("extra high", "high"),
+            ("max", "high"),
             ("ultra", "high"),
         ] {
             let body = payload(NativeProtocol::ChatCompletions, kernel, "deepseek-reasoner", selected);
@@ -56,7 +57,7 @@ fn composer_effort_is_legal_for_every_chat_kernel() {
 
 #[test]
 fn claude_highest_levels_use_adaptive_thinking_without_budget_or_ultra() {
-    for effort in ["xhigh", "extra high", "ultra"] {
+    for effort in ["xhigh", "extra high", "max", "ultra"] {
         let body = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, "claude-opus-4-6", effort);
         assert_eq!(body["thinking"], json!({"type":"adaptive"}));
         assert_eq!(body["output_config"], json!({"effort":"high"}));
@@ -72,12 +73,14 @@ fn claude_highest_levels_use_adaptive_thinking_without_budget_or_ultra() {
 
 #[test]
 fn responses_and_gemini_translate_highest_effort_to_supported_wire_values() {
-    let gpt = payload(NativeProtocol::Responses, Kernel::Codex, "gpt-5.4", "ultra");
-    assert_eq!(gpt["reasoning"]["effort"], "xhigh");
-    let compatible = payload(NativeProtocol::Responses, Kernel::Dsh, "deepseek-reasoner", "ultra");
-    assert_eq!(compatible["reasoning"]["effort"], "high");
-    let gemini = payload(NativeProtocol::GeminiNative, Kernel::Codex, "gemini-3-pro", "ultra");
-    assert_eq!(gemini["generationConfig"]["thinkingConfig"]["thinkingLevel"], "high");
+    for effort in ["max", "ultra"] {
+        let gpt = payload(NativeProtocol::Responses, Kernel::Codex, "gpt-5.4", effort);
+        assert_eq!(gpt["reasoning"]["effort"], "xhigh");
+        let compatible = payload(NativeProtocol::Responses, Kernel::Dsh, "deepseek-reasoner", effort);
+        assert_eq!(compatible["reasoning"]["effort"], "high");
+        let gemini = payload(NativeProtocol::GeminiNative, Kernel::Codex, "gemini-3-pro", effort);
+        assert_eq!(gemini["generationConfig"]["thinkingConfig"]["thinkingLevel"], "high");
+    }
 }
 
 #[test]
