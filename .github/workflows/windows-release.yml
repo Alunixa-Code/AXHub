@@ -60,7 +60,7 @@ jobs:
         run: |
           node scripts/patch-desktop.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Desktop patch failed' }
-          node scripts/package.mjs --stage-only
+          node scripts/package-windows-stage.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Windows stage failed' }
       - name: Build Windows portable
         run: npm run package:portable

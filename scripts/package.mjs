@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import * as asar from '@electron/asar';
 import { assertDiffPerformance } from './lib/performance-evidence.mjs';
-import { applyWindowsIcon } from './lib/windows-icon.mjs';
 
 const require = createRequire(import.meta.url);
 const { flipFuses, getCurrentFuseWire, FuseV1Options, FuseVersion } = require('@electron/fuses');
@@ -162,7 +161,6 @@ async function stageApp() {
     executable = path.join(stage, `AXHub${suffix}`);
     if(path.join(stage, sourceName)!==executable)fs.renameSync(path.join(stage, sourceName), executable);
     if (platform === 'win32' && fs.existsSync(path.join(stage, 'Codex.exe'))) fs.unlinkSync(path.join(stage, 'Codex.exe'));
-    if (platform === 'win32') applyWindowsIcon(root, executable, resources, meta.version);
     fuseCandidates = [executable, path.join(stage, 'chrome.dll')];
   }
   verifyNative(executable);
