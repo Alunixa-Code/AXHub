@@ -86,7 +86,7 @@ async function stageApp() {
   if (packageJson.version !== meta.version || packageJson.main !== 'desktop/bootstrap.cjs') throw new Error('Patched ASAR does not match the packaging version');
   for(const directory of ['desktop','desktop/renderer'])for(const entry of fs.readdirSync(path.join(root,directory),{withFileTypes:true})){
     if(!entry.isFile()||!/\.(?:js|cjs|css|json)$/.test(entry.name))continue;
-    const embeddedPath=directory==='desktop'?`desktop/${entry.name}`:`webview/assets/${entry.name}`;
+    const embeddedPath=directory==='desktop'?path.join('desktop',entry.name):path.join('webview','assets',entry.name);
     if(!asar.extractFile(patched,embeddedPath).equals(fs.readFileSync(path.join(root,directory,entry.name)))) {
       throw new Error(`Patched desktop source is stale: ${directory}/${entry.name}; rerun patch-desktop.mjs`);
     }
