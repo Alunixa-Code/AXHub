@@ -1,4 +1,4 @@
-name: Windows portable release
+name: Windows installer and ZIP release
 
 on:
   workflow_call:
@@ -12,7 +12,7 @@ on:
       build_inputs_tag:
         description: Immutable release containing Windows runtime and source-matched compiled backend
         required: true
-        default: windows-build-inputs-0.1.5
+        default: windows-build-inputs-0.1.6
 
 permissions:
   contents: write
@@ -20,7 +20,7 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -30,8 +30,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Node regression tests
-        run: npm test
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
@@ -62,8 +60,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Desktop patch failed' }
           node scripts/package-windows-stage.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Windows stage failed' }
-      - name: Build Windows portable
-        run: npm run package:portable
+      - name: Install native UI regression browser
+        run: npx playwright install chromium
+      - name: Test exact staged frontend and backend
+        shell: pwsh
+        run: |
+          $stage = Get-Content .artifacts/stage-manifest.json -Raw | ConvertFrom-Json
+          $env:AXHUB_TEST_ASAR = Join-Path $stage.resources 'app.asar'
+          $env:AXHUB_TEST_BACKEND = Join-Path $stage.resources 'bin/codex.exe'
+          npm test
+          if ($LASTEXITCODE -ne 0) { throw 'Staged Node regression tests failed' }
+      - name: Build Windows installer, portable EXE and ZIP
+        run: node scripts/package-windows-portable.mjs --installer-zip
       - name: Publish versioned release
         shell: pwsh
         run: |
@@ -71,8 +79,17 @@ jobs:
           $tag = "v$version"
           $notes = ((Get-Content CHANGELOG.md -Raw) -split '(?m)^---\s*$', 2)[0].Trim()
           $notes | Set-Content .artifacts/release-notes.md -Encoding utf8
-          $portable = ".artifacts/releases/AXHub-$version-portable-x64.exe"
-          $hash = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash.ToLower()
-          "$hash  AXHub-$version-portable-x64.exe" | Set-Content ".artifacts/releases/AXHub-$version-SHA256SUMS.txt" -Encoding utf8
-          gh release create "$tag" "$portable" ".artifacts/releases/AXHub-$version-SHA256SUMS.txt" ".artifacts/portable-manifest.json" --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "AXHub $version" --notes-file .artifacts/release-notes.md --latest
+          $manifest = Get-Content .artifacts/windows-release-manifest.json -Raw | ConvertFrom-Json
+          $files = @($manifest.artifacts | ForEach-Object { $_.file })
+          $sums = @($manifest.artifacts | ForEach-Object {
+            $actualHash = (Get-FileHash -LiteralPath $_.file -Algorithm SHA256).Hash.ToLower()
+            if ($actualHash -ne $_.sha256) { throw "Release checksum changed: $($_.file)" }
+            "$actualHash  $(Split-Path -Leaf $_.file)"
+          })
+          $checksums = ".artifacts/releases/AXHub-$version-SHA256SUMS.txt"
+          $sums | Set-Content $checksums -Encoding utf8
+          $releaseFiles = $files + @($checksums, '.artifacts/windows-release-manifest.json')
+          gh release create "$tag" @releaseFiles --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title "AXHub $version" --notes-file .artifacts/release-notes.md --draft
+          if ($LASTEXITCODE -ne 0) { throw 'GitHub Release upload failed' }
+          gh release edit "$tag" --repo "$env:GITHUB_REPOSITORY" --draft=false --latest
           if ($LASTEXITCODE -ne 0) { throw 'GitHub Release publication failed' }
