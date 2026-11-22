@@ -31,6 +31,23 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     json!({"type":"function","name":name,"description":description,"parameters":{"type":"object","properties":properties,"required":required,"additionalProperties":false},"strict":false})
 }
 
+fn imagegen_schema() -> Value {
+    tool(
+        "imagegen",
+        "Generate or edit images through the configured AXHub image model. Returns local file paths and renderable data URLs.",
+        json!({
+            "prompt":{"type":"string","minLength":1,"maxLength":16000},
+            "reference_images":{"type":"array","items":{"type":"string"},"maxItems":8},
+            "aspect_ratio":{"type":"string"},
+            "resolution":{"type":"string"},
+            "size":{"type":"string"},
+            "quality":{"type":"string"},
+            "n":{"type":"integer","minimum":1,"maximum":8}
+        }),
+        &["prompt"],
+    )
+}
+
 pub fn schemas(kernel: Kernel) -> Vec<Value> {
     let read = json!({"file_path":{"type":"string"},"offset":{"type":"integer","minimum":1},"limit":{"type":"integer","minimum":1,"maximum":10000}});
     let edit = json!({"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}});
@@ -97,6 +114,7 @@ pub fn schemas(kernel: Kernel) -> Vec<Value> {
                 json!({"notebook_path":{"type":"string"},"edit_mode":{"type":"string","enum":["replace","insert","delete"]},"cell_id":{"type":"string"},"cell_index":{"type":"integer","minimum":0},"new_source":{"type":"string"},"cell_type":{"type":"string","enum":["code","markdown","raw"]}}),
                 &["notebook_path", "edit_mode"],
             ),
+            imagegen_schema(),
         ],
         Kernel::Dsh => vec![
             tool(
@@ -129,14 +147,23 @@ pub fn schemas(kernel: Kernel) -> Vec<Value> {
                 json!({"calls":{"type":"array","maxItems":16,"items":{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name","arguments"]}}}),
                 &["calls"],
             ),
+            imagegen_schema(),
         ],
-        _ => Vec::new(),
+        _ => vec![imagegen_schema()],
     }
 }
 
 pub fn all_schemas() -> Vec<Value> {
-    let mut tools = schemas(Kernel::Claude);
-    tools.extend(schemas(Kernel::Dsh));
+    let mut tools = Vec::new();
+    for schema in schemas(Kernel::Codex)
+        .into_iter()
+        .chain(schemas(Kernel::Claude))
+        .chain(schemas(Kernel::Dsh))
+    {
+        if !tools.iter().any(|existing: &Value| existing["name"] == schema["name"]) {
+            tools.push(schema);
+        }
+    }
     tools
 }
 
@@ -180,6 +207,7 @@ mod tests {
                 "missing Claude tool schema {required}"
             );
         }
-        assert_eq!(names.len(), 10);
+        assert_eq!(names.len(), 11);
+        assert!(names.contains(&"imagegen"));
     }
 }

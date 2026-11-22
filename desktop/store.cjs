@@ -2,11 +2,24 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { pathToFileURL } = require('node:url');
 const { parse, stringify } = require('smol-toml');
 
 const PROTOCOLS = ['responses', 'chat_completions', 'anthropic_messages', 'gemini_native'];
 const KERNELS = ['codex', 'claude', 'dsh', 'custom'];
 const INSTRUCTION_SCOPES = ['global', ...KERNELS];
+const IMAGE_PROTOCOLS = ['openai_images', 'gemini_images', 'gateway_images'];
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.mov']);
+const IMAGE_DEFAULTS = Object.freeze({
+  enabled: false, model_id: '', base_url: '', protocol: 'openai_images',
+  aspect_ratios: ['1:1', '16:9', '9:16', '4:3', '3:4', '21:9'],
+  sizes: ['1024x1024', '2K', '4K'], quality: 'auto', count: 1,
+  supports_reference_images: false, save_directory: '', extra_json: {},
+});
+const BACKGROUND_DEFAULTS = Object.freeze({
+  enabled: false, source_path: '', source_type: '', overlay_color: '#000000',
+  overlay_opacity: 42, background_opacity: 100, blur: 0,
+});
 function check(condition, message) { if (!condition) throw new Error(message); }
 function text(value, name, max = 4096) {
   check(typeof value === 'string' && value.length <= max && !value.includes('\0'), `Invalid ${name}`);
@@ -25,6 +38,18 @@ function endpoint(value, protocol = 'responses') {
   u.pathname = u.pathname.replace(/\/(?:chat\/completions|responses|messages|models)\/?$/, '').replace(/\/+$/, '');
   if (!u.pathname || u.pathname === '/') u.pathname = protocol === 'gemini_native' ? '/v1beta' : '/v1';
   return u.toString().replace(/\/+$/, '');
+}
+function imageEndpoint(value) {
+  const base = text(value, 'image Base URL', 4096);
+  const u = new URL(base);
+  check(u.protocol === 'https:' || (u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)), 'Use HTTPS or a loopback HTTP image endpoint');
+  check(!u.username && !u.password && !u.search && !u.hash, 'Image Base URL must not contain credentials, query parameters or fragments');
+  u.pathname = u.pathname.replace(/\/(?:images\/(?:generations|edits)|models)\/?$/, '').replace(/\/+$/, '');
+  return u.toString().replace(/\/+$/, '');
+}
+function list(value, name) {
+  check(Array.isArray(value), `${name} must be an array`);
+  return [...new Set(value.map(item => text(String(item), name, 64)).filter(Boolean))].slice(0, 32);
 }
 const LOCAL_VAULT = Buffer.from('AXHUB-LOCAL-V1\0');
 function atomicWrite(file, data) {
@@ -63,6 +88,11 @@ class HubStore {
     this.data.providers ??= []; this.data.models ??= []; this.data.sessions ??= {};
     this.data.proxy ??= { enabled: false, port: 8317, strategy:'round-robin' };
     this.data.proxy.strategy ??= 'round-robin';
+    this.data.image_generation = { ...IMAGE_DEFAULTS, ...(this.data.image_generation ?? {}) };
+    this.data.image_generation.aspect_ratios = [...new Set((this.data.image_generation.aspect_ratios ?? []).filter(Boolean))];
+    this.data.image_generation.sizes = [...new Set((this.data.image_generation.sizes ?? []).filter(Boolean))];
+    this.data.image_generation.extra_json ??= {};
+    this.data.background = { ...BACKGROUND_DEFAULTS, ...(this.data.background ?? {}) };
     this.draftThreads = new Set();
     for (const model of this.data.models) delete model.reasoning_effort;
     for (const provider of this.data.providers) provider.base_url = endpoint(provider.base_url, provider.protocol);
@@ -176,15 +206,79 @@ class HubStore {
     this.document.model=model?.id??models[0]?.id??'axhub-setup';
   }
   state() {
+    const imageGeneration = { ...structuredClone(this.data.image_generation), has_key: Boolean(this.keys.imagegen) };
+    delete imageGeneration.api_key;
+    const background = { ...structuredClone(this.data.background) };
+    background.media_url = background.source_path && fs.existsSync(background.source_path)
+      ? pathToFileURL(background.source_path).href : '';
     return {
       ...structuredClone(this.data),
       providers: this.data.providers.map(p => ({ ...p, has_key: Boolean(this.keys[p.id]) })),
+      image_generation: imageGeneration,
+      background,
       home: this.home,
       config_file: this.file,
       protocols: PROTOCOLS,
       kernels: KERNELS,
       credential_warning: this.credentialWarning ?? '',
     };
+  }
+  imageGenerationRuntime() {
+    return { ...structuredClone(this.data.image_generation), api_key: this.keys.imagegen ?? '' };
+  }
+  saveImageGeneration(input = {}) {
+    const next = { ...IMAGE_DEFAULTS, ...this.data.image_generation, ...input };
+    delete next.api_key;
+    next.enabled = Boolean(next.enabled);
+    next.model_id = text(next.model_id ?? '', 'image model ID', 256);
+    next.base_url = next.base_url ? imageEndpoint(next.base_url) : '';
+    check(IMAGE_PROTOCOLS.includes(next.protocol), 'Unknown image generation protocol');
+    next.aspect_ratios = list(next.aspect_ratios, 'aspect ratios');
+    next.sizes = list(next.sizes, 'image sizes');
+    next.quality = text(next.quality || 'auto', 'image quality', 64);
+    next.count = Number(next.count || 1);
+    check(Number.isInteger(next.count) && next.count >= 1 && next.count <= 8, 'Image count must be between 1 and 8');
+    next.supports_reference_images = Boolean(next.supports_reference_images);
+    next.save_directory = text(next.save_directory ?? '', 'image save directory', 1024);
+    check(next.extra_json && typeof next.extra_json === 'object' && !Array.isArray(next.extra_json), 'Image extra JSON must be an object');
+    this.data.image_generation = { ...next, extra_json: structuredClone(next.extra_json) };
+    if (input.api_key !== undefined && input.api_key !== '') {
+      const key = text(input.api_key, 'image API key', 16384);
+      const previous = this.keys.imagegen;
+      this.keys.imagegen = key;
+      try { this.saveVault(); } catch (error) {
+        if (previous === undefined) delete this.keys.imagegen; else this.keys.imagegen = previous;
+        throw error;
+      }
+    }
+    this.save();
+    return this.state();
+  }
+  clearImageGeneration() {
+    const previous = this.keys.imagegen;
+    delete this.keys.imagegen;
+    try { this.saveVault(); } catch (error) { if (previous !== undefined) this.keys.imagegen = previous; throw error; }
+    this.data.image_generation = { ...IMAGE_DEFAULTS };
+    this.save();
+    return this.state();
+  }
+  saveBackground(input = {}) {
+    const next = { ...BACKGROUND_DEFAULTS, ...this.data.background, ...input };
+    next.enabled = Boolean(next.enabled);
+    next.source_path = text(next.source_path ?? '', 'background path', 4096);
+    const extension = path.extname(next.source_path).toLowerCase();
+    check(!next.source_path || IMAGE_EXTENSIONS.has(extension), 'Unsupported background file type');
+    next.source_type = next.source_path ? (['.mp4', '.webm', '.mov'].includes(extension) ? 'video' : 'image') : '';
+    check(Number.isInteger(Number(next.overlay_opacity)) && Number(next.overlay_opacity) >= 0 && Number(next.overlay_opacity) <= 95, 'Overlay opacity must be 0-95');
+    check(Number.isInteger(Number(next.background_opacity)) && Number(next.background_opacity) >= 0 && Number(next.background_opacity) <= 100, 'Background opacity must be 0-100');
+    check(Number.isInteger(Number(next.blur)) && Number(next.blur) >= 0 && Number(next.blur) <= 40, 'Background blur must be 0-40');
+    next.overlay_opacity = Number(next.overlay_opacity);
+    next.background_opacity = Number(next.background_opacity);
+    next.blur = Number(next.blur);
+    next.overlay_color = text(next.overlay_color || '#000000', 'overlay color', 32);
+    this.data.background = next;
+    this.save();
+    return this.state();
   }
   connectGatewayProvider() {
     this.gatewayProcessConfig();

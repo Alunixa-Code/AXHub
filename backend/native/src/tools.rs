@@ -1,4 +1,6 @@
 use anyhow::{Context, Result, bail};
+use base64::Engine;
+use crate::config::{self, ImageGenerationConfig};
 use regex::RegexBuilder;
 use serde_json::{Value, json};
 use std::{
@@ -9,6 +11,7 @@ use std::{
 
 static EDIT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 const MAX_READ: u64 = 8 * 1024 * 1024;
+const MAX_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
 
 fn string<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
     args.get(key)
@@ -443,6 +446,228 @@ fn read_text(file: &Path) -> Result<String> {
     std::fs::read_to_string(file).context("Expected a UTF-8 text file")
 }
 
+fn image_mime(path: &Path) -> &'static str {
+    match path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/png",
+    }
+}
+
+fn image_output_directory(config: &ImageGenerationConfig, cwd: &Path) -> PathBuf {
+    if config.save_directory.trim().is_empty() {
+        return config::home().join("axhub-images");
+    }
+    let value = config.save_directory.trim();
+    let expanded = if let Some(rest) = value.strip_prefix("~/") {
+        config::home().join(rest)
+    } else if Path::new(value).is_absolute() {
+        PathBuf::from(value)
+    } else {
+        cwd.join(value)
+    };
+    expanded
+}
+
+fn allowed_reference(path: &Path) -> Result<()> {
+    let extension = path.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
+    if !matches!(extension.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {
+        bail!("Reference images must be PNG, JPEG, WebP or GIF files");
+    }
+    let size = std::fs::metadata(path)?.len();
+    if size == 0 || size > MAX_IMAGE_BYTES {
+        bail!("Reference image must be between 1 byte and 32 MiB");
+    }
+    Ok(())
+}
+
+async fn fetch_image_bytes(client: &reqwest::Client, value: &str) -> Result<(Vec<u8>, String)> {
+    let url = reqwest::Url::parse(value).context("Image URL is invalid")?;
+    if !matches!(url.scheme(), "https" | "http") {
+        bail!("Generated image URL must use HTTP or HTTPS");
+    }
+    let response = client.get(url).send().await?.error_for_status()?;
+    let mime = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .unwrap_or("image/png")
+        .to_owned();
+    let bytes = response.bytes().await?;
+    if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
+        bail!("Generated image exceeds the 32 MiB limit");
+    }
+    Ok((bytes.to_vec(), mime))
+}
+
+fn response_images(value: &Value) -> Vec<(Vec<u8>, String)> {
+    let mut results = Vec::new();
+    let entries = value["data"].as_array().cloned().unwrap_or_default();
+    for item in entries {
+        if let Some(raw) = item["b64_json"].as_str().and_then(|data| base64::engine::general_purpose::STANDARD.decode(data).ok()) {
+            results.push((raw, "image/png".to_owned()));
+        } else if let Some(url) = item["url"].as_str() {
+            results.push((Vec::new(), url.to_owned()));
+        }
+    }
+    if results.is_empty() {
+        for part in value["candidates"][0]["content"]["parts"].as_array().into_iter().flatten() {
+            let inline = part.get("inlineData").or_else(|| part.get("inline_data"));
+            if let Some(data) = inline.and_then(|item| item["data"].as_str()) {
+                if let Ok(raw) = base64::engine::general_purpose::STANDARD.decode(data) {
+                    results.push((raw, inline.and_then(|item| item["mimeType"].as_str()).unwrap_or("image/png").to_owned()));
+                }
+            }
+        }
+    }
+    results
+}
+
+async fn imagegen_execute(args: &Value, cwd: &Path, mut config: ImageGenerationConfig) -> Result<Value> {
+    if !config.enabled {
+        bail!("Image generation is disabled in AXHub settings");
+    }
+    let prompt = string(args, "prompt")?.trim();
+    if prompt.is_empty() {
+        bail!("imagegen prompt must not be empty");
+    }
+    let model = if config.model_id.trim().is_empty() {
+        bail!("Configure an image generation model ID first")
+    } else {
+        config.model_id.trim().to_owned()
+    };
+    let base = config.base_url.trim().trim_end_matches('/').to_owned();
+    if base.is_empty() {
+        bail!("Configure an image generation Base URL first");
+    }
+    let requested_ratio = args["aspect_ratio"].as_str().unwrap_or("");
+    let aspect_ratio = if requested_ratio.is_empty() {
+        config.aspect_ratios.first().cloned()
+    } else {
+        if !config.aspect_ratios.iter().any(|value| value == requested_ratio) {
+            bail!("Unsupported aspect ratio: {requested_ratio}");
+        }
+        Some(requested_ratio.to_owned())
+    };
+    let requested_size = args["size"].as_str().or_else(|| args["resolution"].as_str()).unwrap_or("");
+    let size = if requested_size.is_empty() {
+        config.sizes.first().cloned()
+    } else {
+        if !config.sizes.iter().any(|value| value == requested_size) {
+            bail!("Unsupported image size: {requested_size}");
+        }
+        Some(requested_size.to_owned())
+    };
+    let quality = args["quality"].as_str().unwrap_or(&config.quality).to_owned();
+    let count = args["n"].as_u64().unwrap_or(config.count as u64).clamp(1, 8) as u32;
+    let references = args["reference_images"].as_array().cloned().unwrap_or_default();
+    if !references.is_empty() && !config.supports_reference_images {
+        bail!("The configured image model does not accept reference images");
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(180))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    let protocol = config.protocol.as_str();
+    let response = if protocol == "gemini_images" {
+        let mut parts = vec![json!({"text":prompt})];
+        for reference in references {
+            let raw = reference.as_str().context("reference_images must contain paths")?;
+            let path = PathBuf::from(raw);
+            let path = if path.is_absolute() { path } else { cwd.join(path) };
+            allowed_reference(&path)?;
+            let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path)?);
+            parts.push(json!({"inlineData":{"mimeType":image_mime(&path),"data":data}}));
+        }
+        let mut body = json!({
+            "contents":[{"role":"user","parts":parts}],
+            "generationConfig":{"responseModalities":["TEXT","IMAGE"],"imageConfig":{
+                "aspectRatio":aspect_ratio.clone().unwrap_or_else(|| "1:1".to_owned()),
+                "imageSize":size.clone().unwrap_or_else(|| "1K".to_owned())
+            }}
+        });
+        if let Some(object) = body["generationConfig"]["imageConfig"].as_object_mut() {
+            if quality != "auto" { object.insert("quality".to_owned(), json!(quality)); }
+        }
+        let url = format!("{base}/models/{model}:generateContent");
+        let mut request = client.post(url).header("accept", "application/json");
+        if !config.api_key.is_empty() { request = request.header("x-goog-api-key", &config.api_key); }
+        request.json(&body).send().await?.error_for_status()?.json::<Value>().await?
+    } else {
+        let mut body = config.extra_json.clone();
+        if !body.is_object() { body = json!({}); }
+        let object = body.as_object_mut().unwrap();
+        object.insert("model".to_owned(), json!(model));
+        object.insert("prompt".to_owned(), json!(prompt));
+        object.insert("n".to_owned(), json!(count));
+        if let Some(value) = size { object.insert("size".to_owned(), json!(value)); }
+        if let Some(value) = aspect_ratio { object.insert("aspect_ratio".to_owned(), json!(value)); }
+        if quality != "auto" { object.insert("quality".to_owned(), json!(quality)); }
+        if references.is_empty() {
+            let url = format!("{base}/images/generations");
+            let mut request = client.post(url).header("accept", "application/json");
+            if !config.api_key.is_empty() { request = request.bearer_auth(&config.api_key); }
+            request.json(&body).send().await?.error_for_status()?.json::<Value>().await?
+        } else {
+            let url = format!("{base}/images/edits");
+            let mut form = reqwest::multipart::Form::new()
+                .text("model", model)
+                .text("prompt", prompt.to_owned())
+                .text("n", count.to_string());
+            if let Some(value) = size { form = form.text("size", value); }
+            if quality != "auto" { form = form.text("quality", quality); }
+            for reference in references {
+                let raw = reference.as_str().context("reference_images must contain paths")?;
+                let path = PathBuf::from(raw);
+                let path = if path.is_absolute() { path } else { cwd.join(path) };
+                allowed_reference(&path)?;
+                let bytes = tokio::fs::read(&path).await?;
+                let part = reqwest::multipart::Part::bytes(bytes)
+                    .file_name(path.file_name().and_then(|name| name.to_str()).unwrap_or("reference.png").to_owned())
+                    .mime_str(image_mime(&path))?;
+                form = form.part("image[]", part);
+            }
+            let mut request = client.post(url).multipart(form).header("accept", "application/json");
+            if !config.api_key.is_empty() { request = request.bearer_auth(&config.api_key); }
+            request.send().await?.error_for_status()?.json::<Value>().await?
+        }
+    };
+    let mut images = Vec::new();
+    let output_directory = image_output_directory(&config, cwd);
+    tokio::fs::create_dir_all(&output_directory).await?;
+    for (index, (bytes, source)) in response_images(&response).into_iter().enumerate() {
+        let (bytes, mime) = if bytes.is_empty() {
+            fetch_image_bytes(&client, &source).await?
+        } else {
+            (bytes, source)
+        };
+        if bytes.is_empty() { continue; }
+        let extension = match mime.as_str() {
+            "image/jpeg" => "jpg",
+            "image/webp" => "webp",
+            "image/gif" => "gif",
+            _ => "png",
+        };
+        let filename = format!("axhub-image-{}-{}-{}.{}", chrono_like_timestamp(), uuid::Uuid::new_v4().simple(), index + 1, extension);
+        let path = output_directory.join(filename);
+        tokio::fs::write(&path, &bytes).await?;
+        images.push(json!({
+            "path":path,
+            "mime_type":mime,
+            "data_url":format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(&bytes)),
+        }));
+    }
+    if images.is_empty() { bail!("The image endpoint returned no renderable image"); }
+    Ok(json!({"axhub_imagegen":true,"model":model,"images":images,"prompt":prompt}))
+}
+
+fn chrono_like_timestamp() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    now.to_string()
+}
+
 fn sync_execute(name: &str, args: &Value, cwd: &Path) -> Result<Value> {
     match name {
         "LS" | "NotebookRead" | "NotebookEdit" => sync_execute_extra(name, args, cwd),
@@ -588,6 +813,9 @@ fn sync_execute(name: &str, args: &Value, cwd: &Path) -> Result<Value> {
 }
 
 pub async fn execute(name: &str, args: &Value, cwd: &Path) -> Result<Value> {
+    if name == "imagegen" {
+        return imagegen_execute(args, cwd, config::image_generation().await?).await;
+    }
     if name == "batch" {
         let calls = args["calls"].as_array().context("calls must be an array")?;
         if calls.len() > 16 {

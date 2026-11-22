@@ -1,0 +1,83 @@
+const LAYER_ID = 'axhub-background-layer';
+
+function ensureLayer() {
+  let layer = document.getElementById(LAYER_ID);
+  if (layer) return layer;
+  layer = document.createElement('div');
+  layer.id = LAYER_ID;
+  layer.setAttribute('aria-hidden', 'true');
+  const media = document.createElement('div');
+  media.className = 'axhub-background-media';
+  const overlay = document.createElement('div');
+  overlay.className = 'axhub-background-overlay';
+  layer.append(media, overlay);
+  document.body.prepend(layer);
+  return layer;
+}
+
+export function mountBackground() {
+  if (!window.axhubBridge) return () => {};
+  const layer = ensureLayer();
+  const media = layer.querySelector('.axhub-background-media');
+  let currentVideo = null;
+  const apply = state => {
+    const background = state?.background ?? {};
+    const active = Boolean(background.enabled && background.media_url);
+    document.documentElement.classList.toggle('axhub-custom-background', active);
+    document.documentElement.style.setProperty('--axhub-background-opacity', `${Number(background.background_opacity ?? 100) / 100}`);
+    document.documentElement.style.setProperty('--axhub-background-blur', `${Number(background.blur ?? 0)}px`);
+    document.documentElement.style.setProperty('--axhub-background-overlay-color', background.overlay_color || '#000000');
+    document.documentElement.style.setProperty('--axhub-background-overlay-opacity', `${Number(background.overlay_opacity ?? 42) / 100}`);
+    if (!active) {
+      media.replaceChildren();
+      currentVideo = null;
+      return;
+    }
+    if (background.source_type === 'video') {
+      if (!(currentVideo instanceof HTMLVideoElement) || currentVideo.src !== background.media_url) {
+        const video = document.createElement('video');
+        video.className = 'axhub-background-video';
+        video.src = background.media_url;
+        video.autoplay = true;
+        video.loop = true;
+        video.muted = true;
+        video.playsInline = true;
+        video.setAttribute('aria-hidden', 'true');
+        media.replaceChildren(video);
+        currentVideo = video;
+      }
+      if (document.hidden) currentVideo.pause();
+      else currentVideo.play().catch(() => {});
+    } else {
+      currentVideo = null;
+      const image = document.createElement('img');
+      image.className = 'axhub-background-image';
+      image.src = background.media_url;
+      image.alt = '';
+      image.setAttribute('aria-hidden', 'true');
+      media.replaceChildren(image);
+    }
+  };
+  let lastState;
+  const refresh = () => window.axhubBridge.invoke('state').then(state => { lastState = state; apply(state); }).catch(() => {});
+  const unsubscribe = window.axhubBridge.subscribe(() => refresh());
+  const onVisibility = () => {
+    if (currentVideo) {
+      if (document.hidden) currentVideo.pause();
+      else currentVideo.play().catch(() => {});
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('focus', onVisibility);
+  window.addEventListener('blur', onVisibility);
+  refresh();
+  return () => {
+    unsubscribe();
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('focus', onVisibility);
+    window.removeEventListener('blur', onVisibility);
+    document.documentElement.classList.remove('axhub-custom-background');
+    layer.remove();
+    void lastState;
+  };
+}

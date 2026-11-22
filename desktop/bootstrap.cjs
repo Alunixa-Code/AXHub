@@ -1,6 +1,6 @@
 'use strict';
 const electron = require('electron');
-const { app, ipcMain, BrowserWindow, session, dialog, shell } = electron;
+const { app, ipcMain, BrowserWindow, session, dialog, shell, clipboard, nativeImage } = electron;
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -10,6 +10,7 @@ const { EmbeddedGateway } = require('./services.cjs');
 const { selectEncryption } = require('./encryption.cjs');
 const { importProjects } = require('./projects.cjs');
 const { inspectProvider } = require('./provider-client.cjs');
+const { inspectImageGeneration } = require('./imagegen-client.cjs');
 const { instanceNamespace, installWindowsTray } = require('./windows-integration.cjs');
 const childProcess = require('node:child_process');
 const productVersion = require('../package.json').version;
@@ -90,6 +91,9 @@ function installIPC() {
           value = await inspectProvider(store, request.data);
           if (request.action === 'fetch-models' && request.data.id) availableModels[request.data.id] = value.models;
           break;
+        case 'test-image-generation':
+          value = await inspectImageGeneration(store, request.data);
+          break;
         case 'confirm': {
           const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
             type: 'question', title: 'AXHub', message: String(request.data.message ?? '').slice(0, 4096),
@@ -102,6 +106,9 @@ function installIPC() {
         case 'remove-provider': store.removeProvider(request.data.id); value = state(); notify(); break;
         case 'save-model': store.saveModel(request.data); value = state(); notify(); break;
         case 'remove-model': store.removeModel(request.data.id); value = state(); notify(); break;
+        case 'save-image-generation': store.saveImageGeneration(request.data); value = state(); notify(); break;
+        case 'clear-image-generation': store.clearImageGeneration(); value = state(); notify(); break;
+        case 'save-background': store.saveBackground(request.data); value = state(); notify(); break;
         case 'select': store.select(request.data); value = state(); notify(); break;
         case 'register-draft': store.rememberDraft(request.data); value = null; break;
         case 'claim-draft': store.claimDraft(request.data); value = null; break;
@@ -150,6 +157,30 @@ function installIPC() {
         case 'directory': {
           const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), { properties: ['openDirectory'] });
           value = result.canceled ? null : result.filePaths[0]; break;
+        }
+        case 'choose-file': {
+          const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+            properties: ['openFile'],
+            filters: request.data.kind === 'background'
+              ? [{ name: 'Background media', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov'] }]
+              : [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+          });
+          value = result.canceled ? null : result.filePaths[0]; break;
+        }
+        case 'open-path': {
+          const target = String(request.data.path ?? '');
+          if (!path.isAbsolute(target)) throw new Error('Only absolute paths can be opened');
+          value = await shell.openPath(target);
+          if (value) throw new Error(value);
+          break;
+        }
+        case 'copy-image': {
+          const target = String(request.data.path ?? '');
+          if (!path.isAbsolute(target) || !fs.existsSync(target)) throw new Error('Image file is unavailable');
+          const image = nativeImage.createFromPath(target);
+          if (image.isEmpty()) throw new Error('Image file could not be decoded');
+          clipboard.writeImage(image);
+          value = { ok: true }; break;
         }
         default: throw new Error('Unknown AXHub operation');
       }

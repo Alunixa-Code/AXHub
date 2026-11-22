@@ -5,7 +5,7 @@ import { bindAfterHours } from './after-hours.js';
 
 const { useState, useEffect, useRef, useCallback } = React;
 const invoke = (action, data = {}) => window.axhubBridge.invoke(action, data);
-const categories = ['providers', 'models', 'instructions', 'accounts', 'runtime'];
+const categories = ['providers', 'models', 'imageGeneration', 'instructions', 'accounts', 'runtime'];
 const kernels = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['custom', 'Custom']];
 const protocols = [['responses', 'OpenAI Responses'], ['chat_completions', 'Chat Completions'], ['anthropic_messages', 'Anthropic Messages'], ['gemini_native', 'Gemini Native']];
 const oauthProviders = [['codex', 'providerCodex'], ['claude', 'providerClaude'], ['antigravity', 'providerAntigravity'], ['kimi', 'providerKimi'], ['kimi-ai', 'providerKimiAi'], ['xai', 'providerXai'], ['devin', 'providerDevin'], ['meta', 'providerMeta']];
@@ -41,6 +41,57 @@ function Field({ label, name, value, setValue, type = 'text', error, disabled = 
       'aria-invalid': Boolean(error), onChange: event => setValue(event.target.value),
     }),
   });
+}
+
+function ImageGeneration({ state, tr, run }) {
+  const source = state.image_generation ?? {};
+  const [draft, setDraft] = useState(() => ({
+    ...source,
+    aspect_ratios: (source.aspect_ratios ?? []).join(', '),
+    sizes: (source.sizes ?? []).join(', '),
+    extra_json: JSON.stringify(source.extra_json ?? {}, null, 2),
+    api_key: '',
+  }));
+  const [result, setResult] = useState('');
+  const set = (name, value) => setDraft(current => ({ ...current, [name]: value }));
+  async function save() {
+    let extra_json;
+    try { extra_json = JSON.parse(draft.extra_json || '{}'); } catch { setResult('Invalid JSON'); return; }
+    await run('save-image-generation', {
+      ...draft, aspect_ratios: draft.aspect_ratios.split(',').map(value => value.trim()).filter(Boolean),
+      sizes: draft.sizes.split(',').map(value => value.trim()).filter(Boolean), extra_json,
+      count: Number(draft.count || 1),
+    });
+    setResult(tr('saved'));
+  }
+  return h(Group, null,
+    h(Group.Header, { title: tr('imageGeneration'), subtitle: tr('imageGenerationSub') }),
+    h(Block, null,
+      h(Row, { label: tr('imageEnabled'), control: accessibility => h(Switch, { ...accessibility, checked: Boolean(draft.enabled), onChange: value => set('enabled', value) }) }),
+      h(Field, { label: tr('imageModelId'), name: 'image-model-id', value: draft.model_id, setValue: value => set('model_id', value) }),
+      h(Field, { label: tr('imageBaseUrl'), name: 'image-base-url', value: draft.base_url, setValue: value => set('base_url', value), placeholder: 'https://api.example.com/v1' }),
+      h(Row, { label: tr('imageProtocol'), control: choice([
+        ['openai_images', 'OpenAI Images'], ['gemini_images', 'Gemini Native'], ['gateway_images', 'Embedded gateway'],
+      ], draft.protocol, value => set('protocol', value)) }),
+      h(Field, { label: tr('imageApiKey'), name: 'image-api-key', type: 'password', value: draft.api_key, setValue: value => set('api_key', value), placeholder: draft.has_key ? tr('keySaved') : undefined }),
+    ),
+    h(Block, null,
+      h(Field, { label: tr('imageAspectRatios'), name: 'image-aspect-ratios', value: draft.aspect_ratios, setValue: value => set('aspect_ratios', value), placeholder: '1:1, 16:9, 9:16' }),
+      h(Field, { label: tr('imageSizes'), name: 'image-sizes', value: draft.sizes, setValue: value => set('sizes', value), placeholder: '1024x1024, 2K, 4K' }),
+      h(Row, { label: tr('imageQuality'), control: choice([['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], draft.quality, value => set('quality', value)) }),
+      h(Field, { label: tr('imageCount'), name: 'image-count', type: 'number', value: draft.count, setValue: value => set('count', value) }),
+      h(Row, { label: tr('imageReferences'), control: accessibility => h(Switch, { ...accessibility, checked: Boolean(draft.supports_reference_images), onChange: value => set('supports_reference_images', value) }) }),
+      h(Field, { label: tr('imageSaveDirectory'), name: 'image-save-directory', value: draft.save_directory, setValue: value => set('save_directory', value) }),
+      h(Field, { label: tr('imageExtraJson'), name: 'image-extra-json', type: 'textarea', value: draft.extra_json, setValue: value => set('extra_json', value) }),
+    ),
+    actions(
+      h(Button, { type: 'button', color: 'primary', size: 'toolbar', onClick: () => save().catch(error => setResult(error.message)) }, tr('imageSave')),
+      button(tr('imageTest'), async () => setResult((await invoke('test-image-generation', draft)).ok ? tr('imageConnected') : tr('imageConnected'))),
+      button(tr('imageChooseDirectory'), async () => { const value = await invoke('directory'); if (value) set('save_directory', value); }),
+      button(tr('imageClear'), () => run('clear-image-generation')),
+    ),
+    result ? note(result) : null,
+  );
 }
 
 function RecordForm({ item, kind, state, tr, run, done }) {
@@ -243,6 +294,7 @@ export function AxhubSettings() {
     error ? h('div', { key: 'error' }, note(error, true)) : null,
     h('div', { key: page, 'aria-busy': pending }, state == null ? note(tr('starting')) :
       page === 'providers' || page === 'models' ? h(Records, { kind: page, state, tr, run, navigate: setPage }) :
+      page === 'imageGeneration' ? h(ImageGeneration, { state, tr, run }) :
         page === 'instructions' ? h(Instructions, { tr, run }) : page === 'accounts' ? h(Accounts, { state, tr, run }) : h(Runtime, { state, tr, run })),
     h('span', { key: 'version', ref: version, className: 'text-xs text-secondary' }, `AXHub ${state?.version ?? ''}`),
   ] });

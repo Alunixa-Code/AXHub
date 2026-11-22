@@ -136,6 +136,50 @@ pub struct HubConfig {
     pub models: Vec<Model>,
     pub default_model: String,
     pub sessions: BTreeMap<String, Selection>,
+    pub image_generation: Option<ImageGenerationConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageGenerationConfig {
+    pub enabled: bool,
+    pub model_id: String,
+    pub base_url: String,
+    pub protocol: String,
+    pub api_key: String,
+    pub aspect_ratios: Vec<String>,
+    pub sizes: Vec<String>,
+    pub quality: String,
+    pub count: u32,
+    pub supports_reference_images: bool,
+    pub save_directory: String,
+    pub extra_json: serde_json::Value,
+}
+
+impl Default for ImageGenerationConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            model_id: String::new(),
+            base_url: String::new(),
+            protocol: "openai_images".to_owned(),
+            api_key: String::new(),
+            aspect_ratios: vec![
+                "1:1".to_owned(),
+                "16:9".to_owned(),
+                "9:16".to_owned(),
+                "4:3".to_owned(),
+                "3:4".to_owned(),
+                "21:9".to_owned(),
+            ],
+            sizes: vec!["1024x1024".to_owned(), "2K".to_owned(), "4K".to_owned()],
+            quality: "auto".to_owned(),
+            count: 1,
+            supports_reference_images: false,
+            save_directory: String::new(),
+            extra_json: serde_json::json!({}),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -152,6 +196,8 @@ pub struct Route {
     pub api_key: String,
     #[serde(default)]
     pub instructions: String,
+    #[serde(default)]
+    pub image_generation: ImageGenerationConfig,
 }
 
 pub fn home() -> PathBuf {
@@ -232,6 +278,7 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
         model,
         api_key,
         instructions,
+        image_generation: config.image_generation.clone().unwrap_or_default(),
     })
 }
 
@@ -280,6 +327,42 @@ pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
     let text = std::fs::read_to_string(config_path()).context("AXHub configuration not found")?;
     let config: ConfigFile = toml::from_str(&text).context("Invalid axhub.config.toml")?;
     select(&config.axhub, thread, requested_model)
+}
+
+pub async fn image_generation() -> Result<ImageGenerationConfig> {
+    let environment_route = || -> Result<(String, String)> {
+        let endpoint = std::env::var("AXHUB_CONTROL_URL")
+            .ok()
+            .context("Missing control endpoint")?;
+        let token = std::env::var("AXHUB_CONTROL_TOKEN")
+            .ok()
+            .context("Missing control token")?;
+        validate_control_endpoint(&endpoint)?;
+        Ok((endpoint, token))
+    };
+    if let Some((url, token)) = CONTROL_ROUTE
+        .get()
+        .map(|(url, token)| (url.clone(), token.clone()))
+        .or_else(|| environment_route().ok())
+    {
+        let response = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?
+            .get(format!("{}/imagegen", url.trim_end_matches('/')))
+            .bearer_auth(token)
+            .send()
+            .await?;
+        return response
+            .error_for_status()?
+            .json::<ImageGenerationConfig>()
+            .await
+            .context("Invalid image generation configuration");
+    }
+    let text = std::fs::read_to_string(config_path()).context("AXHub configuration not found")?;
+    let config: ConfigFile = toml::from_str(&text).context("Invalid axhub.config.toml")?;
+    Ok(config.axhub.image_generation.unwrap_or_default())
 }
 
 pub fn validate_endpoint(base: &str) -> Result<()> {

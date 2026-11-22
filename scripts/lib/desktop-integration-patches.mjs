@@ -81,6 +81,15 @@ export function patchSettingsNavigation(source) {
     'slugs:`general-settings.axhub.notifications.import.');
 }
 
+export function patchAppearanceSettings(source) {
+  source = replace(source,
+    'import{n as u,o as d}from"./general-settings-c429ae79df7c.js";',
+    'import{n as u,o as d}from"./general-settings-c429ae79df7c.js";import{BackgroundSettings as AxhubBackgroundSettings}from"./axhub-appearance.js";');
+  return replace(source,
+    'children:(0,h.jsx)(u,{defaultAdvancedExpanded:a},r)',
+    'children:(0,h.jsxs)(`div`,{children:[(0,h.jsx)(u,{defaultAdvancedExpanded:a},r),(0,h.jsx)(AxhubBackgroundSettings,{})]})');
+}
+
 export function patchEffortPicker(source) {
   source = replace(source, 'function tU(e){let t=',
     'function tU(e){if(globalThis.axhubBridge&&!(typeof e.displayName===`string`&&e.displayName.trim()))e={...e,displayName:e.model||e.slug||``};let t=');

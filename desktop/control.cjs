@@ -17,9 +17,11 @@ async function startControl(store) {
     }
     let url;
     try { url = new URL(request.url, 'http://127.0.0.1'); } catch { response.writeHead(400); response.end('{"error":"invalid_request"}'); return; }
-    if (url.pathname !== '/runtime') { response.writeHead(404); response.end('{"error":"not_found"}'); return; }
+    if (url.pathname !== '/runtime' && url.pathname !== '/imagegen') { response.writeHead(404); response.end('{"error":"not_found"}'); return; }
     try {
-      const result = store.runtime(url.searchParams.get('thread') ?? '', url.searchParams.get('model') ?? '');
+      const result = url.pathname === '/imagegen'
+        ? store.imageGenerationRuntime()
+        : store.runtime(url.searchParams.get('thread') ?? '', url.searchParams.get('model') ?? '');
       response.end(JSON.stringify(result));
     } catch {
       response.writeHead(409); response.end('{"error":"model_not_configured"}');

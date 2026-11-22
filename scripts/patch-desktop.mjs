@@ -9,7 +9,7 @@ import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './li
 import { patchNativeModels, patchBrandStrings } from './lib/desktop-ui-patches.mjs';
 import {
   patchNativeEdit, patchSettingsRegistry, patchLocalSettings, patchSettingsNavigation,
-  patchEffortPicker, patchWindowsPipe, patchWindowsTray, patchWindowsDatabase,
+  patchAppearanceSettings, patchEffortPicker, patchWindowsPipe, patchWindowsTray, patchWindowsDatabase,
   patchLocalPlugins, patchLocalPluginSwitch, patchLocalFeatureSwitches,
   patchEffortLocale,
   patchNativeDraftBindings,
@@ -167,6 +167,7 @@ for (const [directory, prefix, id, transform] of [
   [assets, 'app-shared-', 'native-edit-resend', source => patchNativeDraftBindings(patchNativeEdit(source))],
   [assets, 'use-visible-settings-sections-', 'local-settings-capabilities', patchLocalSettings],
   [assets, 'settings-page-', 'native-settings-navigation', patchSettingsNavigation],
+  [assets, 'appearance-settings-', 'native-appearance-background', patchAppearanceSettings],
   [assets, 'app-primary-', 'native-effort-picker', patchEffortPicker],
   [assets, 'plugins-settings-5b', 'native-local-plugin-management', patchLocalPlugins],
   [assets, 'plugins-settings-row-', 'native-local-plugin-switch', patchLocalPluginSwitch],
@@ -217,7 +218,7 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
 }
 for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(assets,entry.name));
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
-for(const file of ['bootstrap.cjs','diff-benchmark.cjs','control.cjs','encryption.cjs','services.cjs','store.cjs','projects.cjs','provider-client.cjs','windows-integration.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+for(const file of ['bootstrap.cjs','diff-benchmark.cjs','control.cjs','encryption.cjs','services.cjs','store.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
 fs.cpSync(path.join(root,'desktop/assets'),path.join(unpacked,'desktop/assets'),{recursive:true});
 // Keep the application dependencies separate from upstream node_modules.
 fs.cpSync(path.join(root,'node_modules/smol-toml'),path.join(unpacked,'desktop/node_modules/smol-toml'),{recursive:true});
