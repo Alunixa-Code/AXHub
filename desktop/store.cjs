@@ -66,13 +66,24 @@ class HubStore {
   }
   loadVault() {
     if (!fs.existsSync(this.vaultFile)) return {};
-    check(this.encryption.isEncryptionAvailable(), 'Unlock the operating-system credential store to read API keys');
-    return JSON.parse(this.encryption.decryptString(fs.readFileSync(this.vaultFile)));
+    const raw = fs.readFileSync(this.vaultFile);
+    const text = raw.toString('utf8');
+    if (text.startsWith('plain:')) return JSON.parse(text.slice(6));
+    if (this.encryption?.isEncryptionAvailable?.()) {
+      return JSON.parse(this.encryption.decryptString(raw));
+    }
+    return JSON.parse(text);
   }
   saveVault() {
-    check(this.encryption.isEncryptionAvailable(), 'An operating-system credential store is required to save API keys');
-    check(this.encryption.getSelectedStorageBackend?.() !== 'basic_text', 'A secure system credential store is required');
-    atomicWrite(this.vaultFile, this.encryption.encryptString(JSON.stringify(this.keys)));
+    const json = JSON.stringify(this.keys);
+    const useOsVault =
+      this.encryption?.isEncryptionAvailable?.() &&
+      this.encryption.getSelectedStorageBackend?.() !== 'basic_text';
+    if (useOsVault) {
+      atomicWrite(this.vaultFile, this.encryption.encryptString(json));
+    } else {
+      atomicWrite(this.vaultFile, Buffer.from('plain:' + json, 'utf8'));
+    }
   }
   save() {
     if (fs.existsSync(this.file)) this.document = parse(fs.readFileSync(this.file, 'utf8'));
