@@ -26,8 +26,8 @@ Base URL 是服务商 API 根路径，例如包含 `/v1` 的地址；Gemini 的�
 - 静态、带锚点校验的前端补丁；独立应用标识与用户数据目录；保留其他 Electron Fuse 状态，仅关闭 ASAR 完整性校验；禁用上游更新入口并阻断已识别的遥测端点喵~
 - 独立 diff 页面接入宿主原生虚拟滚动，大型视图采用轻量文本高亮、受限预渲染及与代码字体匹配的行高，保留并排/统一布局和原生行选择喵~
 - 内置 CLIProxyAPI OAuth 账号池面板，支持 Codex、Claude、Google Antigravity、Kimi、xAI、Devin、Meta 登录，以及账号刷新、启停、删除、加权/轮询策略和八种界面语言喵~
-- 一键把内置网关添加为 Responses 模型服务商，API 密钥由操作系统凭据库管理；更改回环端口会同步更新该服务商地址喵~
-- 网关管理密钥保存在操作系统凭据库；OAuth 管理调用仅发送到网关 loopback API；Codex/Claude 浏览器回调侦听仅绑定 `127.0.0.1` 喵~
+- 一键把内置网关添加为 Responses 模型服务商，API 密钥加密保存在本机；更改回环端口会同步更新该服务商地址喵~
+- 网关管理密钥使用系统凭据库或本机 AES-GCM 存储；OAuth 管理调用仅发送到网关 loopback API；Codex/Claude 浏览器回调侦听仅绑定 `127.0.0.1` 喵~
 
 Claude-compatible 是独立兼容实现，不是 Anthropic 官方 Claude Code 发行版，也没有复制其非公开源码或完整工具目录喵~
 
