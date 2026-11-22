@@ -130,6 +130,7 @@ function createNativeFlow(rpc, conversation, model, toasts) {
 function browserMessageModule(source) {
   const editor = functionSource(source, 'bt');
   const message = functionSource(source, 'Ft');
+  // Keep native render/submit callbacks; isolate the desktop host and editor transport.
   return `import{ggn as react,pnn as initReact,npn as jsx,hgn as compiler,wD as NativeButton,ED as initButton}from'./app-shared-40678a67f0e3.js';
 export function createMessageFixture(scope, formatter) {
   initReact();initButton();
@@ -340,6 +341,7 @@ client().createRoot(document.getElementById('fixture')).render(React.createEleme
   await page.screenshot({ path: path.join(evidence, 'native-edited-message.png') });
   fs.writeFileSync(path.join(evidence, 'verification.json'), JSON.stringify({
     archive, binary, toastKey: 'localConversation.editLastMessageFailed',
+    fixtureBoundary: 'Original native render/submit callbacks and real RPCs; isolated desktop host services and contenteditable transport',
     chain: ['native Ft edit button', 'native bt editor and Send', 'Qt', 'aCi', 'editLastUserTurn', 'xin', 'thread/revert', 'turn/start'],
     cases, toasts, model: 'deepseek-v4.1-flash',
   }, null, 2) + '\n');
