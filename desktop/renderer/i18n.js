@@ -401,3 +401,14 @@ export function localeFor(value='en') {
   const base=locale.split('-')[0];return dictionaries[base]?base:'en';
 }
 export function translator(locale) {const dictionary=dictionaries[localeFor(locale)];return key=>dictionary[key]??en[key]??key;}
+const cloudNotices = {
+  en: 'OpenAI cloud connections require an OpenAI account. Local plugins, skills and MCP servers are available in their tabs.',
+  'zh-CN': 'OpenAI 云端连接器需要 OpenAI 账户。可在对应标签页管理本地插件、技能与 MCP 服务。',
+  'zh-TW': 'OpenAI 雲端連接器需要 OpenAI 帳戶。可在對應分頁管理本機外掛、技能與 MCP 服務。',
+  ja: 'OpenAI のクラウド接続には OpenAI アカウントが必要です。ローカルのプラグイン、スキル、MCP は各タブで管理できます。',
+  ko: 'OpenAI 클라우드 연결에는 OpenAI 계정이 필요합니다. 로컬 플러그인, 스킬 및 MCP 서버는 해당 탭에서 관리할 수 있습니다.',
+  es: 'Las conexiones en la nube de OpenAI requieren una cuenta de OpenAI. Los plugins, habilidades y servidores MCP locales están disponibles en sus pestañas.',
+  fr: 'Les connexions cloud OpenAI nécessitent un compte OpenAI. Les plugins, compétences et serveurs MCP locaux restent disponibles dans leurs onglets.',
+  de: 'OpenAI-Cloud-Verbindungen erfordern ein OpenAI-Konto. Lokale Plugins, Skills und MCP-Server sind in den jeweiligen Tabs verfügbar.',
+};
+for (const [locale, message] of Object.entries(cloudNotices)) dictionaries[locale].cloudUnavailable = message;

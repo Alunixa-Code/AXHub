@@ -28,7 +28,7 @@ const scenes = {
 
 export function bindAfterHours(mark, parent) {
   let taps = [];
-  mark.addEventListener('click', () => {
+  const onClick = () => {
     const now = performance.now();
     taps = [...taps.filter(t => now - t < 2100), now];
     if (taps.length !== 7 || parent.querySelector('.axhub-after-hours')) return;
@@ -57,5 +57,10 @@ export function bindAfterHours(mark, parent) {
     parent.append(pane);
     draw('quay');
     pane.showModal();
-  });
+  };
+  mark.addEventListener('click', onClick);
+  return () => {
+    mark.removeEventListener('click', onClick);
+    parent.querySelector('.axhub-after-hours')?.remove();
+  };
 }

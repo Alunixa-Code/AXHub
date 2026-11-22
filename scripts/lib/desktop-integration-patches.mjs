@@ -1,0 +1,136 @@
+import { parseExpressionAt } from 'acorn';
+import { reasoningLabels } from '../../desktop/renderer/effort-labels.js';
+import { localeFor } from '../../desktop/renderer/i18n.js';
+
+function replace(source, from, to) {
+  if (source.includes(to)) return source;
+  if (source.split(from).length !== 2) throw new Error(`Native integration anchor changed: ${from.slice(0, 100)}`);
+  return source.replace(from, to);
+}
+
+export function patchNativeEdit(source) {
+  const start = source.indexOf('async function xin(');
+  if (start < 0) throw new Error('Native edit handler is missing');
+  const node = parseExpressionAt(source, start, { ecmaVersion: 'latest', sourceType: 'module' });
+  let handler = source.slice(node.start, node.end);
+  handler = replace(handler,
+    'd=c.historyMode===`paginated`&&CM(e.requestClient.getAppServerVersion(),`threadRevert`)',
+    'd=Boolean(globalThis.axhubBridge)&&e.hostId===`local`||c.historyMode===`paginated`&&CM(e.requestClient.getAppServerVersion(),`threadRevert`)',
+  );
+  handler = replace(handler,
+    'o.turnId==null||p===-1||m.slice(1).some(({params:e})=>e.input.length>0)',
+    'o.turnId==null||p===-1||!(globalThis.axhubBridge&&e.hostId===`local`)&&m.slice(1).some(({params:e})=>e.input.length>0)',
+  );
+  handler = replace(handler,
+    'if(m.some(({status:e})=>e===`inProgress`))throw Error(`Cannot edit a message while a turn is in progress.`);',
+    'if(m.some(({status:e})=>e===`inProgress`)){if(globalThis.axhubBridge&&e.hostId===`local`)await e.interruptConversation(t);else throw Error(`Cannot edit a message while a turn is in progress.`);}',
+  );
+  handler = replace(handler, 'u=l===-1?o.params.input:o.params.input.map',
+    'u=l===-1?[...o.params.input,{type:`text`,text:n.message,text_elements:[]}]:o.params.input.map');
+  return source.slice(0, node.start) + handler + source.slice(node.end);
+}
+
+export function patchNativeDraftBindings(source) {
+  source = replace(source,
+    'async sendRequest(e,t,n){if(this.dispatchMessage==null)throw Error(`AppServerRequestClient is missing a message dispatcher`);return e===`config/read`?this.sendConfigReadRequest(t,n):this.enqueueRequest(e,t,e===`plugin/list`&&n?.timeoutMs==null?{...n,timeoutMs:Afn}:n)}',
+    'async sendRequest(e,t,n){if(this.dispatchMessage==null)throw Error(`AppServerRequestClient is missing a message dispatcher`);if(globalThis.axhubBridge&&this.hostId===`local`&&e===`turn/start`)await globalThis.axhubBridge.invoke(`claim-draft`,{thread_id:t.threadId,model_id:t.model??t.collaborationMode?.settings?.model});let r=await(e===`config/read`?this.sendConfigReadRequest(t,n):this.enqueueRequest(e,t,e===`plugin/list`&&n?.timeoutMs==null?{...n,timeoutMs:Afn}:n));if(globalThis.axhubBridge&&this.hostId===`local`&&e===`thread/start`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:r.thread.id});return r}',
+  );
+  return replace(source,
+    'return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)',
+    'if(globalThis.axhubBridge&&this.hostId===`local`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:a.thread.id});return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)');
+}
+
+export function patchSettingsRegistry(source) {
+  source = replace(source, 'cMa=`general-settings.notifications.', 'cMa=`general-settings.axhub.notifications.');
+  source = replace(source, 'fMa=[{slug:`general-settings`}', 'fMa=[{slug:`axhub`},{slug:`general-settings`}');
+  source = replace(source, 'fBa={billing:gz(ECi),',
+    'fBa={axhub:gz(async()=>(await import(`./axhub-settings.js`)).AxhubSettings),billing:gz(ECi),');
+  source = replace(source, 'function M6(e,t=!1,n=!1){',
+    'function M6(e,t=!1,n=!1){if(e===`axhub`)return{id:`settings.section.axhub`,defaultMessage:`AXHub`};');
+  source = replace(source, 'case`general-settings`:{let e;return t[17]',
+    'case`axhub`:return `AXHub`;case`general-settings`:{let e;return t[17]');
+  source = replace(source, 'function Csi(e,{removeXHigh:t=!1,sliderModelsConfig:n,stripGptPrefix:r=!0}={}){',
+    'function Csi(e,{removeXHigh:t=!1,sliderModelsConfig:n,stripGptPrefix:r=!0}={}){if(globalThis.axhubBridge)return Asi(Esi(e,{stripGptPrefix:r}),e,r);');
+  return source;
+}
+
+export const localSettings = [
+  'axhub', 'general-settings', 'notifications', 'import', 'appearance', 'agent', 'personalization',
+  'keyboard-shortcuts', 'git-settings', 'hooks-settings', 'mcp-settings', 'plugins-settings',
+  'skills-settings', 'file-type-handlers', 'local-environments', 'worktrees', 'connections',
+  'computer-use', 'browser-use', 'chronicle', 'appshots', 'voice', 'debug', 'archived-chats',
+  'data-controls',
+];
+
+export function patchLocalSettings(source) {
+  source = replace(source, 'function la(e,t){return ',
+    'function la(e,t){if(e===`axhub`)return ua[`mcp-settings`];return ');
+  source = replace(source, 'Dt=kr.map(e=>{let t=',
+    `Dt=kr.map(e=>{if(globalThis.axhubBridge&&a&&${JSON.stringify(localSettings)}.includes(e.slug))return{section:e,visible:!0,pending:!1,error:!1};let t=`);
+  source = replace(source, '!(e.slug===`mcp-settings`&&ce)',
+    '!(e.slug===`mcp-settings`&&ce&&!globalThis.axhubBridge)');
+  return source;
+}
+
+export function patchSettingsNavigation(source) {
+  return replace(source, 'slugs:`general-settings.notifications.import.',
+    'slugs:`general-settings.axhub.notifications.import.');
+}
+
+export function patchEffortPicker(source) {
+  source = replace(source, '(jt===`model`||ue?.isModelLocked===!0)&&(Mt=Ct.filter',
+    '(globalThis.axhubBridge||jt===`model`||ue?.isModelLocked===!0)&&(Mt=Ct.filter');
+  const descriptor = '{id:`composer.modelPicker.selectEffort.label`,defaultMessage:`Select effort`,description:`Placeholder shown in the Codex model picker trigger while adjusting the reasoning effort of an explicitly selected model.`}';
+  source = replace(source, `(0,hW.jsx)(q,${descriptor})`, '(0,hW.jsx)(q,{...IH[wt]})');
+  source = replace(source, `j.formatMessage(${descriptor})`, 'j.formatMessage(IH[Ze.reasoningEffort])');
+  return source;
+}
+
+export function patchEffortLocale(source, locale) {
+  const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'ultra'];
+  const labels = reasoningLabels[localeFor(locale)];
+  for (const [index, effort] of efforts.entries()) {
+    const key = `composer.mode.local.reasoning.${effort}.label${effort === 'low' ? '.v2' : ''}`;
+    const pattern = new RegExp(`"${key.replaceAll('.', '\\.')}":\`[^\`]*\``);
+    source = source.replace(pattern, `"${key}":${JSON.stringify(labels[index])}`);
+  }
+  return source;
+}
+
+export function patchWindowsPipe(source) {
+  return replace(source, 'return c.join(`\\\\\\\\.\\\\pipe`,`codex-ipc`)',
+    'return c.join(`\\\\\\\\.\\\\pipe`,process.env.AXHUB_IPC_NAMESPACE||`axhub-desktop-ipc`)');
+}
+
+export function patchWindowsDatabase(source) {
+  return replace(source, 'function sc(){let e=process.env.BUILD_FLAVOR;',
+    'function sc(){if(process.platform===`win32`&&process.env.AXHUB_MODE)return `axhub-desktop.db`;let e=process.env.BUILD_FLAVOR;');
+}
+
+export function patchWindowsTray(source) {
+  // AXHub owns a persistent Windows tray even when upstream account gates disable it.
+  return replace(source, 'async function P$e(e){return ',
+    'async function P$e(e){if(process.platform===`win32`&&process.env.AXHUB_MODE)return null;return ');
+}
+
+export function patchLocalPlugins(source) {
+  source = replace(source, 'let B=Zt(ae),V=Wt(Ei,z)',
+    'let B=Zt(ae)||Boolean(globalThis.axhubBridge)&&z===`local`,V=Wt(Ei,z)||Boolean(globalThis.axhubBridge)&&z===`local`');
+  source = replace(source, 'c=Wt(Ei,Gt),[l,u]=',
+    'c=Wt(Ei,Gt)||Boolean(globalThis.axhubBridge)&&a===`local`,[l,u]=');
+  source = replace(source, 'U=y(`1269116100`),yt=',
+    'U=y(`1269116100`)&&!(globalThis.axhubBridge&&z===`local`),yt=');
+  source = replace(source, '):nn==null?(0,$.jsx)(Ma,',
+    '):globalThis.axhubBridge&&z===`local`?(0,$.jsx)(`p`,{className:`text-sm text-secondary`,role:`status`,children:globalThis.__axhubCloudUnavailable?.()??`OpenAI cloud connections require an OpenAI account. Local plugins, skills and MCP servers are available in their tabs.`}):nn==null?(0,$.jsx)(Ma,');
+  return source;
+}
+
+export function patchLocalPluginSwitch(source) {
+  return replace(source, 'if(!o?.some(b))return null;',
+    'if(!o?.some(b)&&!(globalThis.axhubBridge&&i===`local`))return null;');
+}
+
+export function patchLocalFeatureSwitches(source) {
+  return replace(source, 'function i(e){return e.stage===`beta`',
+    'function i(e){if(globalThis.axhubBridge&&[`memories`,`multi_agent`,`plugins`,`plugin`,`workspace_dependencies`,`chronicle`].includes(e.name))return e.stage!==`removed`&&e.stage!==`deprecated`;return e.stage===`beta`');
+}

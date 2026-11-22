@@ -2,6 +2,17 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dictionaries, localeFor } from '../desktop/renderer/i18n.js';
 import { activeLocalThread } from '../desktop/renderer/thread-route.js';
+import { reasoningLabels } from '../desktop/renderer/effort-labels.js';
+import { patchEffortLocale } from '../scripts/lib/desktop-integration-patches.mjs';
+
+test('native effort labels cover all seven slider stops in every supported language',()=>{
+  for(const locale of Object.keys(dictionaries)){
+    assert.equal(reasoningLabels[locale].length,7);
+    assert.equal(new Set(reasoningLabels[locale]).size,7);
+    const source='"composer.mode.local.reasoning.ultra.label":`Ultra`';
+    assert(patchEffortLocale(source,locale).includes(JSON.stringify(reasoningLabels[locale][6])));
+  }
+});
 
 test('every supported locale contains all AXHub UI translation keys',()=>{
   assert.equal(Object.keys(dictionaries).length,8);

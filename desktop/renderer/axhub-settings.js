@@ -1,0 +1,249 @@
+import { React, h, Section, Group, Block, Row, Button, Input, Textarea, Select, Switch } from './axhub-native-ui.js';
+import { localeFor, translator } from './i18n.js';
+import { normalizeBaseUrl, providerErrors, modelErrors, recommendRoute, modelId } from './form-logic.js';
+import { bindAfterHours } from './after-hours.js';
+
+const { useState, useEffect, useRef, useCallback } = React;
+const invoke = (action, data = {}) => window.axhubBridge.invoke(action, data);
+const categories = ['providers', 'models', 'instructions', 'accounts', 'runtime'];
+const kernels = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['custom', 'Custom']];
+const protocols = [['responses', 'OpenAI Responses'], ['chat_completions', 'Chat Completions'], ['anthropic_messages', 'Anthropic Messages'], ['gemini_native', 'Gemini Native']];
+const oauthProviders = [['codex', 'providerCodex'], ['claude', 'providerClaude'], ['antigravity', 'providerAntigravity'], ['kimi', 'providerKimi'], ['kimi-ai', 'providerKimiAi'], ['xai', 'providerXai'], ['devin', 'providerDevin'], ['meta', 'providerMeta']];
+const actions = (...children) => h('div', { className: 'flex flex-wrap items-center gap-2' }, ...children);
+const button = (label, onClick, props = {}) => h(Button, { type: 'button', color: 'secondary', size: 'toolbar', onClick: () => Promise.resolve().then(onClick).catch(() => {}), ...props }, label);
+const choice = (options, value, onChange, disabled = false) => h(Select, {
+  options: options.map(([value, label]) => ({ value, label })), value, disabled,
+  onChange: value => Promise.resolve().then(() => onChange(value)).catch(() => {}),
+  renderLabel: selected => options.find(([value]) => value === selected)?.[1] ?? selected,
+});
+const note = (message, error = false) => h('p', {
+  className: `text-sm ${error ? 'text-danger' : 'text-secondary'} whitespace-pre-wrap break-words`,
+  role: error ? 'alert' : 'status',
+}, message);
+
+function useLocale() {
+  const read = () => localeFor(document.documentElement.lang || navigator.language);
+  const [locale, setLocale] = useState(read);
+  useEffect(() => {
+    const observer = new MutationObserver(() => setLocale(read()));
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+    return () => observer.disconnect();
+  }, []);
+  return translator(locale);
+}
+
+function Field({ label, name, value, setValue, type = 'text', error, disabled = false, placeholder }) {
+  return h(Row, {
+    label, variant: type === 'textarea' ? 'stacked' : 'default', description: error || undefined, controlSizing: 'grow',
+    control: accessibility => h(type === 'textarea' ? Textarea : Input, {
+      ...accessibility, name, value: value ?? '', type: type === 'textarea' ? undefined : type,
+      variant: 'default', rows: type === 'textarea' ? 8 : undefined, disabled, placeholder,
+      'aria-invalid': Boolean(error), onChange: event => setValue(event.target.value),
+    }),
+  });
+}
+
+function RecordForm({ item, kind, state, tr, run, done }) {
+  const model = kind === 'models';
+  const [draft, setDraft] = useState(() => ({
+    ...(model ? { id: '', name: '', model: '', provider_id: '', kernel: 'codex', max_output_tokens: 8192 } :
+      { id: '', name: '', base_url: 'https://api.example.com/v1', protocol: 'responses' }),
+    ...item, api_key: '', headers: JSON.stringify(item?.headers ?? {}, null, 2),
+    default: Boolean(item && item.id === state.default_model) || !state.default_model,
+  }));
+  const [available, setAvailable] = useState([]), [selected, setSelected] = useState([]);
+  const [result, setResult] = useState(''), [pending, setPending] = useState(false);
+  const set = (name, value) => setDraft(current => ({ ...current, [name]: value }));
+  const errors = model ? modelErrors(draft, state.providers) : providerErrors(draft);
+  const provider = state.providers.find(provider => provider.id === draft.provider_id);
+  const field = (name, label, type = 'text', extra = {}) => h(Field, {
+    key: name, label: tr(label), name, type, value: draft[name], setValue: value => set(name, value),
+    error: errors[name] ? tr(errors[name]) : undefined, disabled: pending || name === 'id' && Boolean(item), ...extra,
+  });
+  async function probe(fetchModels) {
+    setPending(true);
+    try {
+      const data = model ? { id: draft.provider_id } : { ...draft, base_url: normalizeBaseUrl(draft.base_url, draft.protocol), headers: JSON.parse(draft.headers || '{}') };
+      const response = await invoke(fetchModels ? 'fetch-models' : 'test-provider', data);
+      setAvailable(response.models);
+      setResult(`${tr('connected')} · ${response.latency_ms} ms · ${response.models.length} ${tr('availableModels')}`);
+    } catch (error) { setResult(error.message); }
+    finally { setPending(false); }
+  }
+  async function save(event) {
+    event.preventDefault();
+    if (pending || Object.keys(errors).length) return;
+    setPending(true);
+    try {
+      if (model) {
+        if (recommendRoute(draft.model, provider).protocol !== provider.protocol &&
+          !await invoke('confirm', { message: tr('protocolMismatchConfirm'), confirm: tr('confirmAction'), cancel: tr('cancel') })) return;
+        for (const [index, upstream] of [...new Set([draft.model, ...selected])].entries()) await invoke('save-model', {
+          ...draft, model: upstream, id: index ? modelId(draft.provider_id, upstream) : draft.id,
+          name: index ? upstream : draft.name, default: index === 0 && draft.default,
+        });
+        await run('state');
+      } else await run('save-provider', { ...draft, base_url: normalizeBaseUrl(draft.base_url, draft.protocol), headers: JSON.parse(draft.headers || '{}') });
+      done();
+    } catch (error) { setResult(error.message); }
+    finally { setPending(false); }
+  }
+  return h('form', { onSubmit: save, className: 'flex flex-col gap-4' },
+    h(Block, null, field('id', 'id'), field('name', 'name'),
+      ...(model ? [
+        field('model', 'upstreamModel'),
+        h(Row, { key: 'provider', label: tr('provider'), control: choice([['', tr('chooseProvider')], ...state.providers.map(item => [item.id, item.name])], draft.provider_id, value => set('provider_id', value), pending) }),
+        h(Row, { key: 'kernel', label: tr('kernel'), control: choice(kernels, draft.kernel, value => set('kernel', value), pending) }),
+        field('thinking_budget', 'thinkingBudget', 'number'), field('max_output_tokens', 'outputTokens', 'number'),
+        ...(draft.kernel === 'custom' ? [field('custom_prompt', 'customPrompt', 'textarea')] : []),
+        h(Row, { key: 'default', label: tr('makeDefault'), control: accessibility => h(Switch, { ...accessibility, checked: draft.default, onChange: value => set('default', value), disabled: pending }) }),
+      ] : [
+        field('base_url', 'baseUrl'),
+        h(Row, { key: 'protocol', label: tr('protocol'), control: choice(protocols, draft.protocol, value => set('protocol', value), pending) }),
+        field('api_key', 'apiKey', 'password', { placeholder: item?.has_key ? tr('keySaved') : undefined }),
+        field('headers', 'headers', 'textarea'),
+      ])),
+    model && provider ? note(`${tr('protocol')}: ${provider.protocol} · ${tr('recommendedKernel')}: ${recommendRoute(draft.model, provider).kernel}`) : null,
+    result ? note(result) : null,
+    available.length ? h(Block, null, ...available.map(upstream => h(Row, {
+      key: upstream, label: upstream, control: button(model ? selected.includes(upstream) ? '✓' : tr('addModel') : tr('upstreamModel'), () => {
+        if (!model) { setResult(upstream); return; }
+        if (!draft.model) setDraft(current => ({ ...current, model: upstream, name: upstream, id: modelId(current.provider_id, upstream) }));
+        else setSelected(current => current.includes(upstream) ? current.filter(value => value !== upstream) : [...current, upstream]);
+      }, { disabled: pending }),
+    }))) : null,
+    actions(h(Button, { type: 'submit', color: 'primary', size: 'toolbar', disabled: pending || Object.keys(errors).length > 0 }, tr('save')),
+      button(tr('fetchModels'), () => probe(true), { disabled: pending || model && !provider }),
+      !model ? button(tr('testConnection'), () => probe(false), { disabled: pending }) : null,
+      button(tr('cancel'), done, { disabled: pending })),
+  );
+}
+
+function Records({ kind, state, tr, run, navigate }) {
+  const [editing, setEditing] = useState(null), model = kind === 'models', records = state[kind];
+  async function remove(item) {
+    if (await invoke('confirm', { message: `${tr('deleteConfirm')} ${item.name}`, confirm: tr('confirmAction'), cancel: tr('cancel') }))
+      await run(model ? 'remove-model' : 'remove-provider', { id: item.id });
+  }
+  return h(Group, null,
+    h(Group.Header, { title: tr(kind), subtitle: tr(model ? 'modelsSub' : 'providersSub'),
+      actions: button(tr(model ? 'addModel' : 'addProvider'), () => {
+        if (model && !state.providers.length) { navigate('providers'); return; }
+        setEditing({ item: null });
+      }) }),
+    state.credential_warning && !model ? note(state.credential_warning) : null,
+    editing ? h(RecordForm, { key: editing.item?.id ?? 'new', item: editing.item, kind, state, tr, run, done: () => setEditing(null) }) :
+      records.length ? h(Block, null, ...records.map(item => h(Row, {
+        key: item.id, label: item.name, description: model ?
+          `${item.model} · ${state.providers.find(provider => provider.id === item.provider_id)?.name ?? item.provider_id} · ${item.kernel}` :
+          `${item.protocol} · ${item.base_url}`,
+        control: actions(!model ? h('span', { className: 'text-xs text-secondary' }, tr(item.has_key ? 'keySaved' : 'noKey')) : null,
+          button(tr('edit'), () => setEditing({ item })), button(tr('remove'), () => remove(item))),
+      }))) : note(tr(model ? 'noModels' : 'noProviders')),
+  );
+}
+
+function Instructions({ tr, run }) {
+  const [scope, setScope] = useState('global'), [content, setContent] = useState(''), [saved, setSaved] = useState('');
+  useEffect(() => {
+    let current = true;
+    invoke('read-instructions', { scope }).then(value => { if (current) { setContent(value.content); setSaved(value.content); } }).catch(() => {});
+    return () => { current = false; };
+  }, [scope]);
+  async function changeScope(next) {
+    if (content !== saved && !await invoke('confirm', { message: tr('unsavedConfirm'), confirm: tr('confirmAction'), cancel: tr('cancel') })) return;
+    setScope(next);
+  }
+  return h(Group, null, h(Group.Header, { title: tr('instructions'), subtitle: tr('instructionsSub') }),
+    h(Block, null, h(Row, { label: tr('scope'), control: choice([['global', tr('global')], ...kernels], scope, changeScope) }),
+      h(Field, { label: tr('markdown'), name: 'instructions', value: content, setValue: setContent, type: 'textarea' })),
+    actions(button(tr('save'), async () => { await run('save-instructions', { scope, content }); setSaved(content); }),
+      button(tr('clearInstructions'), async () => {
+        if (await invoke('confirm', { message: tr('deleteConfirm'), confirm: tr('confirmAction'), cancel: tr('cancel') })) {
+          await run('save-instructions', { scope, content: '' }); setContent(''); setSaved('');
+        }
+      })), note(tr('nextTurn')));
+}
+
+function Accounts({ state, tr, run }) {
+  const [provider, setProvider] = useState('codex'), [pool, setPool] = useState({ files: [], pending: [], strategy: 'round-robin' });
+  const [error, setError] = useState(''), running = state.gateway?.state === 'running';
+  useEffect(() => {
+    if (!running) return;
+    let cancelled = false, timer;
+    async function load() {
+      try {
+        const [accounts, pending, strategy] = await Promise.all([invoke('proxy-accounts'), invoke('proxy-oauth-pending'), invoke('proxy-routing-strategy')]);
+        if (cancelled) return;
+        setPool({ files: accounts.files ?? [], pending, strategy: strategy.strategy ?? strategy });
+        for (const flow of pending) await invoke('proxy-oauth-status', { state: flow.state });
+        if (!cancelled && pending.length) timer = setTimeout(load, 1600);
+      } catch (error) { if (!cancelled) setError(error.message); }
+    }
+    load();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [running, state]);
+  return h(Group, null, h(Group.Header, { title: tr('accounts'), subtitle: tr('accountsSub') }),
+    !running ? actions(note(tr('oauthNotRunning')), button(tr('start'), () => run('start-proxy'))) :
+      h(React.Fragment, null,
+        h(Block, null, h(Row, { label: tr('oauthProvider'), control: choice(oauthProviders.map(([id, key]) => [id, tr(key)]), provider, setProvider) }),
+          h(Row, { label: tr('poolStrategy'), control: choice([['round-robin', tr('poolRoundRobin')], ['weighted-round-robin', tr('poolWeighted')], ['fill-first', tr('poolFillFirst')]], pool.strategy, strategy => run('proxy-routing-strategy-save', { strategy })) })),
+        actions(button(tr('addOAuthAccount'), () => run('proxy-oauth-start', { provider })), button(tr('oauthRefreshAll'), () => run('proxy-account-refresh-all')),
+          button(tr('connectGatewayProvider'), () => run('connect-gateway-provider'))),
+        ...pool.pending.map(flow => h(Block, { key: flow.state }, h(Row, { label: tr('oauthWaiting'), description: `${flow.provider}${flow.user_code ? ` · ${flow.user_code}` : ''}`,
+          control: button(tr('oauthCancel'), () => run('proxy-oauth-cancel', { state: flow.state })) }))),
+        pool.files.length ? h(Block, null, ...pool.files.map(account => h(Row, {
+          key: account.name, label: account.email || account.name, description: `${account.provider} · ${account.status ?? ''}`,
+          control: actions(
+            pool.strategy === 'weighted-round-robin' ? h(Input, { type: 'number', min: 1, max: 1000000, defaultValue: account.weight ?? 1, 'aria-label': tr('accountWeight'),
+              onBlur: event => { const weight = Number(event.target.value); if (Number.isInteger(weight) && weight >= 1 && weight <= 1000000 && weight !== account.weight) run('proxy-account-weight', { name: account.name, weight }).catch(() => {}); } }) : null,
+            button(tr('oauthRefresh'), () => run('proxy-account-refresh', { name: account.name })),
+            button(tr(account.disabled ? 'oauthEnable' : 'oauthDisable'), () => run('proxy-account-status', { name: account.name, disabled: !account.disabled })),
+            button(tr('oauthDelete'), async () => {
+              if (await invoke('confirm', { message: tr('oauthDeleteConfirm'), confirm: tr('confirmAction'), cancel: tr('cancel') }))
+                await run('proxy-account-delete', { name: account.name, auth_index: account.auth_index });
+            })),
+        }))) : note(tr('noOAuthAccounts'))), error ? note(error, true) : null);
+}
+
+function Runtime({ state, tr, run }) {
+  const [port, setPort] = useState(state.gateway?.port ?? state.proxy.port), [config, setConfig] = useState(null);
+  const status = state.gateway?.state ?? 'stopped', stopped = ['stopped', 'failed'].includes(status);
+  return h(Group, null, h(Group.Header, { title: tr('runtime'), subtitle: tr('runtimeSub') }),
+    h(Block, null, ...[['backend', state.backend?.path], ['sharedHistory', state.home], ['isolatedConfig', state.config_file], ['acceleration', state.gpu?.gpu_compositing], ['kernelTools', state.kernels.join(' · ')]]
+      .map(([key, value]) => h(Row, { key, label: tr(key), description: value, control: null }))),
+    h(Block, null, h(Row, { label: tr('gateway'), description: tr(status), control: button(tr(status === 'running' ? 'stop' : 'start'), () => run(status === 'running' ? 'stop-proxy' : 'start-proxy')) }),
+      h(Field, { label: tr('gatewayPort'), name: 'proxy-port', value: port, setValue: setPort, type: 'number', disabled: !stopped })),
+    actions(button(tr('save'), () => run('save-proxy-port', { port: Number(port) }), { disabled: !stopped }),
+      button(tr('proxyConfig'), async () => setConfig((await invoke('read-proxy-config')).content))),
+    config != null ? h(React.Fragment, null, h(Block, null, h(Field, { label: tr('proxyConfig'), name: 'proxy-config', value: config, setValue: setConfig, type: 'textarea' })),
+      button(tr('saveProxy'), async () => { await run('save-proxy-config', { content: config }); setConfig(null); }, { disabled: !stopped })) : null);
+}
+
+export function AxhubSettings() {
+  const tr = useLocale(), [page, setPage] = useState('providers'), [state, setState] = useState(null);
+  const [error, setError] = useState(''), [pending, setPending] = useState(false), alive = useRef(true), version = useRef(null);
+  const refresh = useCallback(async () => { const next = await invoke('state'); if (alive.current) setState(next); }, []);
+  useEffect(() => {
+    alive.current = true;
+    refresh().catch(error => setError(error.message));
+    const unsubscribe = window.axhubBridge.subscribe(() => refresh().catch(error => setError(error.message)));
+    return () => { alive.current = false; unsubscribe(); };
+  }, [refresh]);
+  useEffect(() => { if (version.current) return bindAfterHours(version.current, version.current.parentElement); }, [state?.version]);
+  async function run(action, data) {
+    setPending(true); setError('');
+    try { const result = await invoke(action, data); await refresh(); return result; }
+    catch (error) { if (alive.current) setError(error.message); throw error; }
+    finally { if (alive.current) setPending(false); }
+  }
+  return h(Section, { title: 'AXHub', subtitle: tr('runtimeSub'), 'data-axhub-settings': true, children: [
+    h('nav', { key: 'tabs', className: 'flex flex-wrap gap-2', 'aria-label': 'AXHub' }, ...categories.map(category =>
+      button(tr(category), () => setPage(category), { key: category, color: page === category ? 'primary' : 'secondary', 'aria-pressed': page === category }))),
+    error ? h('div', { key: 'error' }, note(error, true)) : null,
+    h('div', { key: page, 'aria-busy': pending }, state == null ? note(tr('starting')) :
+      page === 'providers' || page === 'models' ? h(Records, { kind: page, state, tr, run, navigate: setPage }) :
+        page === 'instructions' ? h(Instructions, { tr, run }) : page === 'accounts' ? h(Accounts, { state, tr, run }) : h(Runtime, { state, tr, run })),
+    h('span', { key: 'version', ref: version, className: 'text-xs text-secondary' }, `AXHub ${state?.version ?? ''}`),
+  ] });
+}

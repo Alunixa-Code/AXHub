@@ -12,5 +12,10 @@
       ipcRenderer.on('axhub:changed', listener);
       return () => ipcRenderer.removeListener('axhub:changed', listener);
     },
+    onOpenSettings: callback => {
+      const listener = () => callback();
+      ipcRenderer.on('axhub:open-settings', listener);
+      return () => ipcRenderer.removeListener('axhub:open-settings', listener);
+    },
   }));
 }

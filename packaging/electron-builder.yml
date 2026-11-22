@@ -8,6 +8,7 @@ artifactName: AXHub-${version}-${os}-${arch}.${ext}
 directories:
   output: .artifacts/releases
 win:
+  icon: desktop/assets/axhub.ico
   target:
     - nsis
     - portable

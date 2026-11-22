@@ -8,7 +8,9 @@ export function patchNativeModels(source) {
     source=source.replace(anchor,replacement);
   }
   const selection='C=async(e,t,n)=>{Sli(l,r,e);';
-  const selectionPatched='C=async(e,t,n)=>{if(h.hostId===`local`&&window.axhubBridge)await window.axhubBridge.invoke(`select`,{thread_id:r??``,model_id:e,kernel:null});Sli(l,r,e);';
+  const legacySelection='C=async(e,t,n)=>{if(h.hostId===`local`&&window.axhubBridge)await window.axhubBridge.invoke(`select`,{thread_id:r??``,model_id:e,kernel:null});Sli(l,r,e);';
+  const selectionPatched='C=async(e,t,n)=>{if(h.hostId===`local`&&window.axhubBridge&&e!==x.model)await window.axhubBridge.invoke(`select`,{thread_id:r??``,model_id:e,kernel:null});Sli(l,r,e);';
+  if(source.includes(legacySelection))source=source.replace(legacySelection,selectionPatched);
   if(!source.includes(selectionPatched)){
     if(source.split(selection).length!==2)throw new Error('Native model selection anchor changed');
     source=source.replace(selection,selectionPatched);

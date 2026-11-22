@@ -45,7 +45,9 @@ fn composer_effort_is_legal_for_every_chat_kernel() {
             let body = payload(NativeProtocol::ChatCompletions, kernel, "deepseek-reasoner", selected);
             assert_eq!(body["reasoning_effort"], expected);
             assert_eq!(body["model"], "deepseek-reasoner");
-            assert_eq!(body["messages"][0]["content"], "Edited message");
+            assert!(body["messages"].as_array().unwrap().iter().any(|message|
+                message["role"] == "user" && message["content"][0]["text"] == "Edited message"
+            ));
         }
         let body = payload(NativeProtocol::ChatCompletions, kernel, "deepseek-chat", "none");
         assert!(body.get("reasoning_effort").is_none());

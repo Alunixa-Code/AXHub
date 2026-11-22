@@ -63,6 +63,8 @@ class HubStore {
     this.data.providers ??= []; this.data.models ??= []; this.data.sessions ??= {};
     this.data.proxy ??= { enabled: false, port: 8317, strategy:'round-robin' };
     this.data.proxy.strategy ??= 'round-robin';
+    this.draftThreads = new Set();
+    for (const model of this.data.models) delete model.reasoning_effort;
     for (const provider of this.data.providers) provider.base_url = endpoint(provider.base_url, provider.protocol);
     this.keys = this.loadVault();
     this.catalogFile=path.join(home,'axhub.models.json');
@@ -163,8 +165,10 @@ class HubStore {
       model.visibility='list';
       model.priority=this.data.models.length-index;
       model.is_default=configured.id===(this.data.default_model||'axhub-setup');
-      if(configured.reasoning_effort)model.default_reasoning_level=configured.reasoning_effort;
-      model.supported_reasoning_levels=model.supported_reasoning_levels.filter(e=>e.effort!=='ultra');
+      model.default_reasoning_level='medium';
+      model.supported_reasoning_levels=['none','minimal','low','medium','high','xhigh','ultra']
+        .map(effort=>({effort,description:effort}));
+      model.supports_reasoning_effort_updates=true;
       return model;
     })};
     atomicWrite(this.catalogFile,JSON.stringify(catalog,null,2)+'\n');
@@ -235,7 +239,6 @@ class HubStore {
     check(model.name.length > 0, 'Enter the model display name');
     check(this.data.providers.some(p => p.id === model.provider_id), 'Choose a configured provider');
     check(KERNELS.includes(model.kernel), 'Unknown kernel');
-    if (input.reasoning_effort) model.reasoning_effort = text(input.reasoning_effort, 'reasoning effort', 32);
     if (input.thinking_budget !== '' && input.thinking_budget != null) {
       model.thinking_budget = Number(input.thinking_budget);
       check(Number.isInteger(model.thinking_budget) && model.thinking_budget >= 0 && model.thinking_budget <= 128000, 'Invalid thinking budget');
@@ -270,9 +273,23 @@ class HubStore {
     if (thread) this.data.sessions[thread] = { model_id: input.model_id, ...(input.kernel ? { kernel: input.kernel } : {}) };
     else {
       this.data.default_model = input.model_id;
-      if (input.kernel) this.data.models.find(model => model.id === input.model_id).kernel = input.kernel;
+      this.data.default_kernel = input.kernel ?? null;
     }
     this.save(); return this.state();
+  }
+  rememberDraft(input) {
+    const thread = text(input.thread_id, 'thread', 128);
+    check(/^[a-fA-F0-9-]{32,64}$/.test(thread), 'Invalid thread ID');
+    this.draftThreads.add(thread);
+  }
+  claimDraft(input) {
+    const thread = text(input.thread_id, 'thread', 128);
+    if (!this.draftThreads.has(thread)) return;
+    if (!this.data.sessions[thread] && this.data.default_kernel) {
+      const model = this.data.models.find(model => model.id === input.model_id || model.model === input.model_id);
+      this.select({ thread_id: thread, model_id: model?.id ?? this.data.default_model, kernel: this.data.default_kernel });
+    }
+    this.draftThreads.delete(thread);
   }
   instructions(scope, content) {
     check(INSTRUCTION_SCOPES.includes(scope), 'Unknown instruction scope');
@@ -290,7 +307,7 @@ class HubStore {
     check(model, 'Add a provider and model in AXHub settings');
     const provider = this.data.providers.find(p => p.id === model.provider_id);
     check(provider, 'The selected provider no longer exists');
-    const kernel = selection?.kernel || model.kernel;
+    const kernel = selection?.kernel || (!thread && this.data.default_kernel) || model.kernel;
     return { provider, model: { ...model, kernel }, api_key: this.keys[provider.id] ?? '', instructions: `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
   }
   proxyConfig(content) {

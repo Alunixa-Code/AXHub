@@ -10,6 +10,7 @@ const { EmbeddedGateway } = require('./services.cjs');
 const { selectEncryption } = require('./encryption.cjs');
 const { importProjects } = require('./projects.cjs');
 const { inspectProvider } = require('./provider-client.cjs');
+const { instanceNamespace, installWindowsTray } = require('./windows-integration.cjs');
 const childProcess = require('node:child_process');
 const productVersion = require('../package.json').version;
 
@@ -22,6 +23,8 @@ app.setName('AXHub');
 app.setPath('userData', runtimeHome);
 app.setPath('sessionData', path.join(runtimeHome, 'Chromium'));
 if (process.platform === 'win32') app.setAppUserModelId('org.axhub.desktop');
+process.env.AXHUB_IPC_NAMESPACE = instanceNamespace(runtimeHome);
+if (process.platform === 'win32' && !app.requestSingleInstanceLock({ product: 'AXHub' })) app.exit(0);
 for (const name of ['enable-gpu-rasterization', 'enable-zero-copy', 'ignore-gpu-blocklist']) app.commandLine.appendSwitch(name);
 app.commandLine.appendSwitch('disable-breakpad');
 app.commandLine.appendSwitch('disable-component-update');
@@ -35,7 +38,7 @@ process.env.OTEL_SDK_DISABLED = 'true';
 process.env.DO_NOT_TRACK = '1';
 // All environment changes above are confined to AXHub and its own descendants.
 
-let store, control, gateway, quitting = false;
+let store, control, gateway, windowsIntegration, quitting = false;
 const availableModels = {};
 const backends = new Set();
 const originalSpawn = childProcess.spawn;
@@ -100,6 +103,8 @@ function installIPC() {
         case 'save-model': store.saveModel(request.data); value = state(); notify(); break;
         case 'remove-model': store.removeModel(request.data.id); value = state(); notify(); break;
         case 'select': store.select(request.data); value = state(); notify(); break;
+        case 'register-draft': store.rememberDraft(request.data); value = null; break;
+        case 'claim-draft': store.claimDraft(request.data); value = null; break;
         case 'read-instructions': value = store.instructions(request.data.scope); break;
         case 'save-instructions': value = store.instructions(request.data.scope, request.data.content); notify(); break;
         case 'read-proxy-config': value = store.proxyConfig(); break;
@@ -176,6 +181,9 @@ async function start() {
   gateway = new EmbeddedGateway(store, bin, notify);
   control = await startControl(store);
   app.whenReady().then(disableTelemetryTraffic);
+  if (process.platform === 'win32') app.whenReady().then(() => {
+    windowsIntegration = installWindowsTray(electron, path.join(__dirname, 'assets', 'axhub.ico'), () => quitting);
+  }).catch(startupError);
   installIPC();
   app.on('before-quit', event => {
     if (quitting) return;
@@ -186,7 +194,9 @@ async function start() {
       if (child.stdin?.writable) child.stdin.end();
       await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 1800))]);
       if (child.exitCode === null) child.kill();
-    })).then(() => Promise.allSettled([gateway.stop(), control.close()])).finally(() => app.quit());
+    })).then(() => Promise.allSettled([gateway.stop(), control.close()])).finally(() => {
+      windowsIntegration?.dispose(); app.quit();
+    });
   });
   app.on('browser-window-created', (_event, window) => {
     window.on('page-title-updated', event => { event.preventDefault(); if (!window.isDestroyed()) window.setTitle('AXHub'); });
