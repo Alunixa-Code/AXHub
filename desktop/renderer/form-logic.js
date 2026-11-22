@@ -1,0 +1,44 @@
+export function normalizeBaseUrl(value, protocol = 'responses') {
+  const url = new URL(value.trim());
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) throw new Error('urlHttps');
+  if (url.username || url.password || url.search || url.hash) throw new Error('urlCredentials');
+  url.pathname = url.pathname.replace(/\/(?:chat\/completions|responses|messages|models)\/?$/, '').replace(/\/+$/, '');
+  if (!url.pathname || url.pathname === '/') url.pathname = protocol === 'gemini_native' ? '/v1beta' : '/v1';
+  return url.toString().replace(/\/+$/, '');
+}
+export function recommendRoute(model = '', provider = {}) {
+  const signature = `${model} ${provider.name ?? ''} ${provider.base_url ?? ''}`.toLowerCase();
+  if (/deepseek/.test(signature)) return { protocol: 'chat_completions', kernel: 'dsh' };
+  if (/claude|anthropic/.test(signature)) return { protocol: 'anthropic_messages', kernel: 'claude' };
+  if (/gemini|generativelanguage\.googleapis/.test(signature)) return { protocol: 'gemini_native', kernel: 'codex' };
+  return { protocol: provider.protocol ?? 'responses', kernel: 'codex' };
+}
+export function providerErrors(values) {
+  const errors = {};
+  if (!/^[a-zA-Z0-9_.-]{1,96}$/.test(values.id ?? '')) errors.id = 'invalidId';
+  if (!values.name?.trim()) errors.name = 'requiredField';
+  try { normalizeBaseUrl(values.base_url ?? '', values.protocol); } catch (error) { errors.base_url = ['urlHttps','urlCredentials'].includes(error.message) ? error.message : 'invalidUrl'; }
+  try {
+    const headers = JSON.parse(values.headers || '{}');
+    if (!headers || typeof headers !== 'object' || Array.isArray(headers)) throw new Error();
+    for (const [key, value] of Object.entries(headers)) if (!/^[a-zA-Z0-9-]+$/.test(key) || /^(authorization|x-api-key|x-goog-api-key|cookie|host)$/i.test(key) || typeof value !== 'string' || /[\r\n]/.test(value)) throw new Error();
+  } catch { errors.headers = 'invalidHeaders'; }
+  return errors;
+}
+export function modelErrors(values, providers) {
+  const errors = {};
+  if (!/^[a-zA-Z0-9_.-]{1,96}$/.test(values.id ?? '')) errors.id = 'invalidId';
+  if (!values.name?.trim()) errors.name = 'requiredField';
+  if (!values.model?.trim()) errors.model = 'requiredField';
+  if (!providers.some(p => p.id === values.provider_id)) errors.provider_id = 'chooseProvider';
+  const max = Number(values.max_output_tokens || 8192);
+  if (!Number.isInteger(max) || max < 256 || max > 256000) errors.max_output_tokens = 'invalidTokens';
+  if (values.thinking_budget !== '' && values.thinking_budget != null) {
+    const budget = Number(values.thinking_budget);
+    if (!Number.isInteger(budget) || budget < 0 || budget > 128000 || budget >= max) errors.thinking_budget = 'invalidBudget';
+  }
+  return errors;
+}
+export function modelId(provider, model) {
+  return `${provider}-${model}`.replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 96);
+}

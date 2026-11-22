@@ -112,6 +112,58 @@ patch('codex-home/src/instructions/mod.rs',s=>{
   return once(s,'"AGENTS.override.md"','"axhub.instructions.override.md"');
 });
 patch('config/src/config_toml.rs',s=>once(s,'pub struct ConfigToml {','pub struct ConfigToml {\n    /// AXHub model/provider/session bindings; provider secrets live in the desktop vault.\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub axhub: Option<JsonValue>,'));
+// Resume and edit/fork share this config manager. Historical provider names
+// belong to the original client; AXHub always resolves the actual route per turn.
+patch('app-server/src/config_manager.rs',s=>{
+  const anchor=`        let requested_provider = typesafe_overrides.model_provider.clone().or_else(|| {`;
+  s=once(s,anchor,`        if std::env::var_os("AXHUB_MODE").is_some() {
+            let mut request_overrides = request_overrides.unwrap_or_default();
+            request_overrides.remove("model_provider");
+            typesafe_overrides.model_provider = Some("axhub".to_string());
+            return self.load_for_cwd(Some(request_overrides), typesafe_overrides, cwd).await;
+        }
+${anchor}`);
+  const forCwd=`    ) -> std::io::Result<Config> {
+        self.load_with_cli_overrides(
+            &self.current_cli_overrides(),
+            request_overrides,
+            typesafe_overrides,
+            cwd,
+        )`;
+  return once(s,forCwd,`    ) -> std::io::Result<Config> {
+        let (request_overrides, typesafe_overrides) = if std::env::var_os("AXHUB_MODE").is_some() {
+            let mut request = request_overrides.unwrap_or_default();
+            request.remove("model_provider");
+            let mut typed = typesafe_overrides;
+            typed.model_provider = Some("axhub".to_string());
+            (Some(request), typed)
+        } else {
+            (request_overrides, typesafe_overrides)
+        };
+        self.load_with_cli_overrides(
+            &self.current_cli_overrides(),
+            request_overrides,
+            typesafe_overrides,
+            cwd,
+        )`);
+});
+patch('app-server/src/model_catalog.rs',s=>once(s,
+  '        if state.needs_reload {',
+  `        if state.needs_reload || std::env::var_os("AXHUB_MODE").is_some() {`,
+));
+patch('app-server/src/request_processors/catalog_processor.rs',s=>once(s,
+  `        let (config, models_manager) = match params.model_provider.as_deref() {`,
+  `        let requested_provider = if std::env::var_os("AXHUB_MODE").is_some() {
+            None
+        } else {
+            params.model_provider.as_deref()
+        };
+        let (config, models_manager) = match requested_provider {`,
+));
+patch('app-server/src/request_processors/thread_processor.rs',s=>once(s,
+  '        let model_provider_filter = match model_providers {\n',
+  '        let model_provider_filter = match model_providers {\n            None if std::env::var_os("AXHUB_MODE").is_some() => None,\n',
+));
 // Build the complete upstream CLI, including its native app-server subcommand.
 // Restore the previously generated standalone entry point, if present.
 writeChanged(path.join(base,'app-server/src/main.rs'),execFileSync('git',['-C',upstream,'show','HEAD:codex-rs/app-server/src/main.rs'],{encoding:'utf8'}));

@@ -17,13 +17,16 @@ function id(value) {
   check(/^[a-zA-Z0-9_.-]+$/.test(v), 'Use letters, numbers, underscores, dots or hyphens for IDs');
   return v;
 }
-function endpoint(value) {
+function endpoint(value, protocol = 'responses') {
   const base = text(value, 'base URL');
   const u = new URL(base);
   check(u.protocol === 'https:' || (u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname)), 'Use HTTPS or a loopback HTTP endpoint');
   check(!u.username && !u.password && !u.search && !u.hash, 'Base URL must not contain credentials, query parameters or fragments');
-  return base.replace(/\/+$/, '');
+  u.pathname = u.pathname.replace(/\/(?:chat\/completions|responses|messages|models)\/?$/, '').replace(/\/+$/, '');
+  if (!u.pathname || u.pathname === '/') u.pathname = protocol === 'gemini_native' ? '/v1beta' : '/v1';
+  return u.toString().replace(/\/+$/, '');
 }
+const LOCAL_VAULT = Buffer.from('AXHUB-LOCAL-V1\0');
 function atomicWrite(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${crypto.randomUUID()}.tmp`;
@@ -45,6 +48,8 @@ class HubStore {
     this.home = home;
     this.file = path.join(home, 'axhub.config.toml');
     this.vaultFile = path.join(home, 'axhub.credentials.bin');
+    this.localVaultFile = path.join(home, 'axhub.credentials.local.bin');
+    this.localKeyFile = path.join(home, 'axhub.credentials.key');
     this.encryption = encryption;
     this.document = fs.existsSync(this.file) ? parse(fs.readFileSync(this.file, 'utf8')) : {
       model: 'axhub-setup', model_provider: 'axhub',
@@ -58,6 +63,7 @@ class HubStore {
     this.data.providers ??= []; this.data.models ??= []; this.data.sessions ??= {};
     this.data.proxy ??= { enabled: false, port: 8317, strategy:'round-robin' };
     this.data.proxy.strategy ??= 'round-robin';
+    for (const provider of this.data.providers) provider.base_url = endpoint(provider.base_url, provider.protocol);
     this.keys = this.loadVault();
     this.catalogFile=path.join(home,'axhub.models.json');
     const templatePath=process.env.AXHUB_MODEL_TEMPLATE||path.join(__dirname,'model-template.json');
@@ -65,25 +71,62 @@ class HubStore {
     this.save();
   }
   loadVault() {
-    if (!fs.existsSync(this.vaultFile)) return {};
-    const raw = fs.readFileSync(this.vaultFile);
-    const text = raw.toString('utf8');
-    if (text.startsWith('plain:')) return JSON.parse(text.slice(6));
-    if (this.encryption?.isEncryptionAvailable?.()) {
-      return JSON.parse(this.encryption.decryptString(raw));
+    let keys = {};
+    if (fs.existsSync(this.vaultFile)) {
+      const raw = fs.readFileSync(this.vaultFile);
+      const content = raw.toString('utf8');
+      if (raw.subarray(0, LOCAL_VAULT.length).equals(LOCAL_VAULT)) keys = this.decryptLocal(raw);
+      else if (content.startsWith('plain:') || content.trimStart().startsWith('{')) {
+        keys = JSON.parse(content.startsWith('plain:') ? content.slice(6) : content);
+      } else {
+        try { keys = JSON.parse(this.encryption.decryptString(raw)); }
+        catch {
+          // Keep the unreadable OS vault intact. New credentials use a separate
+          // local vault and are merged when the OS key becomes available again.
+          this.lockedVault = true;
+          this.credentialWarning = 'Existing OS-encrypted credentials are locked; re-enter keys to use them on this machine.';
+        }
+      }
     }
-    return JSON.parse(text);
+    if (fs.existsSync(this.localVaultFile)) Object.assign(keys, this.decryptLocal(fs.readFileSync(this.localVaultFile)));
+    check(keys && typeof keys === 'object' && !Array.isArray(keys), 'Invalid credential vault');
+    return keys;
+  }
+  localKey(create = false) {
+    if (!fs.existsSync(this.localKeyFile) && create) {
+      fs.mkdirSync(this.home, { recursive: true });
+      try { fs.writeFileSync(this.localKeyFile, crypto.randomBytes(32), { flag: 'wx', mode: 0o600 }); }
+      catch (error) { if (error.code !== 'EEXIST') throw error; }
+    }
+    const key = fs.readFileSync(this.localKeyFile);
+    check(key.length === 32, 'Invalid local credential key');
+    return key;
+  }
+  decryptLocal(raw) {
+    check(raw.length >= LOCAL_VAULT.length + 28 && raw.subarray(0, LOCAL_VAULT.length).equals(LOCAL_VAULT), 'Invalid local credential vault');
+    const offset = LOCAL_VAULT.length;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', this.localKey(), raw.subarray(offset, offset + 12));
+    decipher.setAAD(LOCAL_VAULT);
+    decipher.setAuthTag(raw.subarray(offset + 12, offset + 28));
+    return JSON.parse(Buffer.concat([decipher.update(raw.subarray(offset + 28)), decipher.final()]).toString('utf8'));
   }
   saveVault() {
     const json = JSON.stringify(this.keys);
-    const useOsVault =
-      this.encryption?.isEncryptionAvailable?.() &&
-      this.encryption.getSelectedStorageBackend?.() !== 'basic_text';
-    if (useOsVault) {
-      atomicWrite(this.vaultFile, this.encryption.encryptString(json));
-    } else {
-      atomicWrite(this.vaultFile, Buffer.from('plain:' + json, 'utf8'));
+    if (!this.lockedVault) {
+      try {
+        if (this.encryption?.isEncryptionAvailable?.() && this.encryption.getSelectedStorageBackend?.() !== 'basic_text') {
+          atomicWrite(this.vaultFile, this.encryption.encryptString(json));
+          if (fs.existsSync(this.localVaultFile)) fs.unlinkSync(this.localVaultFile);
+          return;
+        }
+      } catch { /* Administrators and unavailable DPAPI/keyrings use the local vault. */ }
     }
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', this.localKey(true), iv);
+    cipher.setAAD(LOCAL_VAULT);
+    const encrypted = Buffer.concat([cipher.update(json, 'utf8'), cipher.final()]);
+    atomicWrite(this.lockedVault ? this.localVaultFile : this.vaultFile,
+      Buffer.concat([LOCAL_VAULT, iv, cipher.getAuthTag(), encrypted]));
   }
   save() {
     if (fs.existsSync(this.file)) this.document = parse(fs.readFileSync(this.file, 'utf8'));
@@ -104,12 +147,13 @@ class HubStore {
     atomicWrite(this.file, stringify(this.document));
   }
   writeCatalog(){
-    const models=this.data.models.length ? this.data.models : [{ id:'axhub-setup', name:'AXHub', provider_id:'', kernel:'codex' }];
+    const models=this.data.models;
     const catalog={models:models.map((configured,index)=>{
       const model=structuredClone(this.modelTemplate);
       model.slug=configured.id;
-      model.display_name=configured.name;
-      model.description=`${configured.name} · ${this.data.providers.find(p=>p.id===configured.provider_id)?.name??configured.provider_id}`;
+      const provider=this.data.providers.find(p=>p.id===configured.provider_id);
+      model.display_name=`${configured.name} · ${provider?.name??configured.provider_id} · ${configured.kernel === 'codex' ? 'Codex' : configured.kernel === 'claude' ? 'Claude' : configured.kernel.toUpperCase()}`;
+      model.description=`${configured.model} · ${provider?.name??configured.provider_id} · ${configured.kernel}`;
       model.tool_mode='direct';
       model.use_responses_lite=false;
       model.multi_agent_version=null;
@@ -125,7 +169,7 @@ class HubStore {
     })};
     atomicWrite(this.catalogFile,JSON.stringify(catalog,null,2)+'\n');
     const model=this.data.models.find(m=>m.id===this.data.default_model);
-    this.document.model=model?.id??models[0].id;
+    this.document.model=model?.id??models[0]?.id??'axhub-setup';
   }
   state() {
     return {
@@ -135,6 +179,7 @@ class HubStore {
       config_file: this.file,
       protocols: PROTOCOLS,
       kernels: KERNELS,
+      credential_warning: this.credentialWarning ?? '',
     };
   }
   connectGatewayProvider() {
@@ -152,10 +197,11 @@ class HubStore {
   saveProvider(input) {
     const provider = {
       id: id(input.id), name: text(input.name, 'provider name', 160),
-      base_url: endpoint(input.base_url), protocol: input.protocol,
+      base_url: endpoint(input.base_url, input.protocol), protocol: input.protocol,
       key_env: '', headers: {},
     };
     check(PROTOCOLS.includes(provider.protocol), 'Unknown native protocol');
+    check(provider.name.length > 0, 'Enter the provider name');
     for (const [key, value] of Object.entries(input.headers ?? {})) {
       check(/^[a-zA-Z0-9-]+$/.test(key) && !['authorization', 'x-api-key', 'x-goog-api-key', 'cookie', 'host'].includes(key.toLowerCase()), 'Use the credential field for authentication');
       provider.headers[key] = text(value, 'HTTP header', 2048);
@@ -186,6 +232,7 @@ class HubStore {
   saveModel(input) {
     const model = { id: id(input.id), name: text(input.name, 'model name', 160), provider_id: id(input.provider_id), model: text(input.model, 'upstream model', 256), kernel: input.kernel };
     check(model.model.length > 0, 'Enter the upstream model ID');
+    check(model.name.length > 0, 'Enter the model display name');
     check(this.data.providers.some(p => p.id === model.provider_id), 'Choose a configured provider');
     check(KERNELS.includes(model.kernel), 'Unknown kernel');
     if (input.reasoning_effort) model.reasoning_effort = text(input.reasoning_effort, 'reasoning effort', 32);
@@ -221,7 +268,10 @@ class HubStore {
     check(this.data.models.some(m => m.id === input.model_id), 'Choose a configured model');
     check(input.kernel == null || KERNELS.includes(input.kernel), 'Unknown kernel');
     if (thread) this.data.sessions[thread] = { model_id: input.model_id, ...(input.kernel ? { kernel: input.kernel } : {}) };
-    else this.data.default_model = input.model_id;
+    else {
+      this.data.default_model = input.model_id;
+      if (input.kernel) this.data.models.find(model => model.id === input.model_id).kernel = input.kernel;
+    }
     this.save(); return this.state();
   }
   instructions(scope, content) {

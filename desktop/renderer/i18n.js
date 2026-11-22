@@ -328,6 +328,73 @@ const accountExtras={
 for(const [locale,strings] of Object.entries(accountExtras))Object.assign(dictionaries[locale],strings);
 const ports={en:'Loopback port','zh-CN':'回环端口','zh-TW':'本機連接埠',ja:'ループバックポート',ko:'루프백 포트',es:'Puerto local',fr:'Port de bouclage',de:'Loopback-Port'};
 for(const [locale,label] of Object.entries(ports))dictionaries[locale].gatewayPort=label;
+const desktopFormText={
+  modelSelectionFailed:'The native model selector could not save this selection. Please retry.',
+  confirmAction:'Continue',unsavedConfirm:'Discard unsaved changes?',requiredField:'Complete the required fields.',
+  invalidId:'Use an ID containing letters, numbers, dots, underscores or hyphens.',
+  invalidUrl:'Enter a valid Base URL.',urlHttps:'Use HTTPS or a local loopback HTTP address.',
+  urlCredentials:'Remove credentials, query parameters and fragments from the Base URL.',
+  invalidHeaders:'Enter a JSON object of HTTP headers. Use the API key field for authentication.',
+  invalidTokens:'The output limit must be an integer between 256 and 256000.',
+  invalidBudget:'The thinking budget must be a nonnegative integer below the output limit.',
+  chooseProvider:'Choose a provider',requestBase:'Request base',normalizedUrl:'Normalized Base URL',
+  testConnection:'Test connection',fetchModels:'Fetch models (/v1/models)',testingConnection:'Testing connection…',
+  connected:'Connected',availableModels:'models',recommendedKernel:'Recommended kernel',
+  protocolMismatch:'This model usually uses a different protocol. Edit the provider protocol to use',
+  protocolMismatchConfirm:'The provider protocol differs from the recommendation for this model. Save this configuration anyway?',
+  editProviderProtocol:'Edit provider protocol',selectOrType:'Select models below or enter a model ID manually.',
+  providerInUse:'Reassign or remove the following models before deleting this provider',
+  clearInstructions:'Clear instructions',composerSwitchHint:'Switch the model and kernel directly beside the message input.',
+};
+const chineseFormText={
+  modelSelectionFailed:'原生模型选择器保存失败，请重试',
+  confirmAction:'继续',unsavedConfirm:'有未保存的修改，是否放弃？',requiredField:'请填写必填项',
+  invalidId:'ID 只能包含字母、数字、点、下划线和连字符',
+  invalidUrl:'请输入有效的 Base URL',urlHttps:'请使用 HTTPS 或本机回环 HTTP 地址',
+  urlCredentials:'Base URL 不能包含密钥、查询参数或片段',
+  invalidHeaders:'请求头必须为 JSON 对象；认证信息请填写在 API 密钥栏',
+  invalidTokens:'输出上限必须为 256 到 256000 之间的整数',
+  invalidBudget:'思考预算必须为非负整数，且小于输出上限',
+  chooseProvider:'请选择服务商',requestBase:'请求地址',normalizedUrl:'规范化地址（已补齐版本路径）',
+  testConnection:'测试连接',fetchModels:'拉取模型列表（/v1/models）',testingConnection:'正在测试连接…',
+  connected:'连接成功',availableModels:'个模型',recommendedKernel:'建议内核',
+  protocolMismatch:'该模型通常使用其他协议，请编辑服务商协议并选择',
+  protocolMismatchConfirm:'当前协议与此模型的建议协议不同，仍要保存此配置吗？',
+  editProviderProtocol:'编辑服务商协议',selectOrType:'勾选模型，或手动输入上游模型 ID',
+  providerInUse:'请先移除或重新分配以下模型，再删除此服务商',
+  clearInstructions:'清空指令',composerSwitchHint:'直接在消息输入框旁切换模型与内核',
+};
+for(const [locale,strings] of Object.entries(dictionaries)){
+  Object.assign(strings,desktopFormText);
+  strings.providersTitle=strings.providers;strings.modelsTitle=strings.models;
+  strings.instructionsTitle=strings.instructions;strings.runtimeTitle=strings.runtime;
+  strings.providersSub='Configure provider endpoints, credentials and native protocols.';
+  strings.modelsSub='Configure upstream model IDs and their default kernels.';
+  strings.instructionsSub='Edit global or kernel instructions. Changes apply on the next turn.';
+  strings.runtimeSub='Manage bundled services and local runtime settings.';
+  strings.gatewayProviderKeyStored='Gateway credentials are encrypted on this device.';
+}
+Object.assign(dictionaries['zh-CN'],chineseFormText,{
+  providersSub:'配置服务商地址、API 密钥和原生协议；密钥加密保存在本机',
+  modelsSub:'配置真实上游模型与默认内核，保存后立即更新模型列表',
+  instructionsSub:'编辑全局或内核指令，下一轮对话生效',
+  runtimeSub:'管理内置服务与本机运行设置',
+  gatewayProviderKeyStored:'网关密钥已加密保存在本机',
+});
+Object.assign(dictionaries['zh-TW'],chineseFormText,{
+  confirmAction:'繼續',unsavedConfirm:'有未儲存的變更，是否放棄？',requiredField:'請填寫必填欄位',
+  chooseProvider:'請選擇服務商',testConnection:'測試連線',fetchModels:'取得模型清單（/v1/models）',
+  testingConnection:'正在測試連線…',connected:'連線成功',availableModels:'個模型',recommendedKernel:'建議核心',
+  editProviderProtocol:'編輯服務商協定',clearInstructions:'清空指令',composerSwitchHint:'直接在訊息輸入框旁切換模型與核心',
+  providersSub:'設定服務商位址、API 金鑰及原生協定；金鑰加密儲存在本機',
+  modelsSub:'設定真實上游模型與預設核心，儲存後立即更新模型清單',
+  instructionsSub:'編輯全域或核心指令，於下一輪對話生效',
+  runtimeSub:'管理內建服務與本機執行設定',
+  gatewayProviderKeyStored:'閘道金鑰已加密儲存在本機',
+});
+for(const strings of Object.values(dictionaries))for(const key of Object.keys(strings)){
+  if(typeof strings[key]==='string')strings[key]=strings[key].replace(/\bOpenAI Codex\b/g,'AXHub').replace(/\bCodex(?=\s+(?:settings|設定|设置))/g,'AXHub');
+}
 export function localeFor(value='en') {
   const locale=value.replaceAll('_','-').toLowerCase();
   if(locale.startsWith('zh'))return /tw|hk|hant/.test(locale)?'zh-TW':'zh-CN';

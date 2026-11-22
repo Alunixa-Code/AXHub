@@ -46,7 +46,13 @@ pub(crate) async fn stream(thread_id: &str, model: &str, prompt: &Prompt) -> Res
                     token_usage:Some(TokenUsage{input_tokens,output_tokens,cached_input_tokens:cached_tokens,total_tokens:input_tokens+output_tokens,..Default::default()}),
                     usage_metadata:None,end_turn:None,
                 }),
-                Err(error)=>Err(CodexErr::Stream(error.to_string())),
+                Err(error)=>{
+                    if axhub_native::protocols::retryable_error(&error) {
+                        Err(CodexErr::Stream(error.to_string()))
+                    } else {
+                        Err(CodexErr::InvalidRequest(error.to_string()))
+                    }
+                },
             };
             if tx.send(event).await.is_err(){break;}
         }

@@ -96,6 +96,10 @@ async function stageApp() {
   const bundle = platform === 'darwin' ? path.join(stage, 'AXHub.app') : stage;
   fs.cpSync(source, bundle, { recursive: true, verbatimSymlinks: true });
   const resources = path.join(bundle, platform === 'darwin' ? 'Contents/Resources' : 'resources');
+  for(const name of ['app.asar.bak','app.asar.next']) {
+    const leftover=path.join(resources,name);
+    if(fs.existsSync(leftover)&&fs.lstatSync(leftover).isFile())fs.unlinkSync(leftover);
+  }
   fs.copyFileSync(patched, path.join(resources, 'app.asar'));
   if (fs.existsSync(`${patched}.unpacked`)) {
     fs.cpSync(`${patched}.unpacked`, path.join(resources, 'app.asar.unpacked'), { recursive: true, verbatimSymlinks: true });
@@ -116,7 +120,11 @@ async function stageApp() {
     ['proxy', lock.proxy.commit, 'LICENSE', 'CLIProxyAPI-LICENSE.txt'],
     ['codex/axhub-v8', lock.v8.commit, 'LICENSE', 'rusty-v8-LICENSE.txt'],
   ]) {
-    const content = execFileSync('git', ['-C', path.join(root, '.references', repository), 'show', `${commit}:${sourceFile}`]);
+    const repositoryPath=path.join(root,'.references',repository);
+    const cachedLicense=path.join(source,platform==='darwin'?'Contents/Resources/licenses':'resources/licenses',name);
+    const content=fs.existsSync(path.join(repositoryPath,'.git'))
+      ? execFileSync('git',['-C',repositoryPath,'show',`${commit}:${sourceFile}`])
+      : fs.readFileSync(cachedLicense);
     fs.writeFileSync(path.join(licenses, name), content);
   }
   fs.copyFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), path.join(licenses, 'AXHub-NOTICES.md'));
@@ -138,11 +146,11 @@ async function stageApp() {
     executable = changeMacMetadata(bundle);
     fuseCandidates = [bundle];
   } else {
-    const names = platform === 'win32' ? ['ChatGPT.exe', 'electron.exe'] : ['ChatGPT', 'chatgpt', 'codex-desktop', 'electron'];
+    const names = platform === 'win32' ? ['ChatGPT.exe', 'electron.exe', 'AXHub.exe'] : ['ChatGPT', 'chatgpt', 'codex-desktop', 'electron'];
     const sourceName = names.find(name => fs.existsSync(path.join(stage, name)));
     if (!sourceName) throw new Error(`No supported Electron executable in ${source}`);
     executable = path.join(stage, `AXHub${suffix}`);
-    fs.renameSync(path.join(stage, sourceName), executable);
+    if(path.join(stage, sourceName)!==executable)fs.renameSync(path.join(stage, sourceName), executable);
     if (platform === 'win32' && fs.existsSync(path.join(stage, 'Codex.exe'))) fs.unlinkSync(path.join(stage, 'Codex.exe'));
     fuseCandidates = [executable, path.join(stage, 'chrome.dll')];
   }

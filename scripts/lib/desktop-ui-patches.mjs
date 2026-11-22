@@ -1,0 +1,56 @@
+import { tokenizer } from 'acorn';
+
+export function patchNativeModels(source) {
+  const anchor='queryFn:({queryKey:e})=>{let t=d.getQueryData(e)==null?`interactive`:`background`;return o&&d.removeQueries({exact:!0,queryKey:g}),fp(f,i).sendRequest(`model/list`';
+  const replacement='queryFn:({queryKey:e})=>{globalThis.__axhubModelClients??=new WeakSet;if(!globalThis.__axhubModelClients.has(d)){globalThis.__axhubModelClients.add(d);window.addEventListener(`axhub:models-changed`,()=>d.invalidateQueries({queryKey:g}))}let t=d.getQueryData(e)==null?`interactive`:`background`;return o&&d.removeQueries({exact:!0,queryKey:g}),fp(f,i).sendRequest(`model/list`';
+  if(!source.includes(replacement)){
+    if(source.split(anchor).length!==2)throw new Error('Native model query anchor changed');
+    source=source.replace(anchor,replacement);
+  }
+  const selection='C=async(e,t,n)=>{Sli(l,r,e);';
+  const selectionPatched='C=async(e,t,n)=>{if(h.hostId===`local`&&window.axhubBridge)await window.axhubBridge.invoke(`select`,{thread_id:r??``,model_id:e,kernel:null});Sli(l,r,e);';
+  if(!source.includes(selectionPatched)){
+    if(source.split(selection).length!==2)throw new Error('Native model selection anchor changed');
+    source=source.replace(selection,selectionPatched);
+  }
+  const expose='let w=C,T;n[20]!==S||n[21]!==g||n[22]!==h?';
+  const exposed='let w=C;globalThis.__axhubNativeModels??=new Map;if(h.hostId===`local`)globalThis.__axhubNativeModels.set(r??``,{model:x.model,select:e=>w(e,x.reasoningEffort)});let T;n[20]!==S||n[21]!==g||n[22]!==h?';
+  if(!source.includes(exposed)){
+    if(source.split(expose).length!==2)throw new Error('Native composer model binding anchor changed');
+    source=source.replace(expose,exposed);
+  }
+  return source;
+}
+function brand(value) {
+  if (!value.includes('Codex') || /Codex\s+(?:Kernel|Built-in)|\b(?:kernel|harness)\b/i.test(value)) return value;
+  if (/^(?:https?:\/\/|codex:\/\/|\.codex|CODEX_|\/[\w.]|[A-Z]:\\|--[a-z])/.test(value) || /^Codex\.(?:exe|app|json|toml)$/i.test(value)) return value;
+  if (!/\bCodex\b/.test(value)) return value;
+  return value.replace(/\bOpenAI Codex\b/g,'AXHub').replace(/\bCodex\b/g,'AXHub');
+}
+export function patchBrandStrings(source, json = false) {
+  if(!source.includes('Codex'))return source;
+  if (json) {
+    const value=JSON.parse(source);
+    const visit=node=>{
+      if(typeof node==='string')return brand(node);
+      if(Array.isArray(node))return node.map(visit);
+      if(node&&typeof node==='object')return Object.fromEntries(Object.entries(node).map(([key,v])=>[key,visit(v)]));
+      return node;
+    };
+    const result=visit(value);
+    return JSON.stringify(result)===JSON.stringify(value)?source:JSON.stringify(result);
+  }
+  const edits=[];
+  for(const token of tokenizer(source,{ecmaVersion:'latest',sourceType:'module'})){
+    if(token.type.label==='string'){
+      const result=brand(token.value);
+      if(result!==token.value)edits.push({start:token.start,end:token.end,text:JSON.stringify(result)});
+    }else if(token.type.label==='template'){
+      const raw=source.slice(token.start,token.end);
+      const result=brand(raw);
+      if(result!==raw)edits.push({start:token.start,end:token.end,text:result});
+    }
+  }
+  for(const edit of edits.reverse())source=source.slice(0,edit.start)+edit.text+source.slice(edit.end);
+  return source;
+}

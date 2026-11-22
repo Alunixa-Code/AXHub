@@ -94,6 +94,54 @@ async fn collect(req: NativeRequest) -> Vec<anyhow::Result<NativeEvent>> {
 }
 
 #[tokio::test]
+async fn http_failure_preserves_message_model_path_and_retry_classification() {
+    use axhub_native::protocols::{ProviderHttpError, retryable_error};
+    for status in [400, 401, 404, 422, 429, 500, 503] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0u8; 65536];
+            let count = socket.read(&mut buffer).await.unwrap();
+            let sent = String::from_utf8_lossy(&buffer[..count]);
+            assert!(sent.contains("/v1/chat/completions"));
+            let body =
+                r#"{"error":{"message":"Unknown model deepseek-v4.1-flash; echoed fixture-key"}}"#;
+            socket.write_all(format!(
+                "HTTP/1.1 {status} Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()
+            ).as_bytes()).await.unwrap();
+        });
+        let req = NativeRequest {
+            route: Route {
+                provider: Provider {
+                    base_url: format!("http://{address}/v1"),
+                    protocol: NativeProtocol::ChatCompletions,
+                    ..Default::default()
+                },
+                model: Model {
+                    model: "deepseek-v4.1-flash".into(),
+                    ..Default::default()
+                },
+                api_key: "fixture-key".into(),
+                instructions: String::new(),
+            },
+            instructions: String::new(),
+            input: vec![],
+            tools: vec![],
+        };
+        let events = collect(req).await;
+        let error = events.into_iter().find_map(Result::err).unwrap();
+        assert_eq!(retryable_error(&error), status == 429 || status >= 500);
+        let typed = error.downcast_ref::<ProviderHttpError>().unwrap();
+        assert_eq!(typed.status, status);
+        assert!(typed.detail.contains("deepseek-v4.1-flash"));
+        assert!(!typed.detail.contains("fixture-key"));
+        assert!(typed.endpoint.ends_with("/v1/chat/completions"));
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn responses_native_http_preserves_items_and_usage() {
     let frames = concat!(
         "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n",

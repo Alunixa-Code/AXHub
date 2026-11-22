@@ -5,22 +5,30 @@ import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
+import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
+import { patchNativeModels, patchBrandStrings } from './lib/desktop-ui-patches.mjs';
 const require=createRequire(import.meta.url);
 const acorn=require('acorn');
 
 const root=path.resolve(import.meta.dirname,'..');
 const buildRoot=path.join(root,'.build');
 const upstream=path.join(buildRoot,'upstream');
-const provenance=JSON.parse(fs.readFileSync(path.join(upstream,'provenance.json'),'utf8'));
+const provenance=resolveDesktopBaseline(root);
 const locked=JSON.parse(fs.readFileSync(path.join(root,'upstream.lock.json'),'utf8')).desktop.version;
-if(provenance.version!==locked)throw new Error(`Patch queue version mismatch: ${provenance.version}`);
 async function fileDigest(file) {
   const hash=createHash('sha256');
   await pipeline(fs.createReadStream(file),hash);
   return hash.digest('hex');
 }
 const digest=data=>createHash('sha256').update(data).digest('hex');
-if(await fileDigest(provenance.archive)!==provenance.archiveSha256)throw new Error('Source ASAR changed after preparation');
+const sourceMetadata=JSON.parse(asar.extractFile(provenance.archive,'package.json'));
+const patchedBaseline=sourceMetadata.name==='axhub-desktop';
+const sourceVersion=patchedBaseline ? provenance.version : sourceMetadata.version;
+if(sourceVersion!==locked)throw new Error(`Desktop ${sourceVersion} was discovered; this static queue supports ${locked}. Restore a cached baseline for the supported version.`);
+const sourceHash=await fileDigest(provenance.archive);
+if(!patchedBaseline&&!provenance.discovered&&sourceHash!==provenance.archiveSha256)throw new Error('Source ASAR changed after preparation');
+Object.assign(provenance,{archiveSha256:sourceHash,version:sourceVersion,patchedBaseline});
+fs.writeFileSync(path.join(upstream,'provenance.json'),JSON.stringify(provenance,null,2)+'\n');
 const unpacked=fs.mkdtempSync(path.join(upstream,'patch-'));
 const nativeEntries=new Map();
 function rememberNative(entries,parent='') {
@@ -41,12 +49,13 @@ const record=(file,id,to)=>{
   patches.push({file:path.relative(unpacked,file).replaceAll('\\','/'),id,sourceSha256:digest(from),patchedSha256:digest(to)});
 };
 function unique(source, anchor, replacement) {
+  if(source.includes(replacement)&&!source.includes(anchor))return source;
   if(source.split(anchor).length!==2)throw new Error(`Expected a unique desktop patch anchor: ${anchor.slice(0,140)}`);
   return source.replace(anchor,replacement);
 }
 
 const metadata=JSON.parse(fs.readFileSync(sourcePackage,'utf8'));
-const upstreamMain=metadata.main;
+const upstreamMain=originalEntrypoint(metadata);
 metadata.name='axhub-desktop';
 metadata.productName='AXHub';
 metadata.author='AXHub contributors';
@@ -87,7 +96,7 @@ function oneBundle(prefix) {
     }
   };
   visit(ast);
-  if(spans.length!==methods.size)throw new Error(`Expected ${methods.size} updater landmarks in ${name}, found ${spans.length}`);
+  if(spans.length!==methods.size&&!(patchedBaseline&&spans.length===0))throw new Error(`Expected ${methods.size} updater landmarks in ${name}, found ${spans.length}`);
   let patched=source;
   for(const span of spans.sort((a,b)=>b.start-a.start))patched=patched.slice(0,span.start)+'{return !1}'+patched.slice(span.end);
   record(file,'disable-upstream-updater',patched);
@@ -100,13 +109,15 @@ function oneBundle(prefix) {
   source=unique(source,'e.setAsDefaultProtocolClient(t)||m.warning','true||m.warning');
   source=unique(source,'var dwe=`.codex-global-state.json`,fwe=`config.toml`','var dwe=`axhub.desktop-state.json`,fwe=`axhub.config.toml`');
   const sentry='gSe({ipcMode:x8.Classic,dsn:D5.dsn,transport:o5(NSe(t))';
-  if(source.split(sentry).length!==2)throw new Error('Expected one upstream crash reporter initialization');
+  if(source.split(sentry).length!==2&&!patchedBaseline)throw new Error('Expected one upstream crash reporter initialization');
   const start=source.indexOf(sentry);
+  if(start>=0){
   const call=acorn.parseExpressionAt(source,start,{ecmaVersion:'latest'});
   // parseExpressionAt can include a comma expression; target only the first call.
   const init=call.type==='SequenceExpression'?call.expressions[0]:call;
   if(init.type!=='CallExpression'||init.callee.name!=='gSe')throw new Error('Unexpected crash reporter initialization');
   source=source.slice(0,init.start)+'void 0'+source.slice(init.end);
+  }
   record(file,'isolate-desktop-identity-and-preferences',source);
 }
 {
@@ -120,13 +131,13 @@ const preload=path.join(unpacked,'.vite/build/preload.js');
 const preloadSource=fs.readFileSync(preload,'utf8');
 if(!preloadSource.includes('electronBridge'))throw new Error('Expected Codex preload bridge is missing');
 const preloadExtension=fs.readFileSync(path.join(root,'desktop/preload-extension.cjs'),'utf8');
-record(preload,'axhub-owned-settings-bridge',`${preloadSource}\n;${preloadExtension}\n`);
+if(!preloadSource.includes("exposeInMainWorld('axhubBridge'"))record(preload,'axhub-owned-settings-bridge',`${preloadSource}\n;${preloadExtension}\n`);
 const htmlPath=path.join(unpacked,'webview/index.html');
 let html=fs.readFileSync(htmlPath,'utf8');
-if(html.includes('assets/axhub-entry.js'))throw new Error('AXHub renderer patch already applied');
+html=html.replace(/<title>[^<]*<\/title>/,'<title>AXHub</title>');
 const closeBody=html.lastIndexOf('</body>');
 if(closeBody<0)throw new Error('Codex webview document structure changed');
-html=`${html.slice(0,closeBody)}\n<link rel="stylesheet" href="./assets/axhub.css">\n<script type="module" src="./assets/axhub-entry.js"></script>\n${html.slice(closeBody)}`;
+if(!html.includes('assets/axhub-entry.js'))html=`${html.slice(0,closeBody)}\n<link rel="stylesheet" href="./assets/axhub.css">\n<script type="module" src="./assets/axhub-entry.js"></script>\n${html.slice(closeBody)}`;
 record(htmlPath,'localized-settings-entry',html);
 const assets=path.join(unpacked,'webview/assets');
 for(const [prefix,id,patch] of [
@@ -136,7 +147,9 @@ for(const [prefix,id,patch] of [
   const names=fs.readdirSync(assets).filter(name=>name.startsWith(prefix)&&name.endsWith('.js'));
   if(names.length!==1)throw new Error(`Expected one pinned ${prefix} asset`);
   const file=path.join(assets,names[0]);
-  const patched=patch(fs.readFileSync(file,'utf8'));
+  const input=fs.readFileSync(file,'utf8');
+  const patched=(id==='native-diff-virtualized-viewport'&&input.includes('import{DiffViewport as AxhubDiffViewport}'))||
+    (id==='bounded-virtualized-diff-preview'&&input.includes('virtualSummaryTooLarge as axhubVirtualSummaryTooLarge'))?input:patch(input);
   acorn.parse(patched,{ecmaVersion:'latest',sourceType:'module'});
   record(file,id,patched);
 }
@@ -145,16 +158,27 @@ for(const [prefix,id,patch] of [
   if(candidates.length!==1)throw new Error('Expected a single desktop route bundle');
   const file=path.join(assets,candidates[0]);
   let source=fs.readFileSync(file,'utf8');
-  source=unique(source,'if(yi(`2929582856`)){','if(!1){');
+  if(source.includes('if(yi(`2929582856`)){'))source=unique(source,'if(yi(`2929582856`)){','if(!1){');
   const onboarding='return i||r?`login`:e.isLoading?null:!e.authMethod&&e.requiresAuth||e.authMethod===`chatgpt`&&e.hasChatGptToken===!1?`login`:t.status===`loading`?null:t.status===`allowed`?a===`loading`?null:a===`required`?`login`:o||(n||l||f||(u?.roots.length??0)>0?`app`:c&&!s||d?null:`welcome`):`app`';
-  source=unique(source,onboarding,'return `app`');
+  if(source.includes(onboarding))source=unique(source,onboarding,'return `app`');
   const anchor='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;return e[0]===i';
   const hook='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;let axhubThread=t?.params.conversationId??``;if(document.documentElement.dataset.axhubThread!==axhubThread)document.documentElement.dataset.axhubThread=axhubThread;return e[0]===i';
-  record(file,'independent-version-lifecycle-and-local-session-route',unique(source,anchor,hook));
+  source=unique(source,anchor,hook);
+  record(file,'independent-version-lifecycle-and-local-session-route',patchNativeModels(source));
+}
+for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
+  if(!fs.existsSync(dir))continue;
+  for(const name of fs.readdirSync(dir)){
+    const file=path.join(dir,name);
+    if(!fs.statSync(file).isFile()||!/\.(js|json|html)$/.test(name)||name.startsWith('axhub-'))continue;
+    const source=fs.readFileSync(file,'utf8');
+    const patched=patchBrandStrings(source,name.endsWith('.json'));
+    if(source!==patched)record(file,'axhub-display-branding',patched);
+  }
 }
 for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(assets,entry.name));
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
-for(const file of ['bootstrap.cjs','diff-benchmark.cjs','control.cjs','encryption.cjs','services.cjs','store.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+for(const file of ['bootstrap.cjs','diff-benchmark.cjs','control.cjs','encryption.cjs','services.cjs','store.cjs','projects.cjs','provider-client.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
 // Keep the application dependencies separate from upstream node_modules.
 fs.cpSync(path.join(root,'node_modules/smol-toml'),path.join(unpacked,'desktop/node_modules/smol-toml'),{recursive:true});
 const streams=[];

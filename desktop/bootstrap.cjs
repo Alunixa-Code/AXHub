@@ -8,6 +8,8 @@ const { HubStore } = require('./store.cjs');
 const { startControl } = require('./control.cjs');
 const { EmbeddedGateway } = require('./services.cjs');
 const { selectEncryption } = require('./encryption.cjs');
+const { importProjects } = require('./projects.cjs');
+const { inspectProvider } = require('./provider-client.cjs');
 const childProcess = require('node:child_process');
 const productVersion = require('../package.json').version;
 
@@ -34,6 +36,7 @@ process.env.DO_NOT_TRACK = '1';
 // All environment changes above are confined to AXHub and its own descendants.
 
 let store, control, gateway, quitting = false;
+const availableModels = {};
 const backends = new Set();
 const originalSpawn = childProcess.spawn;
 childProcess.spawn = function (file, args, options) {
@@ -63,7 +66,7 @@ const notify = () => {
     if (!window.isDestroyed()) window.webContents.send('axhub:changed');
   }
 };
-const state = () => ({ ...store.state(), gateway: gateway.state(), gpu: app.getGPUFeatureStatus(), version: productVersion, backend: { path: process.env.CODEX_CLI_PATH, pids: [...backends].map(child => child.pid).filter(Boolean) }, kernels:['codex','claude','dsh'] });
+const state = () => ({ ...store.state(), available_models: availableModels, gateway: gateway.state(), gpu: app.getGPUFeatureStatus(), version: productVersion, backend: { path: process.env.CODEX_CLI_PATH, pids: [...backends].map(child => child.pid).filter(Boolean) }, kernels:['codex','claude','dsh','custom'] });
 
 function authorized(event) {
   if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame.parent) return false;
@@ -79,6 +82,19 @@ function installIPC() {
       let value;
       switch (request.action) {
         case 'state': value = state(); break;
+        case 'test-provider':
+        case 'fetch-models':
+          value = await inspectProvider(store, request.data);
+          if (request.action === 'fetch-models' && request.data.id) availableModels[request.data.id] = value.models;
+          break;
+        case 'confirm': {
+          const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+            type: 'question', title: 'AXHub', message: String(request.data.message ?? '').slice(0, 4096),
+            buttons: [String(request.data.confirm ?? 'Continue'), String(request.data.cancel ?? 'Cancel')],
+            defaultId: 1, cancelId: 1, noLink: true,
+          });
+          value = result.response === 0; break;
+        }
         case 'save-provider': store.saveProvider(request.data); value = state(); notify(); break;
         case 'remove-provider': store.removeProvider(request.data.id); value = state(); notify(); break;
         case 'save-model': store.saveModel(request.data); value = state(); notify(); break;
@@ -154,6 +170,7 @@ function disableTelemetryTraffic() {
 
 async function start() {
   fs.mkdirSync(home, { recursive: true });
+  importProjects(home);
   if (process.platform !== 'win32') await app.whenReady();
   store = new HubStore(home, selectEncryption(electron,bin));
   gateway = new EmbeddedGateway(store, bin, notify);

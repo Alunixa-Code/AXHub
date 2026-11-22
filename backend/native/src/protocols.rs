@@ -974,6 +974,79 @@ pub async fn stream(request: NativeRequest, tx: mpsc::Sender<Result<NativeEvent>
     }
 }
 
+#[derive(Debug)]
+pub struct ProviderHttpError {
+    pub status: u16,
+    pub endpoint: String,
+    pub detail: String,
+}
+
+impl ProviderHttpError {
+    pub fn retryable(&self) -> bool {
+        self.status == 429 || self.status >= 500
+    }
+}
+
+impl std::fmt::Display for ProviderHttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Provider HTTP {} at {}: {}",
+            self.status, self.endpoint, self.detail
+        )
+    }
+}
+
+impl std::error::Error for ProviderHttpError {}
+
+pub fn retryable_error(error: &anyhow::Error) -> bool {
+    if let Some(http) = error.downcast_ref::<ProviderHttpError>() {
+        return http.retryable();
+    }
+    error
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(|network| network.is_timeout() || network.is_connect() || network.is_body())
+}
+
+fn http_error_detail(bytes: &[u8], request: &NativeRequest) -> String {
+    let raw = String::from_utf8_lossy(bytes);
+    let parsed = serde_json::from_str::<Value>(&raw).ok();
+    let message = parsed.as_ref().and_then(|v| {
+        v.pointer("/error/message")
+            .and_then(Value::as_str)
+            .or_else(|| v.get("error").and_then(Value::as_str))
+            .or_else(|| v.get("message").and_then(Value::as_str))
+            .or_else(|| v.get("detail").and_then(Value::as_str))
+    });
+    let mut detail = message.unwrap_or(&raw).to_string();
+    for secret in std::iter::once(request.route.api_key.as_str()).chain(
+        request
+            .route
+            .provider
+            .headers
+            .iter()
+            .filter(|(k, _)| {
+                let k = k.to_ascii_lowercase();
+                k.contains("auth") || k.contains("key") || k.contains("token") || k == "cookie"
+            })
+            .map(|(_, v)| v.as_str()),
+    ) {
+        if !secret.is_empty() {
+            detail = detail.replace(secret, "[redacted]");
+        }
+    }
+    detail = detail
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+        .take(4096)
+        .collect();
+    if detail.trim().is_empty() {
+        "Empty upstream error response".into()
+    } else {
+        detail
+    }
+}
+
 async fn stream_inner(
     request: &NativeRequest,
     tx: &mpsc::Sender<Result<NativeEvent>>,
@@ -991,16 +1064,35 @@ async fn stream_inner(
     for (key, value) in &prepared.headers {
         builder = builder.header(key, value);
     }
-    let response = tokio::select! { _=tx.closed()=>return Ok(()),result=builder.send()=>result? };
+    let mut response =
+        tokio::select! { _=tx.closed()=>return Ok(()),result=builder.send()=>result? };
     if !response.status().is_success() {
-        let status = response.status();
-        // Never include an upstream body: gateways sometimes echo auth headers.
-        bail!(
-            "Provider HTTP {status} at {}",
-            reqwest::Url::parse(&prepared.url)?
-                .origin()
-                .ascii_serialization()
-        );
+        let status = response.status().as_u16();
+        let mut bytes = Vec::new();
+        while bytes.len() < 16 * 1024 {
+            let chunk = tokio::select! {
+                _ = tx.closed() => return Ok(()),
+                result = tokio::time::timeout(Duration::from_secs(10), response.chunk()) => result,
+            };
+            match chunk {
+                Ok(Ok(Some(chunk))) => {
+                    let remaining = 16 * 1024 - bytes.len();
+                    bytes.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+                }
+                _ => break,
+            }
+        }
+        return Err(ProviderHttpError {
+            status,
+            endpoint: prepared
+                .url
+                .split('?')
+                .next()
+                .unwrap_or(&prepared.url)
+                .to_string(),
+            detail: http_error_detail(&bytes, request),
+        }
+        .into());
     }
     let mut decoder = Decoder::new(request);
     let mut events = response.bytes_stream().eventsource();
