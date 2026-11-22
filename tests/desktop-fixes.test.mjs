@@ -13,6 +13,7 @@ const require=createRequire(import.meta.url);
 const { HubStore, endpoint }=require('../desktop/store.cjs');
 const { inspectProvider }=require('../desktop/provider-client.cjs');
 const { importProjects }=require('../desktop/projects.cjs');
+const { selectEncryption }=require('../desktop/encryption.cjs');
 const unavailable={isEncryptionAvailable:()=>false};
 function fixture(t){
   const directory=fs.mkdtempSync(path.join(os.tmpdir(),'axhub-fixes-'));
@@ -55,6 +56,21 @@ test('legacy plaintext vaults remain readable and migrate on the next credential
     assert.equal(new HubStore(directory,unavailable).keys.old,'old-fixture-key');
     assert(!fs.readFileSync(store.vaultFile).toString().includes('old-fixture-key'));
   }
+});
+test('legacy Electron encrypted credentials remain readable even when new OS encryption is unavailable',{skip:process.platform!=='win32'},t=>{
+  const directory=fixture(t);
+  fs.writeFileSync(path.join(directory,'axhub.credentials.bin'),Buffer.from('legacy-electron-blob'));
+  const encryption=selectEncryption({safeStorage:{
+    isEncryptionAvailable:()=>false,
+    decryptString:bytes=>{
+      assert.equal(bytes.toString(),'legacy-electron-blob');
+      return '{"legacy":"legacy-fixture-key"}';
+    },
+  }},path.join(directory,'missing-helper'));
+  const store=new HubStore(directory,encryption);
+  assert.equal(store.keys.legacy,'legacy-fixture-key');
+  store.saveProvider(provider);
+  assert.equal(new HubStore(directory,unavailable).keys.legacy,'legacy-fixture-key');
 });
 test('locked legacy OS vault is preserved while new local keys save and later merge',t=>{
   const directory=fixture(t),original=Buffer.from('old-os-encrypted-fixture');
