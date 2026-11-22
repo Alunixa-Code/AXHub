@@ -1,10 +1,12 @@
-function parseImagegen(text) {
+import { localeFor, translator } from './i18n.js';
+
+export function parseImagegen(text) {
   const start = text.indexOf('{"axhub_imagegen"');
   if (start < 0) return null;
   try { return JSON.parse(text.slice(start, text.lastIndexOf('}') + 1)); } catch { return null; }
 }
 
-function card(result) {
+function card(result, tr) {
   const wrapper = document.createElement('div');
   wrapper.className = 'axhub-imagegen-card';
   for (const image of result.images ?? []) {
@@ -12,7 +14,7 @@ function card(result) {
     const preview = document.createElement('img');
     preview.className = 'axhub-imagegen-preview';
     preview.src = image.data_url || image.url || '';
-    preview.alt = result.prompt || 'Generated image';
+    preview.alt = result.prompt || tr('imageGenerated');
     preview.loading = 'lazy';
     preview.addEventListener('click', () => {
       const dialog = document.createElement('dialog');
@@ -30,12 +32,14 @@ function card(result) {
     actions.className = 'axhub-imagegen-actions';
     const copy = document.createElement('button');
     copy.type = 'button';
-    copy.textContent = 'Copy image';
-    copy.addEventListener('click', () => window.axhubBridge.invoke('copy-image', { path: image.path }).catch(() => {}));
+    copy.textContent = tr('imageCopy');
+    copy.addEventListener('click', () => window.axhubBridge.invoke('copy-image', { path: image.path })
+      .catch(() => { copy.textContent = tr('imageCopyFailed'); }));
     const open = document.createElement('button');
     open.type = 'button';
-    open.textContent = 'Open file';
-    open.addEventListener('click', () => window.axhubBridge.invoke('open-path', { path: image.path }).catch(() => {}));
+    open.textContent = tr('imageOpen');
+    open.addEventListener('click', () => window.axhubBridge.invoke('open-path', { path: image.path })
+      .catch(() => { open.textContent = tr('imageOpenFailed'); }));
     actions.append(copy, open);
     figure.append(preview, actions);
     wrapper.append(figure);
@@ -46,6 +50,7 @@ function card(result) {
 export function mountImagegenResults() {
   const root = document.getElementById('root');
   if (!root) return () => {};
+  const tr = translator(localeFor(document.documentElement.lang || navigator.language));
   const scan = node => {
     if (!(node instanceof Element)) return;
     for (const element of node.matches('pre,code,p') ? [node] : [...node.querySelectorAll('pre,code,p')]) {
@@ -53,7 +58,7 @@ export function mountImagegenResults() {
       const result = parseImagegen(element.textContent || '');
       if (!result?.images?.length) continue;
       element.dataset.axhubImagegen = '1';
-      element.replaceWith(card(result));
+      element.replaceWith(card(result, tr));
     }
   };
   const observer = new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(scan)));

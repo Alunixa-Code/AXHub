@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { HubStore, parseGatewayConfig } = require('../desktop/store.cjs');
 const { startControl } = require('../desktop/control.cjs');
+const { inspectImageGeneration } = require('../desktop/imagegen-client.cjs');
 function setup() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-store-'));
   const encryption = { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(`encrypted-fixture:${value}`), decryptString: value => value.toString().replace('encrypted-fixture:', '') };
@@ -119,6 +120,53 @@ test('embedded gateway config is loopback-only and maintains its generated clien
     assert.equal(JSON.parse(fs.readFileSync(store.gatewayProcessConfig().file,'utf8')).routing.strategy,'weighted-round-robin');
     assert.throws(()=>store.setGatewayStrategy('external'),/supported account-pool strategy/);
   } finally {cleanup();}
+});
+
+test('image generation credentials stay in the vault and background media is exposed as a local URL',()=>{
+  const {store,directory,cleanup}=setup();
+  try {
+    const imageFile=path.join(directory,'background.png');
+    fs.writeFileSync(imageFile,Buffer.from('fixture-image'));
+    store.saveImageGeneration({
+      enabled:true, model_id:'image-model', base_url:'https://images.example/v1',
+      protocol:'openai_images', api_key:'fixture-image-key',
+      aspect_ratios:['1:1','16:9'], sizes:['1024x1024','2K'],
+      supports_reference_images:true, save_directory:'~/axhub-images',
+      extra_json:{style:'fixture'},
+    });
+    assert.equal(store.imageGenerationRuntime().api_key,'fixture-image-key');
+    assert.equal(store.state().image_generation.has_key,true);
+    assert(!fs.readFileSync(store.file,'utf8').includes('fixture-image-key'));
+    assert(!JSON.stringify(store.state()).includes('fixture-image-key'));
+    store.saveBackground({enabled:true,source_path:imageFile,overlay_opacity:55,background_opacity:80,blur:12});
+    const background=store.state().background;
+    assert.equal(background.source_type,'image');
+    assert(background.media_url.startsWith('file:'));
+    assert.equal(background.overlay_opacity,55);
+    assert.equal(background.background_opacity,80);
+    assert.equal(background.blur,12);
+    store.saveBackground({enabled:false,source_path:''});
+    assert.equal(store.state().background.media_url,'');
+  } finally {cleanup();}
+});
+
+test('image generation connection checks use the configured model endpoint',async()=>{
+  const server=http.createServer((request,response)=>{
+    assert.equal(request.url,'/v1/models');
+    assert.equal(request.headers.authorization,'Bearer fixture-image-key');
+    response.setHeader('Content-Type','application/json');
+    response.end('{"data":[{"id":"image-model"}]}');
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try {
+    const port=server.address().port;
+    const result=await inspectImageGeneration({
+      data:{image_generation:{base_url:`http://127.0.0.1:${port}/v1`,protocol:'openai_images',model_id:'image-model'}},
+      keys:{imagegen:'fixture-image-key'},
+    });
+    assert.equal(result.ok,true);
+    assert.equal(result.model,'image-model');
+  } finally {await new Promise(resolve=>server.close(resolve));}
 });
 
 test('OAuth account actions authenticate only against the bundled loopback management API',async()=>{

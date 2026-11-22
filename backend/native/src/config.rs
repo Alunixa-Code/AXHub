@@ -196,8 +196,6 @@ pub struct Route {
     pub api_key: String,
     #[serde(default)]
     pub instructions: String,
-    #[serde(default)]
-    pub image_generation: ImageGenerationConfig,
 }
 
 pub fn home() -> PathBuf {
@@ -278,7 +276,6 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
         model,
         api_key,
         instructions,
-        image_generation: config.image_generation.clone().unwrap_or_default(),
     })
 }
 
@@ -444,6 +441,7 @@ mod tests {
                     kernel: Some(Kernel::Claude),
                 },
             )]),
+            ..Default::default()
         };
         assert_eq!(
             select(&cfg, "thread", "model-one").unwrap().model.kernel,

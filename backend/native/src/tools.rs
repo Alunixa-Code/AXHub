@@ -525,7 +525,7 @@ fn response_images(value: &Value) -> Vec<(Vec<u8>, String)> {
     results
 }
 
-async fn imagegen_execute(args: &Value, cwd: &Path, mut config: ImageGenerationConfig) -> Result<Value> {
+async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfig) -> Result<Value> {
     if !config.enabled {
         bail!("Image generation is disabled in AXHub settings");
     }
@@ -602,7 +602,7 @@ async fn imagegen_execute(args: &Value, cwd: &Path, mut config: ImageGenerationC
         object.insert("model".to_owned(), json!(model));
         object.insert("prompt".to_owned(), json!(prompt));
         object.insert("n".to_owned(), json!(count));
-        if let Some(value) = size { object.insert("size".to_owned(), json!(value)); }
+        if let Some(value) = size.as_ref() { object.insert("size".to_owned(), json!(value)); }
         if let Some(value) = aspect_ratio { object.insert("aspect_ratio".to_owned(), json!(value)); }
         if quality != "auto" { object.insert("quality".to_owned(), json!(quality)); }
         if references.is_empty() {
@@ -613,10 +613,10 @@ async fn imagegen_execute(args: &Value, cwd: &Path, mut config: ImageGenerationC
         } else {
             let url = format!("{base}/images/edits");
             let mut form = reqwest::multipart::Form::new()
-                .text("model", model)
+                .text("model", model.clone())
                 .text("prompt", prompt.to_owned())
                 .text("n", count.to_string());
-            if let Some(value) = size { form = form.text("size", value); }
+            if let Some(value) = size.as_ref() { form = form.text("size", value.clone()); }
             if quality != "auto" { form = form.text("quality", quality); }
             for reference in references {
                 let raw = reference.as_str().context("reference_images must contain paths")?;

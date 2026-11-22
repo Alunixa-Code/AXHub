@@ -20,6 +20,8 @@ export function mountBackground() {
   const layer = ensureLayer();
   const media = layer.querySelector('.axhub-background-media');
   let currentVideo = null;
+  let currentImage = null;
+  let focused = document.hasFocus();
   const apply = state => {
     const background = state?.background ?? {};
     const active = Boolean(background.enabled && background.media_url);
@@ -31,6 +33,7 @@ export function mountBackground() {
     if (!active) {
       media.replaceChildren();
       currentVideo = null;
+      currentImage = null;
       return;
     }
     if (background.source_type === 'video') {
@@ -46,16 +49,20 @@ export function mountBackground() {
         media.replaceChildren(video);
         currentVideo = video;
       }
-      if (document.hidden) currentVideo.pause();
+      currentImage = null;
+      if (document.hidden || !focused) currentVideo.pause();
       else currentVideo.play().catch(() => {});
     } else {
       currentVideo = null;
-      const image = document.createElement('img');
-      image.className = 'axhub-background-image';
-      image.src = background.media_url;
-      image.alt = '';
-      image.setAttribute('aria-hidden', 'true');
-      media.replaceChildren(image);
+      if (!(currentImage instanceof HTMLImageElement) || currentImage.src !== background.media_url) {
+        const image = document.createElement('img');
+        image.className = 'axhub-background-image';
+        image.src = background.media_url;
+        image.alt = '';
+        image.setAttribute('aria-hidden', 'true');
+        media.replaceChildren(image);
+        currentImage = image;
+      }
     }
   };
   let lastState;
@@ -63,19 +70,21 @@ export function mountBackground() {
   const unsubscribe = window.axhubBridge.subscribe(() => refresh());
   const onVisibility = () => {
     if (currentVideo) {
-      if (document.hidden) currentVideo.pause();
+      if (document.hidden || !focused) currentVideo.pause();
       else currentVideo.play().catch(() => {});
     }
   };
+  const onFocus = () => { focused = true; onVisibility(); };
+  const onBlur = () => { focused = false; onVisibility(); };
   document.addEventListener('visibilitychange', onVisibility);
-  window.addEventListener('focus', onVisibility);
-  window.addEventListener('blur', onVisibility);
+  window.addEventListener('focus', onFocus);
+  window.addEventListener('blur', onBlur);
   refresh();
   return () => {
     unsubscribe();
     document.removeEventListener('visibilitychange', onVisibility);
-    window.removeEventListener('focus', onVisibility);
-    window.removeEventListener('blur', onVisibility);
+    window.removeEventListener('focus', onFocus);
+    window.removeEventListener('blur', onBlur);
     document.documentElement.classList.remove('axhub-custom-background');
     layer.remove();
     void lastState;

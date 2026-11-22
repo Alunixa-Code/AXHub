@@ -86,7 +86,15 @@ function ImageGeneration({ state, tr, run }) {
     ),
     actions(
       h(Button, { type: 'button', color: 'primary', size: 'toolbar', onClick: () => save().catch(error => setResult(error.message)) }, tr('imageSave')),
-      button(tr('imageTest'), async () => setResult((await invoke('test-image-generation', draft)).ok ? tr('imageConnected') : tr('imageConnected'))),
+      h(Button, { type: 'button', color: 'secondary', size: 'toolbar', onClick: async () => {
+        setResult('');
+        try {
+          await invoke('test-image-generation', draft);
+          setResult(tr('imageConnected'));
+        } catch (error) {
+          setResult(error.message);
+        }
+      } }, tr('imageTest')),
       button(tr('imageChooseDirectory'), async () => { const value = await invoke('directory'); if (value) set('save_directory', value); }),
       button(tr('imageClear'), () => run('clear-image-generation')),
     ),

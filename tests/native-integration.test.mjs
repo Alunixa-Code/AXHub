@@ -136,6 +136,22 @@ test('the native settings capability list exposes local extensions without spoof
   assert(!entry.includes('axhub-launch'));
 });
 
+test('image generation and background modules are wired into the native renderer entry', () => {
+  const entry = fs.readFileSync(new URL('../desktop/renderer/axhub-entry.js', import.meta.url), 'utf8');
+  const media = fs.readFileSync(new URL('../desktop/renderer/axhub-media.js', import.meta.url), 'utf8');
+  const appearance = fs.readFileSync(new URL('../desktop/renderer/axhub-appearance.js', import.meta.url), 'utf8');
+  const css = fs.readFileSync(new URL('../desktop/renderer/axhub.css', import.meta.url), 'utf8');
+  assert(entry.includes("from './axhub-background.js'"));
+  assert(entry.includes("from './axhub-media.js'"));
+  assert(entry.includes('mountBackground()'));
+  assert(entry.includes('mountImagegenResults()'));
+  assert(media.includes('imageCopy'));
+  assert(media.includes('imageOpen'));
+  assert(appearance.includes("invoke('save-background'"));
+  assert(css.includes('#axhub-background-layer'));
+  assert(css.includes('.axhub-imagegen-lightbox'));
+});
+
 test('Windows IPC and tray identities are separate and tray actions only operate on AXHub windows', () => {
   assert.equal(APP_ID, 'org.axhub.desktop');
   assert.notEqual(TRAY_GUID.toLowerCase(), 'e5768d8b-6936-4f45-b1ad-4c5fb414cb35');

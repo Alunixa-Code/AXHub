@@ -210,4 +210,16 @@ mod tests {
         assert_eq!(names.len(), 11);
         assert!(names.contains(&"imagegen"));
     }
+
+    #[test]
+    fn imagegen_is_registered_for_every_execution_kernel() {
+        for kernel in [Kernel::Codex, Kernel::Claude, Kernel::Dsh, Kernel::Custom] {
+            assert!(
+                schemas(kernel)
+                    .iter()
+                    .any(|schema| schema["name"] == "imagegen"),
+                "missing imagegen schema for {kernel:?}"
+            );
+        }
+    }
 }

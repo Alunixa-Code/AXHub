@@ -4,6 +4,7 @@ import { dictionaries, localeFor } from '../desktop/renderer/i18n.js';
 import { activeLocalThread } from '../desktop/renderer/thread-route.js';
 import { reasoningLabels } from '../desktop/renderer/effort-labels.js';
 import { patchEffortLocale } from '../scripts/lib/desktop-integration-patches.mjs';
+import { parseImagegen } from '../desktop/renderer/axhub-media.js';
 
 test('native effort labels cover all eight slider stops in every supported language',()=>{
   for(const locale of Object.keys(dictionaries)){
@@ -50,4 +51,13 @@ test('session switcher is scoped to a valid active local thread only',()=>{
   assert.equal(activeLocalThread(undefined,{pathname:`/remote/${id}`}), '');
   assert.equal(activeLocalThread('',{pathname:`/local/${id}`}), '');
   assert.equal(activeLocalThread(undefined,{pathname:'/local/nope'}), '');
+});
+
+test('imagegen tool output can be parsed into a renderable result',()=>{
+  const parsed=parseImagegen('tool result: {"axhub_imagegen":true,"model":"fixture","images":[{"path":"C:/fixture.png","data_url":"data:image/png;base64,AA=="}],"prompt":"draw"}');
+  assert.deepEqual(parsed,{
+    axhub_imagegen:true,model:'fixture',
+    images:[{path:'C:/fixture.png',data_url:'data:image/png;base64,AA=='}],
+    prompt:'draw',
+  });
 });
