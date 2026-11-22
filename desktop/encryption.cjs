@@ -34,7 +34,17 @@ function windowsVault(directory) {
 }
 
 function selectEncryption(electron, bin) {
-  if (process.platform === 'win32') return windowsVault(bin);
+  if (process.platform === 'win32') {
+    const vault = windowsVault(bin);
+    const nativeDecrypt = vault.decryptString;
+    vault.decryptString = bytes => {
+      if (bytes.subarray(0, prefix.length).equals(prefix)) return nativeDecrypt(bytes);
+      // Older AXHub versions wrote Electron safeStorage blobs directly.
+      if (typeof electron.safeStorage?.decryptString === 'function') return electron.safeStorage.decryptString(bytes);
+      return nativeDecrypt(bytes);
+    };
+    return vault;
+  }
   try {
     const encryption = electron.safeStorage;
     if (encryption?.isEncryptionAvailable() && encryption.getSelectedStorageBackend?.() !== 'basic_text') return encryption;
