@@ -51,6 +51,10 @@ export function patchSettingsRegistry(source) {
     'case`axhub`:return `AXHub`;case`general-settings`:{let e;return t[17]');
   source = replace(source, 'function Csi(e,{removeXHigh:t=!1,sliderModelsConfig:n,stripGptPrefix:r=!0}={}){',
     'function Csi(e,{removeXHigh:t=!1,sliderModelsConfig:n,stripGptPrefix:r=!0}={}){if(globalThis.axhubBridge)return Asi(Esi(e,{stripGptPrefix:r}),e,r);');
+  source = replace(source, 'i=e==null?`Custom`:xsi(e,{stripGptPrefix:t})',
+    'i=globalThis.axhubBridge?xsi(e||n,{stripGptPrefix:t}):e==null?`Custom`:xsi(e,{stripGptPrefix:t})');
+  source = replace(source, 'modelLabel:xsi(i.displayName,{stripGptPrefix:n})',
+    'modelLabel:xsi(i.displayName||(globalThis.axhubBridge?i.model:i.displayName),{stripGptPrefix:n})');
   return source;
 }
 
@@ -78,6 +82,15 @@ export function patchSettingsNavigation(source) {
 }
 
 export function patchEffortPicker(source) {
+  source = replace(source, 'function tU(e){let t=',
+    'function tU(e){if(globalThis.axhubBridge&&!(typeof e.displayName===`string`&&e.displayName.trim()))e={...e,displayName:e.model||e.slug||``};let t=');
+  source = replace(source, 'xt=Xx(je,Ae),St=',
+    'xt=Xx(je,Ae),axhubModelName=globalThis.axhubBridge?xt?.displayName:ke?.displayName,St=');
+  source = replace(source,
+    'modelLabel:u.formatMessage({id:`composer.mode.local.model.custom`,defaultMessage:`Custom`,description:`Custom model from config`})',
+    'modelLabel:globalThis.axhubBridge?Ae:u.formatMessage({id:`composer.mode.local.model.custom`,defaultMessage:`Custom`,description:`Custom model from config`})');
+  source = replace(source, 't[163]!==ke?.displayName', 't[163]!==axhubModelName');
+  source = replace(source, 't[163]=ke?.displayName', 't[163]=axhubModelName');
   source = replace(source, '(jt===`model`||ue?.isModelLocked===!0)&&(Mt=Ct.filter',
     '(globalThis.axhubBridge||jt===`model`||ue?.isModelLocked===!0)&&(Mt=Ct.filter');
   source = replace(source, 'skipExperimentExposure:he||jt===`model`',
@@ -86,11 +99,17 @@ export function patchEffortPicker(source) {
   const originalOpen = `openLabel:jt===\`model\`&&!he?(0,hW.jsx)(q,${descriptor}):void 0`;
   const legacyOpen = 'openLabel:jt===`model`&&!he?(0,hW.jsx)(q,{...IH[wt]}):void 0';
   if (source.includes(legacyOpen)) source = source.replace(legacyOpen, originalOpen);
-  const selectionLabel = '(0,hW.jsxs)(`span`,{className:`flex min-w-0 items-center gap-1`,children:[(0,hW.jsx)(tU,{model:Ae,displayName:ke?.displayName,stripGptPrefix:!0}),(0,hW.jsx)(cV,{collapse:`none`,children:(0,hW.jsx)(q,{...IH[wt]})})]})';
-  source = replace(source, originalOpen,
-    `openLabel:globalThis.axhubBridge?${selectionLabel}:jt===\`model\`&&!he?(0,hW.jsx)(q,{...IH[wt]}):void 0`);
+  const previousLabel = '(0,hW.jsxs)(`span`,{className:`flex min-w-0 items-center gap-1`,children:[(0,hW.jsx)(tU,{model:Ae,displayName:ke?.displayName,stripGptPrefix:!0}),(0,hW.jsx)(cV,{collapse:`none`,children:(0,hW.jsx)(q,{...IH[wt]})})]})';
+  const selectionLabel = previousLabel.replace('displayName:ke?.displayName', 'displayName:axhubModelName');
+  const openLabel = `openLabel:globalThis.axhubBridge?${selectionLabel}:jt===\`model\`&&!he?(0,hW.jsx)(q,{...IH[wt]}):void 0`;
+  const previousOpen = `openLabel:globalThis.axhubBridge?${previousLabel}:jt===\`model\`&&!he?(0,hW.jsx)(q,{...IH[wt]}):void 0`;
+  if (source.includes(previousOpen)) source = source.replace(previousOpen, openLabel);
+  source = replace(source, originalOpen, openLabel);
   source = replace(source, 'selectedLabel:he?(0,hW.jsxs)(`span`,{className:`flex min-w-0 items-center gap-1`',
     'selectedLabel:(globalThis.axhubBridge||he)?(0,hW.jsxs)(`span`,{className:`flex min-w-0 items-center gap-1`');
+  source = replace(source,
+    'children:VAe}),(0,hW.jsx)(tU,{model:Ae,displayName:ke?.displayName,stripGptPrefix:!0})',
+    'children:VAe}),(0,hW.jsx)(tU,{model:Ae,displayName:axhubModelName,stripGptPrefix:!0})');
   source = replace(source, `j.formatMessage(${descriptor})`, 'j.formatMessage(IH[Ze.reasoningEffort])');
   return source;
 }

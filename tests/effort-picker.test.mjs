@@ -102,7 +102,8 @@ function triggerText(selection, locale = 'en', open = false) {
   const descriptors = Object.fromEntries(efforts.map((effort, index) => [effort, { defaultMessage: reasoningLabels[locale][index] }]));
   const context = vm.createContext({
     axhubBridge: {}, hW: { jsx, jsxs: jsx }, q: 'message', tU: 'model', cV: 'effort',
-    Ae: selection.model, ke: { displayName: selection.modelLabel }, wt: selection.reasoningEffort,
+    Ae: selection.model, ke: { displayName: selection.modelLabel }, axhubModelName: selection.modelLabel,
+    wt: selection.reasoningEffort,
     IH: descriptors, he: false, We: true, jt: 'model',
   });
   const element = vm.runInContext(`(${patched.primary.slice(property.value.start, property.value.end)})`, context);

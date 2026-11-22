@@ -165,15 +165,34 @@ patch('app-server/src/request_processors/thread_processor.rs',s=>{
     '        let model_provider_filter = match model_providers {\n',
     '        let model_provider_filter = match model_providers {\n            None if std::env::var_os("AXHUB_MODE").is_some() => None,\n',
   );
-  return once(s,
+  s=once(s,
     '        if !matches!(config_snapshot.history_mode, ThreadHistoryMode::Paginated) {',
     '        if std::env::var_os("AXHUB_MODE").is_none()\n            && !matches!(config_snapshot.history_mode, ThreadHistoryMode::Paginated) {',
   );
+  return once(s,
+    `        let (turns_backwards_cursor, items_backwards_cursor) =
+            Self::paginated_resume_backwards_cursors(self.thread_store.as_ref(), thread_id).await?;
+        Ok(ThreadRevertResponse {`,
+    `        let (turns_backwards_cursor, items_backwards_cursor) =
+            if matches!(thread.history_mode, ApiThreadHistoryMode::Paginated) {
+                Self::paginated_resume_backwards_cursors(self.thread_store.as_ref(), thread_id).await?
+            } else {
+                (None, None)
+            };
+        Ok(ThreadRevertResponse {`,
+  );
 });
-// Reuse the immutable rollout cutover and CAS; old transcripts remain recoverable.
+// Canonicalize just the edited legacy thread before using paginated-only revert.
+writeChanged(path.join(base,'thread-store/src/local/axhub_revert_migration.rs'),
+  fs.readFileSync(path.join(root,'backend/overlay/axhub_revert_migration.rs')));
+patch('thread-store/src/local/rollout_migration.rs',
+  s=>`${s}\ninclude!("axhub_revert_migration.rs");\n`);
 patch('thread-store/src/local/revert_thread.rs',s=>once(s,
-  '    if source_meta.history_mode != ThreadHistoryMode::Paginated {',
-  '    if std::env::var_os("AXHUB_MODE").is_none()\n        && source_meta.history_mode != ThreadHistoryMode::Paginated {',
+  '    let _lifecycle_guard = store.live_writer_locks.lock_lifecycle(thread_id).await;',
+  `    if std::env::var_os("AXHUB_MODE").is_some() {
+        store.prepare_axhub_revert_history(thread_id).await?;
+    }
+    let _lifecycle_guard = store.live_writer_locks.lock_lifecycle(thread_id).await;`,
 ));
 // Build the complete upstream CLI, including its native app-server subcommand.
 // Restore the previously generated standalone entry point, if present.
