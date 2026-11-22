@@ -7,10 +7,17 @@ use codex_protocol::protocol::TokenUsage;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) async fn stream(thread_id: &str, model: &str, prompt: &Prompt) -> Result<ResponseStream> {
-    let route = axhub_native::config::resolve(thread_id, model)
+pub(crate) async fn stream(
+    thread_id: &str,
+    model: &str,
+    prompt: &Prompt,
+    effort: Option<codex_protocol::openai_models::ReasoningEffort>,
+) -> Result<ResponseStream> {
+    let mut route = axhub_native::config::resolve(thread_id, model)
         .await
         .map_err(|e| CodexErr::InvalidRequest(e.to_string()))?;
+    // The native composer owns this setting, including clearing a legacy override.
+    route.model.reasoning_effort = effort.map(|value| value.to_string());
     let cwd = axhub_native::config::workspace(thread_id);
     let instructions = axhub_native::kernels::prompt(&route, &prompt.base_instructions.text, &cwd);
     let mut tools = codex_tools::create_tools_json_for_responses_api(&prompt.tools)?;

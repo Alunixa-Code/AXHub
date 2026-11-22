@@ -388,6 +388,31 @@ pub(crate) fn responses_input(input: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+fn effort_level(value: &str) -> Option<&'static str> {
+    match value.trim().to_ascii_lowercase().replace([' ', '-', '_'], "").as_str() {
+        "none" | "zero" => Some("none"),
+        "minimal" | "min" => Some("minimal"),
+        "low" => Some("low"),
+        "medium" | "standard" => Some("medium"),
+        "high" | "extended" => Some("high"),
+        "xhigh" | "extrahigh" | "max" | "ultra" | "persistent" => Some("xhigh"),
+        _ => None,
+    }
+}
+
+fn thinking_budget(effort: &str, max: u32) -> Option<u32> {
+    if effort == "none" || max <= 1024 {
+        return None;
+    }
+    let divisor = match effort {
+        "minimal" => 16,
+        "low" => 4,
+        "medium" => 2,
+        _ => 1,
+    };
+    Some((max / divisor).max(1024).min(max - 1))
+}
+
 pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
     validate_endpoint(&request.route.provider.base_url)?;
     let restored;
@@ -411,6 +436,7 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
     let route = &request.route;
     let base = route.provider.base_url.trim_end_matches('/');
     let model = &route.model.model;
+    let effort = route.model.reasoning_effort.as_deref().and_then(effort_level);
     let (tools, _) = tool_names(&request.tools);
     let mut headers = route.provider.headers.clone();
     headers.insert("content-type".into(), "application/json".into());
@@ -418,7 +444,16 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
     let (url, mut body) = match route.provider.protocol {
         NativeProtocol::Responses => {
             let mut body = json!({"model":model,"instructions":request.instructions,"input":responses_input(&request.input),"tools":request.tools,"stream":true,"store":false,"parallel_tool_calls":true,"max_output_tokens":max,"include":["reasoning.encrypted_content"]});
-            if let Some(effort) = &route.model.reasoning_effort {
+            if let Some(effort) = effort {
+                let effort = if effort == "xhigh" {
+                    if model.starts_with("gpt-5.") || model.starts_with("gpt-6") {
+                        "xhigh"
+                    } else {
+                        "high"
+                    }
+                } else {
+                    effort
+                };
                 body["reasoning"] = json!({"effort":effort,"summary":"auto"});
             }
             (format!("{base}/responses"), body)
@@ -429,8 +464,17 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
             if !tools.is_empty() {
                 body["tools"] = json!(tools);
             }
-            if let Some(effort) = &route.model.reasoning_effort {
+            if let Some(effort) = effort {
+                // This protocol's common denominator is low / medium / high.
+                let effort = match effort {
+                    "none" => None,
+                    "minimal" | "low" => Some("low"),
+                    "medium" => Some("medium"),
+                    _ => Some("high"),
+                };
+                if let Some(effort) = effort {
                 body["reasoning_effort"] = json!(effort);
+                }
             }
             (format!("{base}/chat/completions"), body)
         }
@@ -446,7 +490,22 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
                 body["tools"].as_array_mut().unwrap().last_mut().unwrap()["cache_control"] =
                     json!({"type":"ephemeral"});
             }
-            if let Some(budget) = route.model.thinking_budget {
+            if effort == Some("xhigh")
+                || effort.is_some_and(|value| value != "none")
+                    && (model.contains("4-6") || model.contains("4.6") || model.contains("4-7") || model.contains("4.7"))
+            {
+                body["thinking"] = json!({"type":"adaptive"});
+                body["output_config"] = json!({"effort": match effort {
+                    Some("minimal" | "low") => "low",
+                    Some("medium") => "medium",
+                    _ => "high",
+                }});
+            } else if effort == Some("none") {
+                body["thinking"] = json!({"type":"disabled"});
+            } else if let Some(budget) = effort
+                .and_then(|value| thinking_budget(value, max))
+                .or_else(|| effort.is_none().then_some(route.model.thinking_budget).flatten())
+            {
                 if budget < 1024 || budget >= max {
                     bail!(
                         "Anthropic thinking budget must be at least 1024 and below max output tokens"
@@ -465,7 +524,21 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
             if !tools.is_empty() {
                 body["tools"] = json!([{"functionDeclarations":tools}]);
             }
-            if let Some(budget) = route.model.thinking_budget {
+            if let Some(effort) = effort {
+                if model.contains("gemini-3") {
+                    let level = match effort {
+                        "none" | "minimal" | "low" => "low",
+                        "medium" if model.contains("flash") => "medium",
+                        _ => "high",
+                    };
+                    body["generationConfig"]["thinkingConfig"] =
+                        json!({"thinkingLevel":level,"includeThoughts":true});
+                } else {
+                    let budget = thinking_budget(effort, max).unwrap_or(0);
+                    body["generationConfig"]["thinkingConfig"] =
+                        json!({"thinkingBudget":budget,"includeThoughts":true});
+                }
+            } else if let Some(budget) = route.model.thinking_budget {
                 body["generationConfig"]["thinkingConfig"] =
                     json!({"thinkingBudget":budget,"includeThoughts":true});
             }

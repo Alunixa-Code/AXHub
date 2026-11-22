@@ -197,6 +197,8 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
         .find(|m| m.id == model_id || m.model == model_id)
         .with_context(|| format!("Choose a configured model in AXHub settings ({model_id})"))?
         .clone();
+    // Persisted model entries from older versions must never override turn settings.
+    model.reasoning_effort = None;
     if let Some(kernel) = selection.and_then(|s| s.kernel) {
         model.kernel = kernel;
     }

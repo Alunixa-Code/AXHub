@@ -47,7 +47,7 @@ for(const [source,dest] of [['axhub.rs','core/src/axhub.rs'],['axhub_compact.rs'
 }
 patch('core/Cargo.toml',s=>once(s,'[dependencies]','[dependencies]\naxhub-native = { path = "../axhub-native" }'));
 patch('core/src/lib.rs',s=>once(s,'mod client;','mod client;\nmod axhub;\nmod axhub_compact;'));
-patch('core/src/client.rs',s=>once(s,'        let wire_api = self.client.state.provider.info().wire_api;','        if std::env::var_os("AXHUB_MODE").is_some() {\n            return crate::axhub::stream(&self.client.state.thread_id.to_string(), &model_info.slug, prompt).await;\n        }\n        let wire_api = self.client.state.provider.info().wire_api;'));
+patch('core/src/client.rs',s=>once(s,'        let wire_api = self.client.state.provider.info().wire_api;','        if std::env::var_os("AXHUB_MODE").is_some() {\n            return crate::axhub::stream(&self.client.state.thread_id.to_string(), &model_info.slug, prompt, effort).await;\n        }\n        let wire_api = self.client.state.provider.info().wire_api;'));
 // The isolated host provider is a placeholder. Dispatch compaction from the
 // real per-conversation AXHub route, not the placeholder's capabilities.
 patch('core/src/tasks/compact.rs',s=>{
@@ -160,9 +160,20 @@ patch('app-server/src/request_processors/catalog_processor.rs',s=>once(s,
         };
         let (config, models_manager) = match requested_provider {`,
 ));
-patch('app-server/src/request_processors/thread_processor.rs',s=>once(s,
-  '        let model_provider_filter = match model_providers {\n',
-  '        let model_provider_filter = match model_providers {\n            None if std::env::var_os("AXHUB_MODE").is_some() => None,\n',
+patch('app-server/src/request_processors/thread_processor.rs',s=>{
+  s=once(s,
+    '        let model_provider_filter = match model_providers {\n',
+    '        let model_provider_filter = match model_providers {\n            None if std::env::var_os("AXHUB_MODE").is_some() => None,\n',
+  );
+  return once(s,
+    '        if !matches!(config_snapshot.history_mode, ThreadHistoryMode::Paginated) {',
+    '        if std::env::var_os("AXHUB_MODE").is_none()\n            && !matches!(config_snapshot.history_mode, ThreadHistoryMode::Paginated) {',
+  );
+});
+// Reuse the immutable rollout cutover and CAS; old transcripts remain recoverable.
+patch('thread-store/src/local/revert_thread.rs',s=>once(s,
+  '    if source_meta.history_mode != ThreadHistoryMode::Paginated {',
+  '    if std::env::var_os("AXHUB_MODE").is_none()\n        && source_meta.history_mode != ThreadHistoryMode::Paginated {',
 ));
 // Build the complete upstream CLI, including its native app-server subcommand.
 // Restore the previously generated standalone entry point, if present.
