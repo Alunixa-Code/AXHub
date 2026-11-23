@@ -567,3 +567,16 @@ const mediaLabels = {
   },
 };
 for (const [locale, labels] of Object.entries(mediaLabels)) Object.assign(dictionaries[locale], labels);
+const surfaceLabels = {
+  en: ['Controls and panel overlay', 'Separate from the window overlay. Improves inputs, floating panels and cards.', 'Match the application theme', 'Surface overlay color', 'Surface overlay opacity'],
+  'zh-CN': ['控件与输入框遮罩', '独立于全局窗口遮罩，提高输入框、浮层和卡片的辨识度。', '自动适配应用主题', '界面框体遮罩颜色', '界面框体遮罩不透明度'],
+  'zh-TW': ['控制項與輸入框遮罩', '獨立於全域視窗遮罩，提高輸入框、浮層與卡片的辨識度。', '自動配合應用程式佈景主題', '介面框體遮罩色彩', '介面框體遮罩不透明度'],
+  ja: ['コントロールとパネルのオーバーレイ', 'ウィンドウのオーバーレイとは独立して、入力欄、ポップアップ、カードを見やすくします。', 'アプリのテーマに合わせる', 'パネルのオーバーレイ色', 'パネルのオーバーレイ不透明度'],
+  ko: ['컨트롤 및 패널 오버레이', '창 오버레이와 별도로 입력창, 팝업 및 카드의 가독성을 높입니다.', '앱 테마에 맞추기', '패널 오버레이 색상', '패널 오버레이 불투명도'],
+  es: ['Superposición de controles y paneles', 'Independiente del fondo de ventana. Mejora los campos, paneles flotantes y tarjetas.', 'Usar el tema de la aplicación', 'Color de superposición de paneles', 'Opacidad de superposición de paneles'],
+  fr: ['Voile des contrôles et panneaux', 'Indépendant du voile de la fenêtre. Améliore les champs, panneaux flottants et cartes.', 'Suivre le thème de l’application', 'Couleur du voile des panneaux', 'Opacité du voile des panneaux'],
+  de: ['Overlay für Steuerelemente und Bereiche', 'Unabhängig vom Fenster-Overlay. Verbessert Eingaben, schwebende Bereiche und Karten.', 'An das App-Design anpassen', 'Overlay-Farbe der Bereiche', 'Overlay-Deckkraft der Bereiche'],
+};
+for (const [locale, labels] of Object.entries(surfaceLabels))
+  ['surfaceOverlayTitle', 'surfaceOverlaySub', 'surfaceOverlayAutomatic', 'surfaceOverlayColor', 'surfaceOverlayOpacity']
+    .forEach((key, index) => { dictionaries[locale][key] = labels[index]; });

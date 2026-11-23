@@ -4,6 +4,8 @@ const LAYER_ID = 'axhub-background-layer';
 const BACKGROUND_PROPERTIES = [
   '--axhub-background-opacity', '--axhub-background-blur',
   '--axhub-background-overlay-color', '--axhub-background-overlay-opacity',
+  '--axhub-surface-overlay-color', '--axhub-surface-overlay-opacity',
+  '--axhub-surface-text', '--axhub-surface-text-secondary',
 ];
 
 function ensureLayer() {
@@ -54,6 +56,21 @@ export function mountBackground() {
     document.documentElement.style.setProperty('--axhub-background-blur', `${Number(background.blur ?? 0)}px`);
     document.documentElement.style.setProperty('--axhub-background-overlay-color', background.overlay_color || '#000000');
     document.documentElement.style.setProperty('--axhub-background-overlay-opacity', `${Number(background.overlay_opacity ?? 42) / 100}`);
+    const surfaceColor = background.surface_overlay_color;
+    const customColor = /^#[\da-f]{6}$/i.test(surfaceColor ?? '');
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--axhub-surface-overlay-opacity', `${Number(background.surface_overlay_opacity ?? 82) / 100}`);
+    if (customColor) {
+      rootStyle.setProperty('--axhub-surface-overlay-color', surfaceColor);
+      const [r, g, b] = surfaceColor.slice(1).match(/../g).map(value => parseInt(value, 16) / 255)
+        .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+      const dark = .2126 * r + .7152 * g + .0722 * b < .179;
+      rootStyle.setProperty('--axhub-surface-text', `var(--gray-fixed-${dark ? '50' : '950'})`);
+      rootStyle.setProperty('--axhub-surface-text-secondary', `var(--gray-fixed-${dark ? '250' : '700'})`);
+    } else {
+      for (const name of ['--axhub-surface-overlay-color', '--axhub-surface-text', '--axhub-surface-text-secondary'])
+        rootStyle.removeProperty(name);
+    }
     if (background.source_type === 'video') {
       if (!(currentVideo instanceof HTMLVideoElement) || currentVideo.src !== background.media_url) {
         clearMedia();

@@ -11,8 +11,73 @@
 .axhub-background-image,.axhub-background-video{display:block;width:100%;height:100%;object-fit:cover;filter:blur(var(--axhub-background-blur,0px));opacity:var(--axhub-background-opacity,1);transform:translateZ(0);will-change:transform,opacity}
 html.axhub-custom-background,html.axhub-custom-background body{background:transparent!important}
 html.axhub-custom-background #root{position:relative;z-index:1;background:transparent!important}
-html.axhub-custom-background,html.axhub-custom-background :is(#root,[data-theme]){--axhub-surface-soft:color-mix(in srgb,var(--axhub-background-overlay-color,#000) 10%,transparent);--axhub-surface-panel:color-mix(in srgb,var(--axhub-background-overlay-color,#000) 22%,transparent);--app-color-background-surface:transparent!important;--app-color-background-surface-under:transparent!important;--app-color-background-shell:transparent!important;--app-color-background-application-menu:transparent!important;--app-color-background-editor-opaque:var(--axhub-surface-soft)!important;--app-color-background-elevated-primary:var(--axhub-surface-panel)!important;--app-color-background-elevated-primary-opaque:var(--axhub-surface-panel)!important;--app-color-background-elevated-secondary:var(--axhub-surface-soft)!important;--app-color-background-elevated-secondary-opaque:var(--axhub-surface-soft)!important;--app-color-background-card:var(--axhub-surface-soft)!important;--app-color-background-recovery:var(--axhub-surface-soft)!important;--color-surface:transparent!important;--color-surface-secondary:transparent!important;--color-surface-tertiary:var(--axhub-surface-soft)!important;--color-surface-card:var(--axhub-surface-soft)!important;--color-surface-canvas:transparent!important;--color-surface-recovery:var(--axhub-surface-soft)!important;--color-surface-elevated:var(--axhub-surface-panel)!important;--color-surface-elevated-secondary:var(--axhub-surface-soft)!important;--color-background-primary:transparent!important;--color-background-primary-soft:var(--axhub-surface-soft)!important;--color-background-panel:var(--axhub-surface-panel)!important;--color-background-backdrop:var(--axhub-surface-panel)!important;--color-background-composer-primary:var(--axhub-surface-soft)!important;--color-background-composer-surface:var(--axhub-surface-soft)!important;--color-background-composer-action-bar:var(--axhub-surface-soft)!important;--codex-titlebar-tint:transparent!important;--app-shell-panel-background:transparent!important;--app-shell-tab-background:var(--axhub-surface-soft)!important;--app-shell-sidebar-popover-background:var(--axhub-surface-panel)!important}
+html.axhub-custom-background,html.axhub-custom-background :is(#root,[data-theme]){
+  --axhub-surface-base:var(--axhub-surface-overlay-color,var(--gray-50));
+  --axhub-surface-panel:color-mix(in srgb,var(--axhub-surface-base) calc(var(--axhub-surface-overlay-opacity,.82)*100%),transparent);
+  --axhub-surface-soft:var(--axhub-surface-panel);
+  --axhub-surface-border:color-mix(in srgb,var(--app-color-text-foreground) 30%,transparent);
+  --axhub-action-fill:var(--app-color-text-foreground);
+  --axhub-action-text:var(--gray-0);
+  --app-color-background-surface:transparent!important;--app-color-background-surface-under:transparent!important;
+  --app-color-background-shell:transparent!important;--app-color-background-application-menu:transparent!important;
+  --app-color-background-editor-opaque:var(--axhub-surface-panel)!important;
+  --app-color-background-elevated-primary:var(--axhub-surface-panel)!important;
+  --app-color-background-elevated-primary-opaque:var(--axhub-surface-panel)!important;
+  --app-color-background-elevated-secondary:var(--axhub-surface-panel)!important;
+  --app-color-background-elevated-secondary-opaque:var(--axhub-surface-panel)!important;
+  --app-color-background-card:var(--axhub-surface-panel)!important;
+  --app-color-background-recovery:var(--axhub-surface-panel)!important;
+  --color-surface:transparent!important;--color-surface-secondary:transparent!important;
+  --color-surface-tertiary:var(--axhub-surface-panel)!important;--color-surface-card:var(--axhub-surface-panel)!important;
+  --color-surface-canvas:transparent!important;--color-surface-recovery:var(--axhub-surface-panel)!important;
+  --color-surface-elevated:var(--axhub-surface-panel)!important;--color-surface-elevated-secondary:var(--axhub-surface-panel)!important;
+  --color-background-primary:transparent!important;--color-background-primary-soft:var(--axhub-surface-panel)!important;
+  --color-background-panel:var(--axhub-surface-panel)!important;--color-background-backdrop:var(--axhub-surface-panel)!important;
+  --color-background-composer-primary:var(--axhub-action-fill)!important;
+  --color-text-composer-primary:var(--axhub-action-text)!important;
+  --app-color-text-primary-solid:var(--axhub-action-text)!important;
+  --color-text-primary-solid:var(--axhub-action-text)!important;
+  --color-background-composer-surface:var(--axhub-surface-panel)!important;
+  --color-background-composer-action-bar:var(--axhub-surface-panel)!important;
+  --codex-titlebar-tint:transparent!important;--app-shell-panel-background:transparent!important;
+  --app-shell-tab-background:var(--axhub-surface-panel)!important;
+  --app-shell-sidebar-popover-background:var(--axhub-surface-panel)!important
+}
 html.axhub-custom-background #root :is([data-app-shell-frame],[data-app-shell-page-surface],[data-app-shell-main-surface],[data-app-shell-titlebar],.app-shell-left-panel){background-color:transparent!important;background-image:none!important}
+/* Native surfaces, including portalled Radix dialogs/popovers outside #root. */
+html.axhub-custom-background :is(
+  ._ComposerLayoutRoot_15oep_2:not([data-composer-utility-bar-variant=home]),
+  [data-composer-utility-bar-variant=home] ._ComposerLayoutBody_15oep_2,
+  [role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=tooltip],
+  [data-radix-popper-content-wrapper]>[data-state],
+  [data-sonner-toast],.axhub-kernel,.axhub-imagegen-card figure,
+  [data-markdown-copy=code-block],.diffs-container,form.rounded-3xl:has([contenteditable=true]),
+  .rounded-lg.border,.rounded-xl.border,.rounded-2xl.border,
+  input:not([type=range],[type=color],[type=checkbox],[type=radio],[type=hidden]),textarea
+){
+  --color-text:var(--axhub-surface-text,var(--app-color-text-foreground));
+  --color-text-secondary:var(--axhub-surface-text-secondary,var(--app-color-text-foreground-secondary));
+  background-color:var(--axhub-surface-panel)!important;
+  color:var(--color-text);
+  backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  border-color:var(--axhub-surface-border)!important;
+  box-shadow:inset 0 0 0 1px var(--axhub-surface-border)
+}
+html.axhub-custom-background :is(button.size-token-button-composer,button.bg-composer-primary,._ComposerLayoutRoot_15oep_2 button.bg-primary-solid,form.rounded-3xl button[type=submit].bg-primary-solid){
+  transition-property:opacity,background-color!important;
+  background-color:var(--axhub-action-fill)!important;color:var(--axhub-action-text)!important;
+  border:1px solid var(--axhub-surface-border);box-shadow:0 0 0 1px var(--axhub-action-text)
+}
+html.axhub-custom-background :is(button.size-token-button-composer,button.bg-composer-primary,._ComposerLayoutRoot_15oep_2 button.bg-primary-solid,form.rounded-3xl button[type=submit].bg-primary-solid):not(:disabled,[aria-disabled=true]){
+  opacity:1!important
+}
+html.axhub-custom-background :is(button.size-token-button-composer,button.bg-composer-primary,._ComposerLayoutRoot_15oep_2 button.bg-primary-solid,form.rounded-3xl button[type=submit].bg-primary-solid):not(:disabled,[aria-disabled=true]):hover{
+  background-color:var(--gray-850)!important
+}
+html.axhub-custom-background :is(button.size-token-button-composer,button.bg-composer-primary,._ComposerLayoutRoot_15oep_2 button.bg-primary-solid,form.rounded-3xl button[type=submit].bg-primary-solid):focus-visible{
+  outline:2px solid var(--color-ring);outline-offset:3px
+}
+html.axhub-custom-background :is(button.size-token-button-composer,button.bg-composer-primary) :is(svg,.text-composer-primary){color:inherit!important}
 .axhub-imagegen-card{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:var(--spacing);margin:var(--spacing) 0}
 .axhub-imagegen-card figure{margin:0;padding:var(--spacing);border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-background-primary-soft);color:var(--color-text)}
 .axhub-imagegen-preview{display:block;width:100%;max-height:360px;object-fit:contain;border-radius:var(--radius-sm);cursor:zoom-in;background:var(--color-background-secondary)}

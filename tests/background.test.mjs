@@ -151,6 +151,32 @@ test('background editing previews synchronously, debounces 200ms, serializes wri
   assert.deepEqual(errors, []);
 });
 
+test('surface overlays migrate old settings, validate independently and never touch the model catalogue', t => {
+  const { directory, store } = fixture(t);
+  assert.equal(store.state().background.surface_overlay_color, 'auto');
+  assert.equal(store.state().background.surface_overlay_opacity, 82);
+  const read = fs.readFileSync;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    assert.notEqual(file, store.catalogFile);
+    return read(file, ...args);
+  });
+  const global = store.state().background.overlay_opacity;
+  for (const opacity of [0, 30, 82, 100])
+    store.saveBackground({ surface_overlay_color: '#E8DCC0', surface_overlay_opacity: opacity });
+  assert.equal(store.state().background.overlay_opacity, global);
+  assert.equal(store.state().background.surface_overlay_opacity, 100);
+  t.mock.restoreAll();
+  const restarted = new HubStore(directory, { isEncryptionAvailable: () => false });
+  assert.equal(restarted.state().background.surface_overlay_color, '#E8DCC0');
+  assert.equal(restarted.state().background.surface_overlay_opacity, 100);
+  for (const opacity of [-1, 101, 1.5, 'nope'])
+    assert.throws(() => store.saveBackground({ surface_overlay_opacity: opacity }), /Surface overlay opacity/);
+  for (const color of ['red', '#123', '#12345678', 'url(https://invalid.test)'])
+    assert.throws(() => store.saveBackground({ surface_overlay_color: color }), /surface overlay color/i);
+  store.saveBackground({ surface_overlay_color: 'auto' });
+  assert.equal(store.state().background.surface_overlay_opacity, 100);
+});
+
 test('local background media serves byte ranges, suffixes and HEAD without exposing arbitrary files or API credentials', async t => {
   const { directory, store } = fixture(t), video = path.join(directory, 'clip 中文 #.webm');
   const bytes = Buffer.from('0123456789abcdef');

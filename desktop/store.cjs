@@ -18,6 +18,7 @@ const IMAGE_DEFAULTS = Object.freeze({
 const BACKGROUND_DEFAULTS = Object.freeze({
   enabled: false, source_path: '', source_type: '', overlay_color: '#000000',
   overlay_opacity: 42, background_opacity: 100, blur: 0,
+  surface_overlay_color: 'auto', surface_overlay_opacity: 82,
 });
 function check(condition, message) { if (!condition) throw new Error(message); }
 function text(value, name, max = 4096) {
@@ -297,6 +298,10 @@ class HubStore {
     next.background_opacity = Number(next.background_opacity);
     next.blur = Number(next.blur);
     next.overlay_color = text(next.overlay_color || '#000000', 'overlay color', 32);
+    next.surface_overlay_color = text(next.surface_overlay_color, 'surface overlay color', 16);
+    check(next.surface_overlay_color === 'auto' || /^#[\da-f]{6}$/i.test(next.surface_overlay_color), 'Surface overlay color must be auto or #RRGGBB');
+    check(Number.isInteger(Number(next.surface_overlay_opacity)) && Number(next.surface_overlay_opacity) >= 0 && Number(next.surface_overlay_opacity) <= 100, 'Surface overlay opacity must be 0-100');
+    next.surface_overlay_opacity = Number(next.surface_overlay_opacity);
     this.data.background = next;
     this.save({ catalog: false });
     return this.state();

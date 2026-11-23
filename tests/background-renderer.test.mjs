@@ -18,7 +18,7 @@ const archive = process.env.AXHUB_TEST_ASAR || path.join(root, '.build/upstream/
 const available = fs.existsSync(archive);
 
 test('native Appearance controls show full-window local image/video and restore original surfaces', {
-  skip: !available, timeout: 60_000,
+  skip: !available, timeout: 120_000,
 }, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-background-renderer-'));
   let control, server, browser;
@@ -36,10 +36,16 @@ test('native Appearance controls show full-window local image/video and restore 
   fs.writeFileSync(imageFile, Buffer.from(fixture.image, 'base64'));
   fs.writeFileSync(videoFile, Buffer.from(fixture.video, 'base64'));
   const store = new HubStore(directory, { isEncryptionAvailable: () => false });
+  store.saveBackground({ surface_overlay_opacity: 0 });
   control = await startControl(store);
   const names = asar.listPackage(archive).map(name => name.replaceAll('\\', '/').replace(/^\//, ''));
   const read = name => asar.extractFile(archive, name.split('/').join(path.sep));
   const shared = names.find(name => name.startsWith('webview/assets/app-shared-') && name.endsWith('.js')).replace('webview', '');
+  const initial = names.find(name => /^webview\/assets\/app-initial-.*\.js$/.test(name)).replace('webview', '');
+  const initialSource = read(`webview${initial}`).toString();
+  assert(initialSource.includes('MIt as Zzn') && initialSource.includes('IIt as Qzn'), 'Use the pinned original submit component');
+  const userMessage = read(names.find(name => /^webview\/assets\/user-message-[a-f0-9]+\.js$/.test(name))).toString();
+  assert(userMessage.includes('relative flex w-full flex-col rounded-3xl bg-text/5 dark:bg-primary-soft'));
   const styles = names.filter(name => /^webview\/assets\/(?:app-shared-|app-initial-|app-primary-).*\.css$/.test(name));
   const baselineHtml = read('webview/index.html').toString();
   const meta = patchBackgroundCsp(baselineHtml).match(/<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*>/i)[0];
@@ -51,22 +57,35 @@ ${styles.map(name => `<link rel="stylesheet" href="${name.replace('webview', '')
 <aside class="app-shell-left-panel" data-region="sidebar">Projects</aside>
 <main data-app-shell-page-surface="true" data-app-shell-main-surface="default" class="_MainContentSurface_yl8z4_2" data-region="chat">
 <section id="settings" data-region="settings"></section>
-<div class="_ComposerLayoutRoot_15oep_2" data-composer-surface-variant="opaque" data-region="composer">Composer</div></main>
-<section class="bg-surface-tertiary" data-region="diff">Diff</section></div>
+<div class="_ComposerLayoutRoot_15oep_2" data-composer-surface-variant="opaque" data-region="composer"><div id="submit-controls"></div></div></main>
+<section class="bg-surface-tertiary" data-region="diff">Diff
+<form id="message-edit" class="relative flex w-full flex-col rounded-3xl bg-text/5 dark:bg-primary-soft"><div contenteditable="true">Edited message</div><div id="edit-submit"></div></form>
+<select class="axhub-kernel"><option>Claude</option></select>
+<div id="tool-card" class="rounded-lg border">Tool call</div>
+<div data-markdown-copy="code-block">Code block</div>
+<div class="diffs-container">Diff card</div>
+</section></div>
+<div id="portals"><div role="menu">Model picker</div><div role="dialog">Reasoning slider</div><div role="alertdialog">Confirm</div><div data-sonner-toast role="alert">Error toast</div><div id="settings-card" class="rounded-2xl border">Settings card</div></div>
 <script type="module" src="/fixture.js"></script></body></html>`;
   const fixtureCss = `html,body,#root{margin:0;width:100%;height:100%;overflow:hidden}
 #root{display:grid;grid-template-columns:220px 1fr 220px;grid-template-rows:48px 1fr;background:var(--app-color-background-shell)}
 header{grid-column:1/4;background:var(--app-color-background-application-menu)}
 aside{grid-column:1;grid-row:2;background:var(--app-color-background-surface-under)}
 main{grid-column:2;grid-row:2;display:flex;flex-direction:column;background:var(--app-color-background-surface)}
-#settings{flex:1;padding:24px;background:var(--color-surface)}
+#settings{flex:1;min-height:0;overflow:auto;padding:24px;background:var(--color-surface)}
 [data-region=composer]{min-height:96px;padding:24px}
 [data-region=diff]{grid-column:3;grid-row:2}
-[data-region]{color:var(--color-text);font-size:14px}`;
+[data-region]{color:var(--color-text);font-size:14px}
+#submit-controls{display:flex;gap:12px}
+#portals{position:fixed;top:80px;left:16px;width:185px;z-index:20}
+#portals>*{margin-bottom:12px;padding:12px;border-radius:var(--radius-lg)}
+[data-region=diff]>:is(div,form){margin:12px;padding:12px}`;
   const fixtureJs = `
 import {ggn as react,pnn as initReact,$fn as client} from ${JSON.stringify(shared)};
 import {BackgroundSettings} from '/assets/axhub-appearance.js';
 import {mountBackground} from '/assets/axhub-background.js';
+import {Button} from '/assets/axhub-native-ui.js';
+import {Zzn as SubmitButton,Qzn as initSubmitButton} from ${JSON.stringify(initial)};
 const callbacks=new Set();window.fixtureMedia='image';window.savedBackgrounds=[];
 window.axhubBridge={
  invoke:async(action,data={})=>{
@@ -78,7 +97,13 @@ window.axhubBridge={
  },
  subscribe:callback=>{callbacks.add(callback);return()=>callbacks.delete(callback)}
 };
-initReact();const React=react();window.disposeBackground=mountBackground();
+initReact();initSubmitButton();const React=react();window.disposeBackground=mountBackground();
+const icon=({className})=>React.createElement('svg',{className,viewBox:'0 0 20 20',width:20,height:20},React.createElement('path',{fill:'currentColor',d:'M4 4h12v12H4z'}));
+client().createRoot(document.getElementById('submit-controls')).render(React.createElement(React.Fragment,null,
+ React.createElement(SubmitButton,{ariaLabel:'Send',Icon:icon,onClick:()=>{window.sent=true}}),
+ React.createElement(SubmitButton,{ariaLabel:'Stop',Icon:icon,onClick:()=>{window.stopped=true}}),
+ React.createElement(SubmitButton,{ariaLabel:'Send disabled',disabled:true,Icon:icon})));
+client().createRoot(document.getElementById('edit-submit')).render(React.createElement(Button,{type:'submit',color:'primary',size:'toolbar'},'Send edit'));
 window.settingsRoot=client().createRoot(document.getElementById('settings'));
 window.settingsRoot.render(React.createElement(BackgroundSettings));`;
   const saves = [];
@@ -213,16 +238,119 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));`;
   await page.evaluate(() => { window.fixtureMedia = 'image'; });
   await page.getByRole('button', { name: 'Choose media', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('#axhub-background-layer img')?.naturalWidth > 0);
-  const enabled = page.getByRole('switch');
+  const enabled = page.getByRole('switch').first();
   await enabled.click();
   await page.waitForFunction(() => !document.documentElement.classList.contains('axhub-custom-background'));
   assert.deepEqual(await surfaces(), originalLight);
   assert.equal(await page.locator('#axhub-background-layer').isVisible(), false);
+  const independentSelectors = [
+    '[data-region=composer]', '#message-edit', '.axhub-kernel', '#tool-card',
+    '[data-markdown-copy=code-block]', '.diffs-container', '[role=menu]', '[role=dialog]',
+    '[role=alertdialog]', '[data-sonner-toast]', '#settings-card',
+  ];
+  const inspectIndependent = () => page.evaluate(selectors => Object.fromEntries(selectors.map(selector => {
+    const style = getComputedStyle(document.querySelector(selector));
+    return [selector, { background: style.backgroundColor, color: style.color, border: style.borderColor,
+      shadow: style.boxShadow, filter: style.backdropFilter }];
+  })), independentSelectors);
+  const inspectButtons = () => page.locator('#submit-controls button,#edit-submit button').evaluateAll(buttons => buttons.map(button => {
+    const style = getComputedStyle(button), icon = button.querySelector('svg');
+    return { label: button.getAttribute('aria-label') || button.textContent, background: style.backgroundColor,
+      color: style.color, icon: icon ? getComputedStyle(icon).color : style.color, opacity: style.opacity,
+      disabled: button.disabled, outline: style.outlineStyle, actionText: style.getPropertyValue('--axhub-action-text'),
+      gray: style.getPropertyValue('--gray-0'), parentTheme: button.closest('[data-theme]')?.getAttribute('data-theme'),
+      attributes: [button.type, button.getAttribute('data-color'), button.getAttribute('data-variant'), button.className] };
+  }));
+  const contrast = (a, b) => {
+    const luminance = value => {
+      const [r, g, b] = value.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => v / 255)
+        .map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+      return .2126 * r + .7152 * g + .0722 * b;
+    };
+    const x = luminance(a), y = luminance(b);
+    return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
+  };
+  const panelResults = [];
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    const beforePanels = await inspectIndependent(), beforeButtons = await inspectButtons();
+    await page.getByRole('button', { name: 'Choose media', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('#axhub-background-layer img')?.naturalWidth > 0);
+    const panelSlider = page.locator('input[type=range]').nth(3);
+    await panelSlider.evaluate(input => {
+      for (const value of ['35', '60', '82']) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    await page.waitForFunction(() => document.documentElement.style.getPropertyValue('--axhub-surface-overlay-opacity') === '0.82');
+    await page.waitForFunction(() => window.savedBackgrounds.at(-1)?.surface_overlay_opacity === 82);
+    assert.equal(saves.some(value => [35, 60].includes(value.surface_overlay_opacity)), false, 'Surface drags must persist only the debounced value');
+    const panels = await inspectIndependent(), buttons = await inspectButtons();
+    for (const [selector, style] of Object.entries(panels)) {
+      assert.match(style.background, /0\.82\)$/, `${theme}:${selector} must use the independent opacity: ${style.background}`);
+      assert.equal(style.filter, 'blur(10px)', `${theme}:${selector}`);
+      assert.notEqual(style.shadow, 'none', `${theme}:${selector} needs a visible outline`);
+    }
+    for (const button of buttons) {
+      assert(!button.background.startsWith('rgba'), `${theme}:${button.label} must remain solid`);
+      assert(!button.icon.startsWith('rgba') && contrast(button.background, button.icon) >= 4.5, `${theme}:${button.label} lost icon contrast: ${JSON.stringify(button)}`);
+      if (!button.disabled) assert.equal(button.opacity, '1');
+    }
+    const send = page.getByRole('button', { name: 'Send', exact: true });
+    await send.hover();
+    await page.waitForFunction(color => getComputedStyle(document.querySelector('#submit-controls button')).backgroundColor !== color, buttons[0].background);
+    const hovered = (await inspectButtons())[0];
+    assert.notEqual(hovered.background, buttons[0].background);
+    assert(contrast(hovered.background, hovered.icon) >= 4.5);
+    await page.keyboard.press('Tab');
+    await send.focus();
+    await page.keyboard.press('Tab');
+    const stop = page.getByRole('button', { name: 'Stop', exact: true });
+    assert.equal(await stop.evaluate(button => getComputedStyle(button).outlineStyle), 'solid');
+    await send.click();
+    await stop.click();
+    assert.equal(await page.evaluate(() => window.sent && window.stopped), true);
+    await page.mouse.move(1, 1);
+    await page.locator('input[type=range]').nth(0).evaluate(input => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '15');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    assert.deepEqual(await inspectIndependent(), panels, 'Global overlay must not change independent panels');
+    for (const value of ['0', '100']) {
+      await panelSlider.fill(value);
+      await page.waitForFunction(opacity => document.documentElement.style.getPropertyValue('--axhub-surface-overlay-opacity') === opacity,
+        String(Number(value) / 100));
+      const color = (await inspectIndependent())['[role=menu]'].background;
+      assert(value === '0' ? /(?:,\s*0\)|\/\s*0\))$/.test(color) : !color.startsWith('rgba'), `Panel opacity endpoint ${value}: ${color}`);
+    }
+    await panelSlider.fill('82');
+    await page.getByRole('switch').nth(1).click();
+    for (const color of ['#ffffff', '#000000']) {
+      await page.getByRole('textbox', { name: 'Surface overlay color' }).count().then(async count => {
+        const picker = count ? page.getByRole('textbox', { name: 'Surface overlay color' }) : page.locator('input[type=color]').nth(1);
+        await picker.fill(color);
+      });
+      await page.waitForFunction(color => document.documentElement.style.getPropertyValue('--axhub-surface-overlay-color') === color, color);
+      const custom = (await inspectIndependent())['[role=menu]'];
+      assert(contrast(color === '#ffffff' ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)', custom.color) >= 4.5);
+    }
+    await page.getByRole('switch').nth(1).click();
+    await page.waitForFunction(() => !document.documentElement.style.getPropertyValue('--axhub-surface-overlay-color'));
+    await page.screenshot({ path: path.join(screenshots, `native-surfaces-${theme}.png`) });
+    panelResults.push({ theme, panels, buttons, hovered, restore: true });
+    await enabled.click();
+    await page.waitForFunction(() => !document.documentElement.classList.contains('axhub-custom-background'));
+    await send.evaluate(button => button.blur());
+    assert.deepEqual(await inspectIndependent(), beforePanels, `${theme}: independent styles must restore exactly`);
+    assert.deepEqual(await inspectButtons(), beforeButtons, `${theme}: submit styles must restore exactly`);
+    assert.equal(await page.evaluate(() => /--axhub-(?:background|surface)-/.test(document.documentElement.style.cssText)), false);
+  }
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(screenshots, 'verification.json'), JSON.stringify({
     archive, boundary: 'Original native controls and CSS in a headless browser shell fixture; production loopback media/store and source renderer modules; no Electron launch.',
     fullWindowLayer: layer, originalSurfaces: original, activeSurfaces: active, imagePixels: pixels,
     video: { ...videoAttributes, decodedAndPlaying: true, pauseOnBlur: true, resumeOnFocus: true, pixels: videoPixels },
-    debouncedSave: true, opacityAndBlurPreview: true, restoredSurfaces: ['dark', 'light'], cspErrors: errors,
+    debouncedSave: true, opacityAndBlurPreview: true, panelResults, restoredSurfaces: ['dark', 'light'], cspErrors: errors,
   }, null, 2) + '\n');
 });
