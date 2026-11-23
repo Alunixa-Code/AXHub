@@ -17,12 +17,17 @@ export function providerErrors(values) {
   const errors = {};
   if (!/^[a-zA-Z0-9_.-]{1,96}$/.test(values.id ?? '')) errors.id = 'invalidId';
   if (!values.name?.trim()) errors.name = 'requiredField';
+  if (!['responses', 'chat_completions', 'anthropic_messages', 'gemini_native'].includes(values.protocol)) errors.protocol = 'invalidProtocol';
   try { normalizeBaseUrl(values.base_url ?? '', values.protocol); } catch (error) { errors.base_url = ['urlHttps','urlCredentials'].includes(error.message) ? error.message : 'invalidUrl'; }
   try {
     const headers = JSON.parse(values.headers || '{}');
     if (!headers || typeof headers !== 'object' || Array.isArray(headers)) throw new Error();
     for (const [key, value] of Object.entries(headers)) if (!/^[a-zA-Z0-9-]+$/.test(key) || /^(authorization|x-api-key|x-goog-api-key|cookie|host)$/i.test(key) || typeof value !== 'string' || /[\r\n]/.test(value)) throw new Error();
   } catch { errors.headers = 'invalidHeaders'; }
+  if (values.auto_compact_percent !== '' && values.auto_compact_percent != null) {
+    const percent = Number(values.auto_compact_percent);
+    if (!Number.isInteger(percent) || percent < 0 || percent > 100) errors.auto_compact_percent = 'invalidCompactPercent';
+  }
   return errors;
 }
 export function modelErrors(values, providers) {
@@ -31,6 +36,11 @@ export function modelErrors(values, providers) {
   if (!values.name?.trim()) errors.name = 'requiredField';
   if (!values.model?.trim()) errors.model = 'requiredField';
   if (!providers.some(p => p.id === values.provider_id)) errors.provider_id = 'chooseProvider';
+  if (!['codex', 'claude', 'dsh', 'custom'].includes(values.kernel)) errors.kernel = 'invalidKernel';
+  if (values.context_window !== undefined) {
+    const context = Number(values.context_window);
+    if (!Number.isSafeInteger(context) || context < 1) errors.context_window = 'invalidContextWindow';
+  }
   const max = Number(values.max_output_tokens || 8192);
   if (!Number.isInteger(max) || max < 256 || max > 256000) errors.max_output_tokens = 'invalidTokens';
   if (values.thinking_budget !== '' && values.thinking_budget != null) {
@@ -38,6 +48,11 @@ export function modelErrors(values, providers) {
     if (!Number.isInteger(budget) || budget < 0 || budget > 128000 || budget >= max) errors.thinking_budget = 'invalidBudget';
   }
   return errors;
+}
+export function compactTokenLimit(context, percent) {
+  const window = Number(context), value = Number(percent);
+  if (!Number.isSafeInteger(window) || window < 1 || !Number.isInteger(value) || value < 1 || value > 100) return null;
+  return Number(BigInt(window) * BigInt(value) / 100n);
 }
 export function modelId(provider, model) {
   return `${provider}-${model}`.replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 96);

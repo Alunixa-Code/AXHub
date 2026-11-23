@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { patchContextWindowBudget, patchContextWindowModel } from './lib/context-budget-patches.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const upstream = path.join(root,'.references/codex');
@@ -60,6 +61,30 @@ patch('core/src/tasks/compact.rs',s=>{
         let result = match capability {`);
 });
 patch('core/src/session/turn.rs',s=>{
+  s=once(s,
+    `    let Some(previous_turn_settings) = sess.previous_turn_settings().await else {`,
+    `    if std::env::var_os("AXHUB_MODE").is_some()
+        && axhub_native::config::configured_context_limits(
+            &sess.thread_id.to_string(), &turn_context.model_info().slug,
+            turn_context.model_info().resolved_context_window(),
+        ).is_some_and(|limits| limits.auto_compact_disabled())
+    {
+        return Ok(());
+    }
+    let Some(previous_turn_settings) = sess.previous_turn_settings().await else {`);
+  s=once(s,
+    `        let previous_model_limit_reached =
+            match turn_context.config.model_auto_compact_token_limit_scope {`,
+    `        let previous_model_limit_reached = if std::env::var_os("AXHUB_MODE").is_some() {
+            super::context_window::context_window_token_status(sess, turn_context).await.token_limit_reached
+        } else {
+            match turn_context.config.model_auto_compact_token_limit_scope {`);
+  s=once(s,
+    `            };
+        if !previous_model_limit_reached`,
+    `            }
+        };
+        if !previous_model_limit_reached`);
   s=once(s,'auto_compaction_enabled && !turn_context.config.features.enabled(Feature::TokenBudget);',`auto_compaction_enabled && (std::env::var_os("AXHUB_MODE").is_some()
             || !turn_context.config.features.enabled(Feature::TokenBudget));`);
   s=once(s,'if turn_context.config.features.enabled(Feature::TokenBudget) {','if std::env::var_os("AXHUB_MODE").is_none() && turn_context.config.features.enabled(Feature::TokenBudget) {');
@@ -70,6 +95,8 @@ patch('core/src/session/turn.rs',s=>{
     };
     match capability {`);
 });
+patch('core/src/session/context_window.rs', patchContextWindowBudget);
+patch('core/src/session/turn_context.rs', patchContextWindowModel);
 patch('core/src/session/async_compaction.rs',s=>once(s,
   '    features.enabled(Feature::AsyncCompaction)',
   '    std::env::var_os("AXHUB_MODE").is_none() && features.enabled(Feature::AsyncCompaction)',

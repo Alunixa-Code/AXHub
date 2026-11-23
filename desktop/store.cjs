@@ -206,8 +206,12 @@ class HubStore {
       model.tool_mode='direct';
       model.use_responses_lite=false;
       model.multi_agent_version=null;
-      model.context_window=model.context_window||200000;
-      model.max_context_window=model.max_context_window||model.context_window;
+      model.context_window=configured.context_window??model.context_window??200000;
+      model.max_context_window=model.context_window;
+      model.effective_context_window_percent=100;
+      const percent=provider?.auto_compact_percent;
+      model.auto_compact_token_limit=percent == null ? null :
+        Number(BigInt(model.context_window)*BigInt(percent)/100n);
       model.supported_in_api=true;
       model.visibility='list';
       model.priority=this.data.models.length-index;
@@ -326,6 +330,11 @@ class HubStore {
     };
     check(PROTOCOLS.includes(provider.protocol), 'Unknown native protocol');
     check(provider.name.length > 0, 'Enter the provider name');
+    if (input.auto_compact_percent !== '' && input.auto_compact_percent != null) {
+      const percent = Number(input.auto_compact_percent);
+      check(Number.isInteger(percent) && percent >= 0 && percent <= 100, 'Auto-compact percentage must be 1-100, 0 to disable, or blank for the default');
+      provider.auto_compact_percent = percent;
+    }
     for (const [key, value] of Object.entries(input.headers ?? {})) {
       check(/^[a-zA-Z0-9-]+$/.test(key) && !['authorization', 'x-api-key', 'x-goog-api-key', 'cookie', 'host'].includes(key.toLowerCase()), 'Use the credential field for authentication');
       provider.headers[key] = text(value, 'HTTP header', 2048);
@@ -359,6 +368,8 @@ class HubStore {
     check(model.name.length > 0, 'Enter the model display name');
     check(this.data.providers.some(p => p.id === model.provider_id), 'Choose a configured provider');
     check(KERNELS.includes(model.kernel), 'Unknown kernel');
+    model.context_window = Number(input.context_window ?? this.modelTemplate.context_window ?? 200000);
+    check(Number.isSafeInteger(model.context_window) && model.context_window > 0, 'Context window must be a positive safe integer');
     if (input.thinking_budget !== '' && input.thinking_budget != null) {
       model.thinking_budget = Number(input.thinking_budget);
       check(Number.isInteger(model.thinking_budget) && model.thinking_budget >= 0 && model.thinking_budget <= 128000, 'Invalid thinking budget');

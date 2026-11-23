@@ -106,6 +106,9 @@ pub struct Provider {
     pub protocol: NativeProtocol,
     pub key_env: String,
     pub headers: BTreeMap<String, String>,
+    /// None keeps the model default; zero explicitly disables automatic compaction.
+    #[serde(deserialize_with = "deserialize_auto_compact_percent")]
+    pub auto_compact_percent: Option<u8>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -120,6 +123,75 @@ pub struct Model {
     pub thinking_budget: Option<u32>,
     pub max_output_tokens: Option<u32>,
     pub custom_prompt: Option<String>,
+    #[serde(deserialize_with = "deserialize_context_window")]
+    pub context_window: Option<i64>,
+}
+
+fn deserialize_context_window<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<i64>, D::Error> {
+    let value = Option::<i64>::deserialize(deserializer)?;
+    if value.is_some_and(|value| !(1..=9_007_199_254_740_991).contains(&value)) {
+        return Err(serde::de::Error::custom(
+            "context_window must be a positive safe integer",
+        ));
+    }
+    Ok(value)
+}
+
+fn deserialize_auto_compact_percent<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<u8>, D::Error> {
+    let value = Option::<u8>::deserialize(deserializer)?;
+    if value.is_some_and(|value| value > 100) {
+        return Err(serde::de::Error::custom(
+            "auto_compact_percent must be between 0 and 100",
+        ));
+    }
+    Ok(value)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextLimits {
+    pub context_window: Option<i64>,
+    pub auto_compact_percent: Option<u8>,
+}
+
+impl ContextLimits {
+    pub fn auto_compact_disabled(&self) -> bool {
+        self.auto_compact_percent == Some(0)
+    }
+
+    pub fn auto_compact_token_limit(&self) -> Option<i64> {
+        let window = self.context_window?;
+        let percent = self.auto_compact_percent.filter(|value| *value > 0)?;
+        Some((i128::from(window) * i128::from(percent) / 100) as i64)
+    }
+}
+
+/// Read the current local route at each budget check, including live provider edits
+/// and per-conversation bindings. No credentials or network request are needed.
+pub fn configured_context_limits(
+    thread: &str,
+    requested_model: &str,
+    fallback_window: Option<i64>,
+) -> Option<ContextLimits> {
+    let text = std::fs::read_to_string(config_path()).ok()?;
+    context_limits_from_config(&text, thread, requested_model, fallback_window)
+}
+
+fn context_limits_from_config(
+    text: &str,
+    thread: &str,
+    requested_model: &str,
+    fallback_window: Option<i64>,
+) -> Option<ContextLimits> {
+    let config: ConfigFile = toml::from_str(text).ok()?;
+    let route = select(&config.axhub, thread, requested_model).ok()?;
+    Some(ContextLimits {
+        context_window: route.model.context_window.or(fallback_window),
+        auto_compact_percent: route.provider.auto_compact_percent,
+    })
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -382,6 +454,85 @@ pub fn validate_endpoint(base: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn context_percentage_uses_exact_floor_without_overflow() {
+        for (window, percent, expected) in [
+            (1_000_000, 99, 990_000),
+            (1_000_000, 1, 10_000),
+            (1_000_000, 100, 1_000_000),
+            (101, 99, 99),
+            (1, 1, 0),
+            (9_007_199_254_740_991, 99, 8_917_127_262_193_581),
+        ] {
+            let limits = ContextLimits {
+                context_window: Some(window),
+                auto_compact_percent: Some(percent),
+            };
+            assert_eq!(limits.auto_compact_token_limit(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn context_validation_rejects_out_of_range_and_fractional_values() {
+        for value in ["-1", "0", "1.5", "9007199254740992"] {
+            assert!(toml::from_str::<Model>(&format!("context_window = {value}")).is_err());
+        }
+        for value in ["-1", "101", "1.5", "256"] {
+            assert!(
+                toml::from_str::<Provider>(&format!("auto_compact_percent = {value}")).is_err()
+            );
+        }
+        for value in [0, 1, 99, 100] {
+            let provider: Provider =
+                toml::from_str(&format!("auto_compact_percent = {value}")).unwrap();
+            assert_eq!(provider.auto_compact_percent, Some(value));
+        }
+        assert_eq!(
+            toml::from_str::<Provider>("").unwrap().auto_compact_percent,
+            None
+        );
+    }
+
+    #[test]
+    fn context_limits_follow_the_live_provider_and_session_model() {
+        let text = r#"
+[axhub]
+default_model = "a"
+[[axhub.providers]]
+id = "first"
+base_url = "https://example.com/v1"
+auto_compact_percent = 99
+[[axhub.providers]]
+id = "second"
+base_url = "https://example.com/v1"
+auto_compact_percent = 25
+[[axhub.models]]
+id = "a"
+provider_id = "first"
+context_window = 1000000
+[[axhub.models]]
+id = "b"
+provider_id = "second"
+context_window = 128000
+[axhub.sessions.bound]
+model_id = "b"
+"#;
+        let limits = context_limits_from_config(text, "", "a", Some(272_000)).unwrap();
+        assert_eq!(limits.auto_compact_token_limit(), Some(990_000));
+        let bound = context_limits_from_config(text, "bound", "a", None).unwrap();
+        assert_eq!(bound.context_window, Some(128_000));
+        assert_eq!(bound.auto_compact_token_limit(), Some(32_000));
+        let updated = text.replace("auto_compact_percent = 99", "auto_compact_percent = 0");
+        let limits = context_limits_from_config(&updated, "", "a", None).unwrap();
+        assert!(limits.auto_compact_disabled());
+        assert_eq!(limits.auto_compact_token_limit(), None);
+        let default = text.replace("auto_compact_percent = 99", "");
+        let limits = context_limits_from_config(&default, "", "a", None).unwrap();
+        assert!(!limits.auto_compact_disabled());
+        assert_eq!(limits.auto_compact_percent, None);
+        assert_eq!(limits.auto_compact_token_limit(), None);
+    }
+
     #[test]
     fn selection_is_per_session_and_does_not_change_transcript() {
         let mut cfg = HubConfig {
