@@ -1,11 +1,17 @@
 'use strict';
 const http = require('node:http');
 const crypto = require('node:crypto');
+const { createBackgroundMedia } = require('./local-media.cjs');
 
 async function startControl(store) {
   const token = crypto.randomBytes(32).toString('hex');
   const expected = Buffer.from(`Bearer ${token}`);
+  const media = createBackgroundMedia(store);
   const server = http.createServer((request, response) => {
+    if (request.url?.startsWith('/axhub-media/')) {
+      void media.serve(request, response);
+      return;
+    }
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Content-Type', 'application/json');
     const provided = Buffer.from(String(request.headers.authorization ?? ''));
@@ -32,6 +38,11 @@ async function startControl(store) {
   server.keepAliveTimeout = 1000;
   server.maxConnections = 64;
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  return { url: `http://127.0.0.1:${server.address().port}`, token, close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }) };
+  const url = `http://127.0.0.1:${server.address().port}`;
+  store.backgroundMediaUrl = source => `${url}${media.route(source)}`;
+  return { url, token, close: () => new Promise(resolve => {
+    delete store.backgroundMediaUrl;
+    server.close(resolve); server.closeAllConnections();
+  }) };
 }
 module.exports = { startControl };

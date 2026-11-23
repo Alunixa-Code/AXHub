@@ -9,7 +9,7 @@ import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './li
 import { patchNativeModels, patchBrandStrings } from './lib/desktop-ui-patches.mjs';
 import {
   patchNativeEdit, patchSettingsRegistry, patchLocalSettings, patchSettingsNavigation,
-  patchAppearanceSettings, patchEffortPicker, patchWindowsPipe, patchWindowsTray, patchWindowsDatabase,
+  patchAppearanceSettings, patchBackgroundCsp, patchBackgroundResponseHeaders, patchEffortPicker, patchWindowsPipe, patchWindowsTray, patchWindowsDatabase,
   patchLocalPlugins, patchLocalPluginSwitch, patchLocalFeatureSwitches,
   patchEffortLocale,
   patchNativeDraftBindings,
@@ -148,6 +148,7 @@ if (hostPreload.includes("exposeInMainWorld('axhubBridge'")) {
 record(preload,'axhub-owned-settings-bridge',`${hostPreload}\n;${preloadExtension}\n`);
 const htmlPath=path.join(unpacked,'webview/index.html');
 let html=fs.readFileSync(htmlPath,'utf8');
+html=patchBackgroundCsp(html);
 html=html.replace(/<title>[^<]*<\/title>/,'<title>AXHub</title>');
 const closeBody=html.lastIndexOf('</body>');
 if(closeBody<0)throw new Error('Codex webview document structure changed');
@@ -162,6 +163,7 @@ for (const name of fs.readdirSync(assets)) {
   if (patched !== source) record(file, 'native-reasoning-effort-labels', patched);
 }
 for (const [directory, prefix, id, transform] of [
+  [main, 'browser-background-switches-', 'background-media-response-csp', patchBackgroundResponseHeaders],
   [main, 'application-network-startup-', 'axhub-windows-pipe', patchWindowsPipe],
   [main, 'main-', 'axhub-windows-tray-owner', patchWindowsTray],
   [assets, 'app-shared-', 'native-edit-resend', source => patchNativeDraftBindings(patchNativeEdit(source))],
@@ -218,7 +220,7 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
 }
 for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(assets,entry.name));
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
-for(const file of ['bootstrap.cjs','diff-benchmark.cjs','control.cjs','encryption.cjs','services.cjs','store.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+for(const file of ['bootstrap.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
 fs.cpSync(path.join(root,'desktop/assets'),path.join(unpacked,'desktop/assets'),{recursive:true});
 // Keep the application dependencies separate from upstream node_modules.
 fs.cpSync(path.join(root,'node_modules/smol-toml'),path.join(unpacked,'desktop/node_modules/smol-toml'),{recursive:true});

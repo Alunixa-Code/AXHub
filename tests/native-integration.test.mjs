@@ -10,7 +10,7 @@ import {
   patchNativeEdit, patchSettingsRegistry, patchLocalSettings, patchSettingsNavigation,
   patchEffortPicker, patchWindowsPipe, patchWindowsTray, patchWindowsDatabase, localSettings,
   patchLocalPlugins, patchLocalPluginSwitch, patchLocalFeatureSwitches,
-  patchNativeDraftBindings,
+  patchNativeDraftBindings, patchBackgroundResponseHeaders,
 } from '../scripts/lib/desktop-integration-patches.mjs';
 
 const require = createRequire(import.meta.url);
@@ -202,6 +202,7 @@ test('pinned native bundles accept the integration patches and the adapter impor
     return asar.extractFile(archive, name.split('/').join(path.sep)).toString();
   };
   for (const [prefix, transform] of [
+    ['.vite/build/browser-background-switches-', patchBackgroundResponseHeaders],
     ['.vite/build/bootstrap-', patchWindowsDatabase],
     ['.vite/build/application-network-startup-', patchWindowsPipe],
     ['.vite/build/main-', patchWindowsTray],

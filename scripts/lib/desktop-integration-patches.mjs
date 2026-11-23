@@ -90,6 +90,25 @@ export function patchAppearanceSettings(source) {
     'children:(0,h.jsxs)(`div`,{children:[(0,h.jsx)(u,{defaultAdvancedExpanded:a},r),(0,h.jsx)(AxhubBackgroundSettings,{})]})');
 }
 
+export function patchBackgroundCsp(source) {
+  let count = 0;
+  const patched = source.replace(/(<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*content=")([^"]*)(")/gi, (_match, before, policy, after) => {
+    count++;
+    const decoded = policy.replace(/&(?:#39|#x27|apos);/gi, "'");
+    const next = decoded.replace(/((?:^|;)\s*(?:img-src|media-src))\s+([^;]*)/g, (_directive, name, sources) =>
+      `${name} ${sources.includes('http://127.0.0.1:*') ? sources : `${sources.trim()} http://127.0.0.1:*`}`);
+    return before + next + after;
+  });
+  if (count !== 1) throw new Error('Expected one native webview CSP');
+  return patched;
+}
+
+export function patchBackgroundResponseHeaders(source) {
+  return replace(source,
+    'let e=new Headers(i.headers);e.set(`Document-Policy`,`include-js-call-stacks-in-crash-reports`)',
+    'let e=globalThis[Symbol.for(`org.axhub.desktop.media-headers`)]?.(i.headers)??new Headers(i.headers);e.set(`Document-Policy`,`include-js-call-stacks-in-crash-reports`)');
+}
+
 export function patchEffortPicker(source) {
   source = replace(source, 'function tU(e){let t=',
     'function tU(e){if(globalThis.axhubBridge&&!(typeof e.displayName===`string`&&e.displayName.trim()))e={...e,displayName:e.model||e.slug||``};let t=');

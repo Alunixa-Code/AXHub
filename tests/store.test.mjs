@@ -122,9 +122,11 @@ test('embedded gateway config is loopback-only and maintains its generated clien
   } finally {cleanup();}
 });
 
-test('image generation credentials stay in the vault and background media is exposed as a local URL',()=>{
+test('image generation credentials stay in the vault and background media uses the scoped loopback server',async()=>{
   const {store,directory,cleanup}=setup();
+  let control;
   try {
+    control=await startControl(store);
     const imageFile=path.join(directory,'background.png');
     fs.writeFileSync(imageFile,Buffer.from('fixture-image'));
     store.saveImageGeneration({
@@ -141,13 +143,14 @@ test('image generation credentials stay in the vault and background media is exp
     store.saveBackground({enabled:true,source_path:imageFile,overlay_opacity:55,background_opacity:80,blur:12});
     const background=store.state().background;
     assert.equal(background.source_type,'image');
-    assert(background.media_url.startsWith('file:'));
+    assert(background.media_url.startsWith(`${control.url}/axhub-media/`));
     assert.equal(background.overlay_opacity,55);
     assert.equal(background.background_opacity,80);
     assert.equal(background.blur,12);
     store.saveBackground({enabled:false,source_path:''});
     assert.equal(store.state().background.media_url,'');
-  } finally {cleanup();}
+    assert(!fs.readFileSync(store.file,'utf8').includes('/axhub-media/'));
+  } finally {if(control)await control.close();cleanup();}
 });
 
 test('image generation connection checks use the configured model endpoint',async()=>{

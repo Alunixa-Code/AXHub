@@ -2,7 +2,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { pathToFileURL } = require('node:url');
 const { parse, stringify } = require('smol-toml');
 
 const PROTOCOLS = ['responses', 'chat_completions', 'anthropic_messages', 'gemini_native'];
@@ -52,14 +51,31 @@ function list(value, name) {
   return [...new Set(value.map(item => text(String(item), name, 64)).filter(Boolean))].slice(0, 32);
 }
 const LOCAL_VAULT = Buffer.from('AXHUB-LOCAL-V1\0');
-function atomicWrite(file, data) {
+const WINDOWS_LOCK_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const writeWait = new Int32Array(new SharedArrayBuffer(4));
+function atomicWrite(file, data, { platform = process.platform, wait = ms => Atomics.wait(writeWait, 0, 0, ms) } = {}) {
+  const retry = operation => {
+    for (let attempt = 0; ; attempt++) {
+      try { return operation(); }
+      catch (error) {
+        if (platform !== 'win32' || !WINDOWS_LOCK_ERRORS.has(error.code) || attempt >= 8) throw error;
+        wait(20);
+      }
+    }
+  };
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${crypto.randomUUID()}.tmp`;
   try {
     fs.writeFileSync(tmp, data, { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    try { retry(() => fs.renameSync(tmp, file)); }
+    catch (error) {
+      if (platform !== 'win32' || !WINDOWS_LOCK_ERRORS.has(error.code)) throw error;
+      // Readers can deny replacement while still permitting an in-place write on Windows.
+      retry(() => fs.writeFileSync(file, data, { mode: 0o600 }));
+    }
   } finally {
-    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    try { retry(() => fs.unlinkSync(tmp)); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
 }
 function parseGatewayConfig(content) {
@@ -160,7 +176,7 @@ class HubStore {
     atomicWrite(this.lockedVault ? this.localVaultFile : this.vaultFile,
       Buffer.concat([LOCAL_VAULT, iv, cipher.getAuthTag(), encrypted]));
   }
-  save() {
+  save({ catalog = true } = {}) {
     if (fs.existsSync(this.file)) this.document = parse(fs.readFileSync(this.file, 'utf8'));
     this.document.axhub = this.data;
     this.document.analytics = { enabled: false };
@@ -175,7 +191,7 @@ class HubStore {
       name:'AXHub',base_url:'http://127.0.0.1:1/v1',wire_api:'responses',
       requires_openai_auth:false,supports_websockets:false,
     };
-    this.writeCatalog();
+    if (catalog) this.writeCatalog();
     atomicWrite(this.file, stringify(this.document));
   }
   writeCatalog(){
@@ -201,7 +217,11 @@ class HubStore {
       model.supports_reasoning_effort_updates=true;
       return model;
     })};
-    atomicWrite(this.catalogFile,JSON.stringify(catalog,null,2)+'\n');
+    const content = JSON.stringify(catalog, null, 2) + '\n';
+    let previous;
+    try { previous = fs.readFileSync(this.catalogFile, 'utf8'); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (previous !== content) atomicWrite(this.catalogFile, content);
     const model=this.data.models.find(m=>m.id===this.data.default_model);
     this.document.model=model?.id??models[0]?.id??'axhub-setup';
   }
@@ -210,7 +230,7 @@ class HubStore {
     delete imageGeneration.api_key;
     const background = { ...structuredClone(this.data.background) };
     background.media_url = background.source_path && fs.existsSync(background.source_path)
-      ? pathToFileURL(background.source_path).href : '';
+      ? this.backgroundMediaUrl?.(background.source_path) ?? '' : '';
     return {
       ...structuredClone(this.data),
       providers: this.data.providers.map(p => ({ ...p, has_key: Boolean(this.keys[p.id]) })),
@@ -251,7 +271,7 @@ class HubStore {
         throw error;
       }
     }
-    this.save();
+    this.save({ catalog: false });
     return this.state();
   }
   clearImageGeneration() {
@@ -259,11 +279,12 @@ class HubStore {
     delete this.keys.imagegen;
     try { this.saveVault(); } catch (error) { if (previous !== undefined) this.keys.imagegen = previous; throw error; }
     this.data.image_generation = { ...IMAGE_DEFAULTS };
-    this.save();
+    this.save({ catalog: false });
     return this.state();
   }
   saveBackground(input = {}) {
-    const next = { ...BACKGROUND_DEFAULTS, ...this.data.background, ...input };
+    const values = { ...BACKGROUND_DEFAULTS, ...this.data.background, ...input };
+    const next = Object.fromEntries(Object.keys(BACKGROUND_DEFAULTS).map(key => [key, values[key]]));
     next.enabled = Boolean(next.enabled);
     next.source_path = text(next.source_path ?? '', 'background path', 4096);
     const extension = path.extname(next.source_path).toLowerCase();
@@ -277,7 +298,7 @@ class HubStore {
     next.blur = Number(next.blur);
     next.overlay_color = text(next.overlay_color || '#000000', 'overlay color', 32);
     this.data.background = next;
-    this.save();
+    this.save({ catalog: false });
     return this.state();
   }
   connectGatewayProvider() {

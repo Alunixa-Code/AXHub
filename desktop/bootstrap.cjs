@@ -11,6 +11,7 @@ const { selectEncryption } = require('./encryption.cjs');
 const { importProjects } = require('./projects.cjs');
 const { inspectProvider } = require('./provider-client.cjs');
 const { inspectImageGeneration } = require('./imagegen-client.cjs');
+const { installMediaCsp, mediaResponseHeaders } = require('./local-media.cjs');
 const { instanceNamespace, installWindowsTray } = require('./windows-integration.cjs');
 const childProcess = require('node:child_process');
 const productVersion = require('../package.json').version;
@@ -211,6 +212,8 @@ async function start() {
   store = new HubStore(home, selectEncryption(electron,bin));
   gateway = new EmbeddedGateway(store, bin, notify);
   control = await startControl(store);
+  globalThis[Symbol.for('org.axhub.desktop.media-headers')] = headers => mediaResponseHeaders(headers, control.url);
+  app.whenReady().then(() => installMediaCsp(electron, control.url));
   app.whenReady().then(disableTelemetryTraffic);
   if (process.platform === 'win32') app.whenReady().then(() => {
     windowsIntegration = installWindowsTray(electron, path.join(__dirname, 'assets', 'axhub.ico'), () => quitting);
