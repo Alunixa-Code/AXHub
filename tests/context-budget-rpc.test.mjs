@@ -88,6 +88,7 @@ test('real app-server uses provider percentages beyond 90%, live context windows
       } });
     const before = compactCount();
     assert.equal(await turn(thread.id, 980000), 1000000, 'Native UI must receive the configured raw window');
+    assert.equal(requests.filter(request => !request.compact).at(-1).model, `fixture-${kernel}`, 'Each kernel must reach its own configured route');
     assert.equal(compactCount(), before, `${kernel} compacted below the provider’s 99% threshold`);
     await turn(thread.id, 990000);
     assert.equal(compactCount(), before + 1, `${kernel} did not compact at 990000 tokens`);
