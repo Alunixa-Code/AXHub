@@ -1,0 +1,216 @@
+{
+  "sourceRevision": "943606b886a92d50ca1356435ebeb08c5860d805",
+  "version": "0.1.7",
+  "stage": "H:\\This_human_is_putting_pressure_on_themselves_again\\.artifacts\\stage\\win32-x64-RYrWen",
+  "executable": "H:\\This_human_is_putting_pressure_on_themselves_again\\.artifacts\\stage\\win32-x64-RYrWen\\AXHub.exe",
+  "patchedArchiveSha256": "59788b96e0e5b1fd472640947e898c8bb55fb4695b695bfe1f40c3e09da0d9ed",
+  "backendSha256": "9365585320e783a667564cabde4c282d38e250f656eb63c000e0a3433a07136b",
+  "tests": {
+    "npm": 54,
+    "failed": 0,
+    "skipped": 0
+  },
+  "atomicWrite": {
+    "windowsRetries": 8,
+    "retryDelayMs": 20,
+    "inPlaceFallback": true,
+    "tempCleanup": true
+  },
+  "catalogue": {
+    "unchangedWritesSkipped": true,
+    "appearanceDoesNotAccessCatalogue": true
+  },
+  "backgroundPersistence": {
+    "preview": "synchronous memory event",
+    "debounceMs": 200,
+    "serialized": true
+  },
+  "media": {
+    "transport": "127.0.0.1 capability URL scoped to configured source",
+    "range": true,
+    "head": true,
+    "unsatisfiable416": true,
+    "metaAndProtocolResponseCsp": true
+  },
+  "browser": {
+    "archive": "H:\\This_human_is_putting_pressure_on_themselves_again\\.artifacts\\stage\\win32-x64-RYrWen\\resources\\app.asar",
+    "boundary": "Original native controls and CSS in a headless browser shell fixture; production loopback media/store and source renderer modules; no Electron launch.",
+    "fullWindowLayer": {
+      "firstBodyChild": true,
+      "x": 0,
+      "y": 0,
+      "width": 1440,
+      "height": 1000,
+      "position": "fixed",
+      "pointerEvents": "none"
+    },
+    "originalSurfaces": {
+      "html": {
+        "background": "rgba(0, 0, 0, 0)",
+        "image": "none"
+      },
+      "body": {
+        "background": "rgba(0, 0, 0, 0)",
+        "image": "none"
+      },
+      "#root": {
+        "background": "rgb(33, 33, 33)",
+        "image": "none"
+      },
+      "[data-region=titlebar]": {
+        "background": "rgb(33, 33, 33)",
+        "image": "none"
+      },
+      "[data-region=sidebar]": {
+        "background": "color(srgb 0.129412 0.129412 0.129412 / 0.7)",
+        "image": "none"
+      },
+      "[data-region=chat]": {
+        "background": "color(srgb 0.129412 0.129412 0.129412 / 0.8)",
+        "image": "none"
+      },
+      "[data-region=composer]": {
+        "background": "rgb(40, 40, 40)",
+        "image": "none"
+      },
+      "[data-region=diff]": {
+        "background": "rgb(33, 33, 33)",
+        "image": "none"
+      },
+      "[data-region=settings]": {
+        "background": "rgb(24, 24, 24)",
+        "image": "none"
+      }
+    },
+    "activeSurfaces": {
+      "html": {
+        "background": "rgba(0, 0, 0, 0)",
+        "image": "none"
+      },
+      "body": {
+        "background": "rgba(0, 0, 0, 0)",
+        "image": "none"
+      },
+      "#root": {
+        "background": "rgba(0, 0, 0, 0)",
+        "image": "none"
+      },
+      "[data-region=titlebar]": {
+        "background": "rgba(0, 0, 0, 0)",
+        "image": "none"
+      },
+      "[data-region=sidebar]": {
+        "background": "rgba(0, 0, 0, 0)",
+        "image": "none"
+      },
+      "[data-region=chat]": {
+        "background": "rgba(0, 0, 0, 0)",
+        "image": "none"
+      },
+      "[data-region=composer]": {
+        "background": "color(srgb 0 0 0 / 0.1)",
+        "image": "none"
+      },
+      "[data-region=diff]": {
+        "background": "color(srgb 0 0 0 / 0.1)",
+        "image": "none"
+      },
+      "[data-region=settings]": {
+        "background": "rgba(0, 0, 0, 0)",
+        "image": "none"
+      }
+    },
+    "imagePixels": [
+      [
+        128,
+        57,
+        34,
+        255
+      ],
+      [
+        128,
+        57,
+        34,
+        255
+      ],
+      [
+        128,
+        57,
+        34,
+        255
+      ],
+      [
+        115,
+        51,
+        31,
+        255
+      ],
+      [
+        115,
+        51,
+        31,
+        255
+      ],
+      [
+        128,
+        57,
+        34,
+        255
+      ]
+    ],
+    "video": {
+      "loop": true,
+      "muted": true,
+      "playsInline": true,
+      "decodedAndPlaying": true,
+      "pauseOnBlur": true,
+      "resumeOnFocus": true,
+      "pixels": [
+        [
+          14,
+          19,
+          41,
+          255
+        ],
+        [
+          14,
+          19,
+          41,
+          255
+        ],
+        [
+          14,
+          19,
+          41,
+          255
+        ],
+        [
+          13,
+          17,
+          37,
+          255
+        ],
+        [
+          13,
+          17,
+          37,
+          255
+        ],
+        [
+          14,
+          19,
+          41,
+          255
+        ]
+      ]
+    },
+    "debouncedSave": true,
+    "opacityAndBlurPreview": true,
+    "restoredSurfaces": [
+      "dark",
+      "light"
+    ],
+    "cspErrors": []
+  },
+  "acceptance": "Native controls and actual staged renderer/CSS in a headless browser fixture; production store/media server. No Electron launch or external provider request."
+}
