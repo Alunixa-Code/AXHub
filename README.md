@@ -1,7 +1,7 @@
 # AXHub
 
 [![AXHub Users](https://axhub-stats.alunixa.art/badge.svg)](https://axhub-stats.alunixa.art/)
-[![Windows release](https://github.com/Alunixa-Code/AXHub/actions/workflows/windows-delivery.yml/badge.svg)](https://github.com/Alunixa-Code/AXHub/actions/workflows/windows-delivery.yml)
+[![Windows release](https://github.com/Alunixa-Code/AXHub/actions/workflows/main.yml/badge.svg)](https://github.com/Alunixa-Code/AXHub/actions/workflows/main.yml)
 
 AXHub 是基于固定版本 Codex Desktop 构建的第三方多服务商桌面工作区，集成 Electron 前端、Rust 后端、CLIProxyAPI 网关与 Windows 凭据助手，无需另装 CLI 喵~
 
