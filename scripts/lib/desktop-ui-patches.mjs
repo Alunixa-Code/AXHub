@@ -1,5 +1,14 @@
 import { tokenizer } from 'acorn';
 
+export function patchSidebarBrand(source) {
+  // The native heading is a vector wordmark, not an i18n string.
+  const original = '(0,g4.jsx)(Y1o,{"aria-hidden":`true`,className:`h-[1em] w-auto overflow-visible`,"data-no-autosize":!0})';
+  const replacement = '(0,g4.jsx)(`span`,{"aria-hidden":`true`,className:`h-[1em] w-auto overflow-visible`,"data-no-autosize":!0,"data-axhub-wordmark":!0,children:`AXHub`})';
+  if (source.includes(replacement)) return source;
+  if (source.split(original).length !== 2) throw new Error('Native sidebar vector wordmark anchor changed');
+  return source.replace(original, replacement);
+}
+
 export function patchNativeModels(source) {
   const projection='models:l,useHiddenModels:u}){let d=[]';
   const projectionPatched='models:l,useHiddenModels:u,axhubAllEfforts:axhubAllEfforts=!1}){if(axhubAllEfforts){s=!0;a=new Set(l.flatMap(model=>model.supportedReasoningEfforts.map(option=>option.reasoningEffort)))}let d=[]';

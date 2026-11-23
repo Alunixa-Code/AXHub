@@ -1,0 +1,24 @@
+[Unit]
+Description=AXHub anonymous installation statistics
+After=network.target
+
+[Service]
+Type=simple
+User=axhub-stats
+Group=axhub-stats
+WorkingDirectory=/opt/axhub-stats
+ExecStart=/usr/bin/python3 /opt/axhub-stats/server.py --port 48817 --database /opt/axhub-stats/data/usage.sqlite3
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/axhub-stats/data
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryMax=128M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

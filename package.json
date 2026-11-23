@@ -1,7 +1,7 @@
 {
   "name": "axhub",
   "productName": "AXHub",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "private": true,
   "description": "Self-contained multi-provider coding workspace",
   "author": "AXHub contributors",

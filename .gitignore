@@ -21,4 +21,8 @@ auth.json
 *.pem
 *.log
 *.tmp
+__pycache__/
+*.pyc
+*.sqlite3*
+*.token
 .DS_Store

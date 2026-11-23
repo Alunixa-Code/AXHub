@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
-import { patchNativeModels, patchBrandStrings } from './lib/desktop-ui-patches.mjs';
+import { patchNativeModels, patchBrandStrings, patchSidebarBrand } from './lib/desktop-ui-patches.mjs';
 import {
   patchNativeEdit, patchSettingsRegistry, patchLocalSettings, patchSettingsNavigation,
   patchAppearanceSettings, patchBackgroundCsp, patchBackgroundResponseHeaders, patchEffortPicker, patchWindowsPipe, patchWindowsTray, patchWindowsDatabase,
@@ -206,7 +206,7 @@ for(const [prefix,id,patch] of [
   const anchor='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;return e[0]===i';
   const hook='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;let axhubThread=t?.params.conversationId??``;if(document.documentElement.dataset.axhubThread!==axhubThread)document.documentElement.dataset.axhubThread=axhubThread;return e[0]===i';
   source=unique(source,anchor,hook);
-  record(file,'independent-version-lifecycle-and-local-session-route',patchSettingsRegistry(patchNativeModels(source)));
+  record(file,'independent-version-lifecycle-and-local-session-route',patchSidebarBrand(patchSettingsRegistry(patchNativeModels(source))));
 }
 for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
   if(!fs.existsSync(dir))continue;
@@ -220,7 +220,8 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
 }
 for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(assets,entry.name));
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
-for(const file of ['bootstrap.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+for(const file of ['bootstrap.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+fs.cpSync(path.join(root,'desktop/assets/sponsor'),path.join(assets,'axhub-sponsor'),{recursive:true});
 fs.cpSync(path.join(root,'desktop/assets'),path.join(unpacked,'desktop/assets'),{recursive:true});
 // Keep the application dependencies separate from upstream node_modules.
 fs.cpSync(path.join(root,'node_modules/smol-toml'),path.join(unpacked,'desktop/node_modules/smol-toml'),{recursive:true});

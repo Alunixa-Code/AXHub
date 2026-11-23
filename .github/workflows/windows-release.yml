@@ -30,6 +30,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Statistics service regression tests
+        run: python -B services/stats/test_server.py
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0

@@ -2,10 +2,11 @@ import { React, h, Section, Group, Block, Row, Button, Input, Textarea, Select, 
 import { localeFor, translator } from './i18n.js';
 import { normalizeBaseUrl, providerErrors, modelErrors, recommendRoute, modelId } from './form-logic.js';
 import { bindAfterHours } from './after-hours.js';
+import { About } from './axhub-about.js';
 
 const { useState, useEffect, useRef, useCallback } = React;
 const invoke = (action, data = {}) => window.axhubBridge.invoke(action, data);
-const categories = ['providers', 'models', 'imageGeneration', 'instructions', 'accounts', 'runtime'];
+const categories = ['providers', 'models', 'imageGeneration', 'instructions', 'accounts', 'runtime', 'about'];
 const kernels = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['custom', 'Custom']];
 const protocols = [['responses', 'OpenAI Responses'], ['chat_completions', 'Chat Completions'], ['anthropic_messages', 'Anthropic Messages'], ['gemini_native', 'Gemini Native']];
 const oauthProviders = [['codex', 'providerCodex'], ['claude', 'providerClaude'], ['antigravity', 'providerAntigravity'], ['kimi', 'providerKimi'], ['kimi-ai', 'providerKimiAi'], ['xai', 'providerXai'], ['devin', 'providerDevin'], ['meta', 'providerMeta']];
@@ -303,7 +304,11 @@ export function AxhubSettings() {
     h('div', { key: page, 'aria-busy': pending }, state == null ? note(tr('starting')) :
       page === 'providers' || page === 'models' ? h(Records, { kind: page, state, tr, run, navigate: setPage }) :
       page === 'imageGeneration' ? h(ImageGeneration, { state, tr, run }) :
+      page === 'about' ? h(About, { state, tr }) :
         page === 'instructions' ? h(Instructions, { tr, run }) : page === 'accounts' ? h(Accounts, { state, tr, run }) : h(Runtime, { state, tr, run })),
-    h('span', { key: 'version', ref: version, className: 'text-xs text-secondary' }, `AXHub ${state?.version ?? ''}`),
+    h('div', { key: 'version', className: 'flex items-center gap-1 text-xs text-secondary' },
+      h('span', { ref: version }, `AXHub ${state?.version ?? ''}`), ' · ',
+      h('a', { href: 'https://github.com/Alunixa-Code/AXHub', className: 'underline hover:text-primary',
+        onClick: event => { event.preventDefault(); invoke('open-about-link', { kind: 'repository' }).catch(() => {}); } }, 'GitHub')),
   ] });
 }

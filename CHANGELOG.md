@@ -1,3 +1,17 @@
+# AXHub 0.1.10
+
+2026-11-23 · Windows x64 喵~
+
+- 新增独立 Python／SQLite 用户量统计服务、Cloudflare Tunnel HTTPS 页面及实时徽章；客户端启动后异步上报脱敏安装标识、版本和平台，重复启动按设备去重，离线不影响启动喵~
+- 修复左上角原生矢量字标仍显示 Codex 的问题，替换为 AXHub，并保留执行内核名称喵~
+- 原生 AXHub 设置新增「关于」，包含项目与仓库信息、醒目的联系说明、Discord、QQ 复制和微信／支付宝赞助二维码，全部同步八种语言喵~
+- 设置页版本号后新增 GitHub 链接；「关于」支持独立 GitHub 更新检查、私库友好提示、更新日志、平台产物下载与进度、打开目录及主动运行安装程序，官方自动更新器保持禁用喵~
+- README 同步当前功能、实时统计、下载方式、联系方式和赞助码；Windows Actions 增加 Python 服务回归并继续发布安装版、便携 EXE、ZIP 与 SHA256 校验文件喵~
+
+验证：Node 回归、Python HTTP／SQLite 测试与原生设置浏览器夹具；复用未修改的同源 Rust 后端，Windows Actions 重新运行 Rust／Node／Python 回归后构建并发布喵~
+
+---
+
 # AXHub 0.1.9
 
 2026-11-23 · Windows x64 喵~

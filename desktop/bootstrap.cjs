@@ -13,6 +13,8 @@ const { inspectProvider } = require('./provider-client.cjs');
 const { inspectImageGeneration } = require('./imagegen-client.cjs');
 const { installMediaCsp, mediaResponseHeaders } = require('./local-media.cjs');
 const { instanceNamespace, installWindowsTray } = require('./windows-integration.cjs');
+const { schedulePing } = require('./usage.cjs');
+const { GitHubUpdater, REPO_URL, DISCORD_URL } = require('./github-updater.cjs');
 const childProcess = require('node:child_process');
 const productVersion = require('../package.json').version;
 
@@ -40,7 +42,7 @@ process.env.OTEL_SDK_DISABLED = 'true';
 process.env.DO_NOT_TRACK = '1';
 // All environment changes above are confined to AXHub and its own descendants.
 
-let store, control, gateway, windowsIntegration, quitting = false;
+let store, control, gateway, updater, windowsIntegration, quitting = false;
 const availableModels = {};
 const backends = new Set();
 const originalSpawn = childProcess.spawn;
@@ -87,6 +89,31 @@ function installIPC() {
       let value;
       switch (request.action) {
         case 'state': value = state(); break;
+        case 'about-info': value = { version: productVersion, repository: REPO_URL, discord: DISCORD_URL, qq: '1093394496', update: updater.state() }; break;
+        case 'open-about-link': {
+          const url = { repository: REPO_URL, discord: DISCORD_URL, release: updater.state().release_url }[request.data.kind];
+          if (!url) throw new Error('Unknown external link');
+          await shell.openExternal(url); value = true; break;
+        }
+        case 'copy-contact': clipboard.writeText('1093394496'); value = true; break;
+        case 'check-github-update': value = await updater.check(); break;
+        case 'github-update-state': value = updater.state(); break;
+        case 'download-github-update': value = await updater.download(request.data.id); break;
+        case 'show-update-download': shell.showItemInFolder(updater.downloaded(request.data.id)); value = true; break;
+        case 'install-github-update': {
+          const target = updater.downloaded(request.data.id);
+          if (process.platform !== 'win32' || !/\.exe$/i.test(target)) throw new Error('Open the downloaded archive from its folder');
+          const result = await dialog.showMessageBox(BrowserWindow.fromWebContents(event.sender), {
+            type: 'question', title: 'AXHub', message: String(request.data.message ?? '').slice(0, 1024),
+            buttons: [String(request.data.confirm ?? 'Install'), String(request.data.cancel ?? 'Cancel')],
+            defaultId: 1, cancelId: 1, noLink: true,
+          });
+          if (result.response === 0) {
+            const error = await shell.openPath(target);
+            if (error) throw new Error(error);
+          }
+          value = result.response === 0; break;
+        }
         case 'test-provider':
         case 'fetch-models':
           value = await inspectProvider(store, request.data);
@@ -211,6 +238,7 @@ async function start() {
   if (process.platform !== 'win32') await app.whenReady();
   store = new HubStore(home, selectEncryption(electron,bin));
   gateway = new EmbeddedGateway(store, bin, notify);
+  updater = new GitHubUpdater({ version: productVersion, directory: path.join(app.getPath('downloads'), 'AXHub'), changed: notify });
   control = await startControl(store);
   globalThis[Symbol.for('org.axhub.desktop.media-headers')] = headers => mediaResponseHeaders(headers, control.url);
   app.whenReady().then(() => installMediaCsp(electron, control.url));
@@ -219,6 +247,7 @@ async function start() {
     windowsIntegration = installWindowsTray(electron, path.join(__dirname, 'assets', 'axhub.ico'), () => quitting);
   }).catch(startupError);
   installIPC();
+  app.whenReady().then(() => schedulePing({ directory: runtimeHome, version: productVersion })).catch(() => {});
   app.on('before-quit', event => {
     if (quitting) return;
     quitting = true; event.preventDefault();
