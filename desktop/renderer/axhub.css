@@ -1,6 +1,10 @@
 .axhub-kernel{align-self:flex-end;max-width:150px;height:var(--spacing-token-button-composer);margin:0 var(--spacing) var(--spacing);padding:0 calc(2*var(--spacing));border:1px solid var(--color-border);border-radius:var(--radius-md);background:var(--color-background-primary-soft);color:var(--color-text-secondary);font:inherit;font-size:var(--text-sm);cursor:pointer}
 .axhub-kernel:focus-visible{outline:2px solid var(--color-ring);outline-offset:2px}
 .axhub-kernel[hidden]{display:none}
+/* Native menus use the body portal so panel blur/overflow cannot trap them. */
+body [data-radix-popper-content-wrapper]:has(.axhub-menu-content){z-index:2147483000!important;pointer-events:auto}
+body>:has([data-radix-popper-content-wrapper] .axhub-menu-content){z-index:2147483000!important}
+.axhub-menu-content{pointer-events:auto}
 .axhub-after-hours{background:var(--color-background-panel);color:var(--color-text);border:1px solid var(--color-border);border-radius:var(--radius-2xl);padding:calc(8*var(--spacing));max-width:32rem;line-height:1.8;will-change:opacity,transform}
 .axhub-after-hours::backdrop{background:var(--color-background-backdrop)}
 .axhub-after-hours button{font:inherit;color:inherit;background:var(--color-background-primary-soft);border:1px solid var(--color-border);border-radius:var(--radius-md);padding:var(--spacing) calc(2*var(--spacing));margin:var(--spacing);cursor:pointer}
@@ -63,6 +67,17 @@ html.axhub-custom-background :is(
   border-color:var(--axhub-surface-border)!important;
   box-shadow:inset 0 0 0 1px var(--axhub-surface-border)
 }
+/* Floating controls stay readable even when panel opacity is set to zero. */
+html.axhub-custom-background body :is(.axhub-menu-content,[role=menu],[role=listbox],[role=tooltip],[data-radix-popper-content-wrapper]>[data-state]){
+  --color-text:var(--app-color-text-foreground);
+  --color-text-secondary:var(--app-color-text-foreground-secondary);
+  background-color:var(--gray-50)!important;
+  color:var(--color-text);
+  border:1px solid var(--axhub-surface-border);
+  box-shadow:var(--shadow-lg,0 8px 24px #0004);
+}
+html.axhub-custom-background .axhub-kernel{color-scheme:inherit}
+html.axhub-custom-background .axhub-kernel option{background-color:var(--gray-50);color:var(--app-color-text-foreground)}
 html.axhub-custom-background :is(button.size-token-button-composer,button.bg-composer-primary,._ComposerLayoutRoot_15oep_2 button.bg-primary-solid,form.rounded-3xl button[type=submit].bg-primary-solid){
   transition-property:opacity,background-color!important;
   background-color:var(--axhub-action-fill)!important;color:var(--axhub-action-text)!important;

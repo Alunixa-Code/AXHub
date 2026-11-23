@@ -13,6 +13,7 @@ import {
   patchLocalPlugins, patchLocalPluginSwitch, patchLocalFeatureSwitches,
   patchEffortLocale,
   patchNativeDraftBindings,
+  patchNativeFloatingLayers,
 } from './lib/desktop-integration-patches.mjs';
 const require=createRequire(import.meta.url);
 const acorn=require('acorn');
@@ -206,7 +207,7 @@ for(const [prefix,id,patch] of [
   const anchor='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;return e[0]===i';
   const hook='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;let axhubThread=t?.params.conversationId??``;if(document.documentElement.dataset.axhubThread!==axhubThread)document.documentElement.dataset.axhubThread=axhubThread;return e[0]===i';
   source=unique(source,anchor,hook);
-  record(file,'independent-version-lifecycle-and-local-session-route',patchSidebarBrand(patchSettingsRegistry(patchNativeModels(source))));
+  record(file,'independent-version-lifecycle-and-local-session-route',patchSidebarBrand(patchNativeFloatingLayers(patchSettingsRegistry(patchNativeModels(source)))));
 }
 for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
   if(!fs.existsSync(dir))continue;

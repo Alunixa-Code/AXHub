@@ -1,6 +1,6 @@
 import { React, h, Section, Group, Block, Row, Button, Input, Textarea, Select, Switch } from './axhub-native-ui.js';
 import { localeFor, translator } from './i18n.js';
-import { normalizeBaseUrl, providerErrors, modelErrors, recommendRoute, modelId } from './form-logic.js';
+import { normalizeBaseUrl, providerErrors, modelErrors, recommendRoute, modelId, compactTokenLimit } from './form-logic.js';
 import { bindAfterHours } from './after-hours.js';
 import { About } from './axhub-about.js';
 
@@ -33,10 +33,11 @@ function useLocale() {
   return translator(locale);
 }
 
-function Field({ label, name, value, setValue, type = 'text', error, disabled = false, placeholder }) {
+function Field({ label, name, value, setValue, type = 'text', error, description, disabled = false, placeholder, ...inputProps }) {
   return h(Row, {
-    label, variant: type === 'textarea' ? 'stacked' : 'default', description: error || undefined, controlSizing: 'grow',
+    label, variant: type === 'textarea' ? 'stacked' : 'default', description: error ? note(error, true) : description, controlSizing: 'grow',
     control: accessibility => h(type === 'textarea' ? Textarea : Input, {
+      ...inputProps,
       ...accessibility, name, value: value ?? '', type: type === 'textarea' ? undefined : type,
       variant: 'default', rows: type === 'textarea' ? 8 : undefined, disabled, placeholder,
       'aria-invalid': Boolean(error), onChange: event => setValue(event.target.value),
@@ -106,8 +107,8 @@ function ImageGeneration({ state, tr, run }) {
 function RecordForm({ item, kind, state, tr, run, done }) {
   const model = kind === 'models';
   const [draft, setDraft] = useState(() => ({
-    ...(model ? { id: '', name: '', model: '', provider_id: '', kernel: 'codex', max_output_tokens: 8192 } :
-      { id: '', name: '', base_url: 'https://api.example.com/v1', protocol: 'responses' }),
+    ...(model ? { id: '', name: '', model: '', provider_id: '', kernel: 'codex', max_output_tokens: 8192, context_window: 272000 } :
+      { id: '', name: '', base_url: 'https://api.example.com/v1', protocol: 'responses', auto_compact_percent: '' }),
     ...item, api_key: '', headers: JSON.stringify(item?.headers ?? {}, null, 2),
     default: Boolean(item && item.id === state.default_model) || !state.default_model,
   }));
@@ -116,11 +117,28 @@ function RecordForm({ item, kind, state, tr, run, done }) {
   const set = (name, value) => setDraft(current => ({ ...current, [name]: value }));
   const errors = model ? modelErrors(draft, state.providers) : providerErrors(draft);
   const provider = state.providers.find(provider => provider.id === draft.provider_id);
+  const probeErrors = model ? (provider ? {} : { provider_id: 'chooseProvider' }) :
+    Object.fromEntries(Object.entries(errors).filter(([key]) => ['base_url', 'protocol', 'headers'].includes(key)));
+  const labels = { id: 'id', name: 'name', model: 'upstreamModel', provider_id: 'provider', kernel: 'kernel',
+    base_url: 'baseUrl', protocol: 'protocol', headers: 'headers', thinking_budget: 'thinkingBudget',
+    max_output_tokens: 'outputTokens', context_window: 'contextWindow', auto_compact_percent: 'autoCompactPercent' };
+  const blocked = Object.keys(errors).map(key => tr(labels[key] ?? key)).join(' · ');
+  const compactMode = draft.auto_compact_percent === '' || draft.auto_compact_percent == null ? 'default' :
+    Number(draft.auto_compact_percent) === 0 ? 'off' : 'custom';
+  const previewWindow = model ? draft.context_window :
+    state.models.find(item => item.provider_id === draft.id)?.context_window ?? 1000000;
+  const previewPercent = model ? provider?.auto_compact_percent : draft.auto_compact_percent;
+  const threshold = compactTokenLimit(previewWindow, previewPercent);
+  const compactPreview = threshold === null ? tr(Number(previewPercent) === 0 && previewPercent !== '' && previewPercent != null ?
+    'autoCompactOffHint' : 'autoCompactDefaultHint') :
+    tr('autoCompactPreview').replaceAll('{percent}', String(previewPercent))
+      .replaceAll('{window}', Number(previewWindow).toLocaleString()).replaceAll('{tokens}', threshold.toLocaleString());
   const field = (name, label, type = 'text', extra = {}) => h(Field, {
     key: name, label: tr(label), name, type, value: draft[name], setValue: value => set(name, value),
     error: errors[name] ? tr(errors[name]) : undefined, disabled: pending || name === 'id' && Boolean(item), ...extra,
   });
   async function probe(fetchModels) {
+    if (pending || Object.keys(probeErrors).length) return;
     setPending(true);
     try {
       const data = model ? { id: draft.provider_id } : { ...draft, base_url: normalizeBaseUrl(draft.base_url, draft.protocol), headers: JSON.parse(draft.headers || '{}') };
@@ -148,22 +166,30 @@ function RecordForm({ item, kind, state, tr, run, done }) {
     } catch (error) { setResult(error.message); }
     finally { setPending(false); }
   }
-  return h('form', { onSubmit: save, className: 'flex flex-col gap-4' },
+  return h('form', { onSubmit: save, noValidate: true, className: 'flex flex-col gap-4', 'data-axhub-record-form': kind },
     h(Block, null, field('id', 'id'), field('name', 'name'),
       ...(model ? [
         field('model', 'upstreamModel'),
-        h(Row, { key: 'provider', label: tr('provider'), control: choice([['', tr('chooseProvider')], ...state.providers.map(item => [item.id, item.name])], draft.provider_id, value => set('provider_id', value), pending) }),
+        h(Row, { key: 'provider', label: tr('provider'), description: errors.provider_id ? note(tr(errors.provider_id), true) : undefined,
+          control: choice([['', tr('chooseProvider')], ...state.providers.map(item => [item.id, item.name])], draft.provider_id, value => set('provider_id', value), pending) }),
         h(Row, { key: 'kernel', label: tr('kernel'), control: choice(kernels, draft.kernel, value => set('kernel', value), pending) }),
         field('thinking_budget', 'thinkingBudget', 'number'), field('max_output_tokens', 'outputTokens', 'number'),
+        field('context_window', 'contextWindow', 'number', { min: 1, max: Number.MAX_SAFE_INTEGER, step: 1, description: tr('contextWindowHint') }),
         ...(draft.kernel === 'custom' ? [field('custom_prompt', 'customPrompt', 'textarea')] : []),
         h(Row, { key: 'default', label: tr('makeDefault'), control: accessibility => h(Switch, { ...accessibility, checked: draft.default, onChange: value => set('default', value), disabled: pending }) }),
       ] : [
         field('base_url', 'baseUrl'),
         h(Row, { key: 'protocol', label: tr('protocol'), control: choice(protocols, draft.protocol, value => set('protocol', value), pending) }),
+        h(Row, { key: 'compact-mode', label: tr('autoCompactMode'), control: choice([
+          ['default', tr('autoCompactDefault')], ['custom', tr('autoCompactCustom')], ['off', tr('autoCompactOff')],
+        ], compactMode, value => set('auto_compact_percent', value === 'default' ? '' : value === 'off' ? 0 : 90), pending) }),
+        ...(compactMode === 'custom' ? [field('auto_compact_percent', 'autoCompactPercent', 'number',
+          { min: 1, max: 100, step: 1, description: compactPreview })] : []),
         field('api_key', 'apiKey', 'password', { placeholder: item?.has_key ? tr('keySaved') : undefined }),
         field('headers', 'headers', 'textarea'),
       ])),
     model && provider ? note(`${tr('protocol')}: ${provider.protocol} · ${tr('recommendedKernel')}: ${recommendRoute(draft.model, provider).kernel}`) : null,
+    model && provider ? note(compactPreview) : null,
     result ? note(result) : null,
     available.length ? h(Block, null, ...available.map(upstream => h(Row, {
       key: upstream, label: upstream, control: button(model ? selected.includes(upstream) ? '✓' : tr('addModel') : tr('upstreamModel'), () => {
@@ -172,9 +198,11 @@ function RecordForm({ item, kind, state, tr, run, done }) {
         else setSelected(current => current.includes(upstream) ? current.filter(value => value !== upstream) : [...current, upstream]);
       }, { disabled: pending }),
     }))) : null,
+    blocked ? note(`${tr('saveBlocked')} ${blocked}`, true) : null,
+    Object.keys(probeErrors).length ? note(`${tr('connectionBlocked')} ${Object.keys(probeErrors).map(key => tr(labels[key])).join(' · ')}`, true) : null,
     actions(h(Button, { type: 'submit', color: 'primary', size: 'toolbar', disabled: pending || Object.keys(errors).length > 0 }, tr('save')),
-      button(tr('fetchModels'), () => probe(true), { disabled: pending || model && !provider }),
-      !model ? button(tr('testConnection'), () => probe(false), { disabled: pending }) : null,
+      button(tr('fetchModels'), () => probe(true), { disabled: pending || Object.keys(probeErrors).length > 0 }),
+      !model ? button(tr('testConnection'), () => probe(false), { disabled: pending || Object.keys(probeErrors).length > 0 }) : null,
       button(tr('cancel'), done, { disabled: pending })),
   );
 }
@@ -269,12 +297,16 @@ function Accounts({ state, tr, run }) {
 function Runtime({ state, tr, run }) {
   const [port, setPort] = useState(state.gateway?.port ?? state.proxy.port), [config, setConfig] = useState(null);
   const status = state.gateway?.state ?? 'stopped', stopped = ['stopped', 'failed'].includes(status);
+  const validPort = Number.isInteger(Number(port)) && Number(port) >= 1 && Number(port) <= 65535;
   return h(Group, null, h(Group.Header, { title: tr('runtime'), subtitle: tr('runtimeSub') }),
     h(Block, null, ...[['backend', state.backend?.path], ['sharedHistory', state.home], ['isolatedConfig', state.config_file], ['acceleration', state.gpu?.gpu_compositing], ['kernelTools', state.kernels.join(' · ')]]
       .map(([key, value]) => h(Row, { key, label: tr(key), description: value, control: null }))),
     h(Block, null, h(Row, { label: tr('gateway'), description: tr(status), control: button(tr(status === 'running' ? 'stop' : 'start'), () => run(status === 'running' ? 'stop-proxy' : 'start-proxy')) }),
-      h(Field, { label: tr('gatewayPort'), name: 'proxy-port', value: port, setValue: setPort, type: 'number', disabled: !stopped })),
-    actions(button(tr('save'), () => run('save-proxy-port', { port: Number(port) }), { disabled: !stopped }),
+      h(Field, { label: tr('gatewayPort'), name: 'proxy-port', value: port, setValue: setPort, type: 'number',
+        min: 1, max: 65535, step: 1, disabled: !stopped, error: validPort ? undefined : tr('invalidPort'),
+        description: stopped ? undefined : tr('gatewayStopHint') })),
+    !stopped ? note(tr('gatewayStopHint')) : null,
+    actions(button(tr('save'), () => run('save-proxy-port', { port: Number(port) }), { disabled: !stopped || !validPort }),
       button(tr('proxyConfig'), async () => setConfig((await invoke('read-proxy-config')).content))),
     config != null ? h(React.Fragment, null, h(Block, null, h(Field, { label: tr('proxyConfig'), name: 'proxy-config', value: config, setValue: setConfig, type: 'textarea' })),
       button(tr('saveProxy'), async () => { await run('save-proxy-config', { content: config }); setConfig(null); }, { disabled: !stopped })) : null);

@@ -288,7 +288,8 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));`;
     assert.equal(saves.some(value => [35, 60].includes(value.surface_overlay_opacity)), false, 'Surface drags must persist only the debounced value');
     const panels = await inspectIndependent(), buttons = await inspectButtons();
     for (const [selector, style] of Object.entries(panels)) {
-      assert.match(style.background, /0\.82\)$/, `${theme}:${selector} must use the independent opacity: ${style.background}`);
+      if (selector === '[role=menu]') assert(!style.background.startsWith('rgba'), `${theme}: menus must stay opaque`);
+      else assert.match(style.background, /0\.82\)$/, `${theme}:${selector} must use the independent opacity: ${style.background}`);
       assert.equal(style.filter, 'blur(10px)', `${theme}:${selector}`);
       assert.notEqual(style.shadow, 'none', `${theme}:${selector} needs a visible outline`);
     }
@@ -321,8 +322,9 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));`;
       await panelSlider.fill(value);
       await page.waitForFunction(opacity => document.documentElement.style.getPropertyValue('--axhub-surface-overlay-opacity') === opacity,
         String(Number(value) / 100));
-      const color = (await inspectIndependent())['[role=menu]'].background;
+      const color = (await inspectIndependent())['#tool-card'].background;
       assert(value === '0' ? /(?:,\s*0\)|\/\s*0\))$/.test(color) : !color.startsWith('rgba'), `Panel opacity endpoint ${value}: ${color}`);
+      assert(!(await inspectIndependent())['[role=menu]'].background.startsWith('rgba'), 'Floating menus stay opaque at every panel opacity');
     }
     await panelSlider.fill('82');
     await page.getByRole('switch').nth(1).click();
@@ -332,7 +334,7 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));`;
         await picker.fill(color);
       });
       await page.waitForFunction(color => document.documentElement.style.getPropertyValue('--axhub-surface-overlay-color') === color, color);
-      const custom = (await inspectIndependent())['[role=menu]'];
+      const custom = (await inspectIndependent())['#tool-card'];
       assert(contrast(color === '#ffffff' ? 'rgb(255, 255, 255)' : 'rgb(0, 0, 0)', custom.color) >= 4.5);
     }
     await page.getByRole('switch').nth(1).click();

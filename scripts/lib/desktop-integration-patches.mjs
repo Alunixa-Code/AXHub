@@ -8,6 +8,18 @@ function replace(source, from, to) {
   return source.replace(from, to);
 }
 
+export function patchNativeFloatingLayers(source) {
+  const start = source.indexOf('ons=({children:e,className:t,container:n,');
+  const end = source.indexOf(',pns=({children:e,value:t,onChange:n,', start);
+  if (start < 0 || end < 0) throw new Error('Native menu portal implementation changed');
+  let menu = source.slice(start, end);
+  menu = replace(menu, 'container:n??p', 'container:globalThis.axhubBridge?document.body:n??p');
+  menu = replace(menu, 'container:c,children:', 'container:globalThis.axhubBridge?document.body:c,children:');
+  menu = replace(menu, 'className:gl(m3.MenuList,t)', 'className:gl(m3.MenuList,t,globalThis.axhubBridge&&`axhub-menu-content`)');
+  menu = replace(menu, 'className:m3.MenuList,', 'className:gl(m3.MenuList,globalThis.axhubBridge&&`axhub-menu-content`),');
+  return source.slice(0, start) + menu + source.slice(end);
+}
+
 export function patchNativeEdit(source) {
   const start = source.indexOf('async function xin(');
   if (start < 0) throw new Error('Native edit handler is missing');

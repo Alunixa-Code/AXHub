@@ -10,11 +10,15 @@ export function patchContextWindowModel(source) {
             && let Some(limits) = axhub_native::config::configured_context_limits(
                 &self.thread_id.to_string(), &model_info.slug, model_info.resolved_context_window(),
             )
-            && let Some(window) = limits.context_window
         {
-            model_info.context_window = Some(window);
-            model_info.max_context_window = Some(window);
-            model_info.effective_context_window_percent = 100;
+            if let Some(window) = limits.context_window {
+                model_info.context_window = Some(window);
+                model_info.max_context_window = Some(window);
+                model_info.effective_context_window_percent = 100;
+            }
+            if let Some(percent) = limits.auto_compact_percent {
+                per_turn_config.model_post_turn_compact_threshold_percent = percent;
+            }
         }
         let multi_agent_version = match build_mode {`);
 }
@@ -63,6 +67,10 @@ export function patchContextWindowBudget(source) {
         buffered_auto_compact_limit.is_some_and(|limit| auto_compact_scope_tokens >= limit)
             || full_context_window_limit_reached
     );`);
+  source = replace(source,
+    '    let post_turn_percent = config.model_post_turn_compact_threshold_percent;',
+    `    let post_turn_percent = axhub_limits.and_then(|limits| limits.auto_compact_percent)
+        .unwrap_or(config.model_post_turn_compact_threshold_percent);`);
   return replace(source,
     '    let turn_end_compaction_threshold_reached = post_turn_percent > 0',
     '    let turn_end_compaction_threshold_reached = !axhub_disabled && post_turn_percent > 0');

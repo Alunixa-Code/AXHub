@@ -1,0 +1,229 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import http from 'node:http';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import * as asar from '@electron/asar';
+import { patchNativeFloatingLayers } from '../scripts/lib/desktop-integration-patches.mjs';
+import { dictionaries } from '../desktop/renderer/i18n.js';
+
+const require = createRequire(import.meta.url);
+const { HubStore } = require('../desktop/store.cjs');
+const root = path.resolve(import.meta.dirname, '..');
+const archive = process.env.AXHUB_TEST_ASAR || path.join(root, '.build/upstream/runtime/resources/app.asar');
+
+test('original native settings menus remain clickable above inputs and save validates live in both themes', {
+  skip: !fs.existsSync(archive), timeout: 120000,
+}, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-settings-controls-'));
+  const store = new HubStore(directory, { isEncryptionAvailable: () => false });
+  const p = { id: 'one', name: 'Provider One', base_url: 'https://example.test/v1', protocol: 'responses', auto_compact_percent: 99 };
+  store.saveProvider(p);
+  store.saveModel({ id: 'model-one', name: 'Model One', model: 'fixture-model', provider_id: p.id, kernel: 'codex', context_window: 1000000 });
+  let browser, server, gatewayRunning = true;
+  t.after(async () => {
+    if (browser) await browser.close();
+    if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const names = asar.listPackage(archive).map(name => name.replaceAll('\\', '/').replace(/^\//, ''));
+  const read = name => asar.extractFile(archive, name.split('/').join(path.sep));
+  const shared = names.find(name => /^webview\/assets\/app-shared-.*\.js$/.test(name)).replace('webview', '');
+  const initial = names.find(name => /^webview\/assets\/app-initial-.*\.js$/.test(name));
+  const patchedInitial = patchNativeFloatingLayers(read(initial).toString());
+  assert.equal(patchNativeFloatingLayers(patchedInitial), patchedInitial);
+  const styles = names.filter(name => /^webview\/assets\/(?:app-shared-|app-initial-|app-primary-).*\.css$/.test(name));
+  const html = `<!doctype html><html lang="en" data-theme="dark"><head>
+${styles.map(name => `<link rel="stylesheet" href="${name.replace('webview', '')}">`).join('')}
+<link rel="stylesheet" href="/assets/axhub.css"><style>
+html,body,#root{margin:0;min-height:100%;width:100%}
+#root{position:relative;z-index:1;padding:24px;box-sizing:border-box}
+#fixture-host{width:960px;max-width:100%;margin:auto}
+#fixture-composer{position:fixed;bottom:0;right:0}
+</style></head><body><div id="root"><div id="fixture-host"></div>
+<form id="fixture-composer" data-codex-composer-root><div contenteditable="true" role="textbox"></div></form></div>
+<script type="module" src="/fixture.js"></script></body></html>`;
+  const script = `import {ggn as react,pnn as initReact,$fn as client} from ${JSON.stringify(shared)};
+import {AxhubSettings} from '/assets/axhub-settings.js';
+import {BackgroundSettings} from '/assets/axhub-appearance.js';
+import {mountComposerRoute} from '/assets/composer-route.js';
+const callbacks=new Set();
+window.axhubBridge={invoke:async(action,data={})=>{
+ const response=await fetch('/fixture/'+action,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});
+ if(!response.ok)throw Error(await response.text());
+ const result=await response.json();if(action.startsWith('save-')||action==='select')for(const cb of callbacks)cb();return result;
+},subscribe:cb=>{callbacks.add(cb);return()=>callbacks.delete(cb)}};
+initReact();const React=react();const view=client().createRoot(document.getElementById('fixture-host'));
+window.showSettings=()=>view.render(React.createElement(AxhubSettings));
+window.showAppearance=()=>view.render(React.createElement(BackgroundSettings));
+window.showSettings();window.disposeComposer=mountComposerRoute();`;
+  const calls = [];
+  server = http.createServer(async (request, response) => {
+    try {
+      const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
+      if (pathname === '/') { response.setHeader('Content-Type', 'text/html'); response.end(html); return; }
+      if (pathname === '/fixture.js') { response.setHeader('Content-Type', 'application/javascript'); response.end(script); return; }
+      if (pathname.startsWith('/fixture/')) {
+        let body = '';
+        for await (const chunk of request) body += chunk;
+        const data = JSON.parse(body || '{}'), action = pathname.slice('/fixture/'.length);
+        calls.push({ action, data });
+        let result = { ...store.state(), version: 'test', gateway: { state: gatewayRunning ? 'running' : 'stopped' } };
+        if (action === 'save-model') store.saveModel(data);
+        if (action === 'save-provider') store.saveProvider(data);
+        if (action === 'save-background') result = store.saveBackground(data);
+        if (action === 'save-image-generation') store.saveImageGeneration(data);
+        if (action === 'select') store.select(data);
+        if (action === 'stop-proxy') gatewayRunning = false;
+        if (['fetch-models', 'test-provider'].includes(action)) result = { models: ['fetched-model'], latency_ms: 1 };
+        if (action === 'read-instructions') result = { content: '' };
+        if (action === 'proxy-accounts') result = { files: [] };
+        if (action === 'proxy-oauth-pending') result = [];
+        if (action === 'proxy-routing-strategy') result = { strategy: 'round-robin' };
+        if (action === 'confirm') result = true;
+        if (action === 'proxy-config') result = { content: '{}' };
+        response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
+      }
+      if (pathname === initial.replace('webview', '')) {
+        response.setHeader('Content-Type', 'application/javascript'); response.end(patchedInitial); return;
+      }
+      const asset = pathname.startsWith('/assets/') ? path.basename(pathname) : '';
+      const local = path.join(root, 'desktop/renderer', asset);
+      if (asset && fs.existsSync(local) && !process.env.AXHUB_TEST_ASAR) {
+        response.setHeader('Content-Type', asset.endsWith('.css') ? 'text/css' : 'application/javascript');
+        response.end(fs.readFileSync(local)); return;
+      }
+      const name = `webview${decodeURIComponent(pathname)}`;
+      if (!names.includes(name)) { response.writeHead(404).end(); return; }
+      response.setHeader('Content-Type', name.endsWith('.css') ? 'text/css' : name.endsWith('.woff2') ? 'font/woff2' : 'application/javascript');
+      response.end(read(name));
+    } catch (error) { response.writeHead(400).end(error.message); }
+  });
+  server.listen(0, '127.0.0.1'); await once(server, 'listening');
+  const { chromium } = require('playwright');
+  const executablePath = [chromium.executablePath(), 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(file => fs.existsSync(file));
+  assert(executablePath, 'A local Chromium browser is required');
+  browser = await chromium.launch({ headless: true, executablePath });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 }, reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
+  const tr = dictionaries.en, results = [];
+  const tab = name => page.locator('nav[aria-label=AXHub]').getByRole('button', { name, exact: true });
+  async function select(current, next) {
+    await page.getByRole('button', { name: current, exact: true }).click();
+    const item = page.getByRole('menuitemradio', { name: next, exact: true });
+    await item.waitFor({ state: 'visible', timeout: 5000 });
+    await item.scrollIntoViewIfNeeded();
+    const metrics = await item.evaluate(element => {
+      const menu = element.closest('[role=menu]'), style = getComputedStyle(menu);
+      const canvas = document.createElement('canvas'), context = canvas.getContext('2d');
+      context.fillStyle = style.backgroundColor; context.fillRect(0, 0, 1, 1);
+      const backgroundAlpha = context.getImageData(0, 0, 1, 1).data[3] / 255;
+      const box = element.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      const ancestors = [];
+      for (let node = menu; node && node !== document.body; node = node.parentElement) ancestors.push({ tag: node.tagName, id: node.id, className: node.className });
+      return { clickable: element === hit || element.contains(hit), background: style.backgroundColor, backgroundAlpha, ancestors,
+        outsideRoot: !document.querySelector('#root').contains(menu), pointerEvents: style.pointerEvents };
+    });
+    assert(metrics.clickable, `${current} → ${next} is covered: ${JSON.stringify(metrics)}`);
+    assert(metrics.outsideRoot, 'Menus must portal outside settings cards to body');
+    assert.equal(metrics.pointerEvents, 'auto');
+    if (await page.locator('html.axhub-custom-background').count())
+      assert.equal(metrics.backgroundAlpha, 1, `Menus must be opaque: ${metrics.background}`);
+    if (current === tr.chooseProvider) await page.screenshot({ path: path.join(root, '.artifacts/settings-controls', `provider-menu-${await page.locator('html').getAttribute('data-theme')}.png`) });
+    await item.click();
+    await page.getByRole('menu').waitFor({ state: 'hidden' });
+    results.push({ current, next, ...metrics });
+  }
+  const screenshotDirectory = path.join(root, '.artifacts/settings-controls');
+  fs.mkdirSync(screenshotDirectory, { recursive: true });
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate(theme => {
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.classList.add('axhub-custom-background');
+      document.documentElement.style.setProperty('--axhub-surface-overlay-opacity', '0');
+    }, theme);
+    await tab(tr.providers).click();
+    await page.getByRole('button', { name: tr.addProvider, exact: true }).click();
+    let form = page.locator('form[data-axhub-record-form]');
+    assert(await form.getByRole('button', { name: tr.save, exact: true }).isDisabled());
+    await form.getByRole('alert').filter({ hasText: tr.saveBlocked }).waitFor();
+    await form.locator('[name=id]').fill(`p-${theme}`);
+    await form.locator('[name=name]').fill(`Provider ${theme}`);
+    await select('OpenAI Responses', 'Chat Completions');
+    await select(tr.autoCompactDefault, tr.autoCompactCustom);
+    await form.locator('[name=auto_compact_percent]').fill('101');
+    assert(await form.getByRole('button', { name: tr.save, exact: true }).isDisabled());
+    await form.locator('[name=auto_compact_percent]').fill('99');
+    await form.getByText(/990,000/).waitFor();
+    assert(await form.getByRole('button', { name: tr.save, exact: true }).isEnabled());
+    await form.getByRole('button', { name: tr.save, exact: true }).click();
+    await form.waitFor({ state: 'hidden' });
+    assert.equal(store.state().providers.find(p => p.id === `p-${theme}`).auto_compact_percent, 99);
+    await tab(tr.models).click();
+    await page.getByRole('button', { name: tr.addModel, exact: true }).click();
+    form = page.locator('form[data-axhub-record-form]');
+    await form.locator('[name=id]').fill(`m-${theme}`);
+    await form.locator('[name=name]').fill(`Model ${theme}`);
+    await form.locator('[name=model]').fill('fixture-model');
+    assert(await form.getByRole('button', { name: tr.fetchModels, exact: true }).isDisabled());
+    await select(tr.chooseProvider, 'Provider One');
+    assert(await form.getByRole('button', { name: tr.fetchModels, exact: true }).isEnabled());
+    await select('Codex', 'Claude Code');
+    await form.locator('[name=context_window]').fill('0');
+    assert(await form.getByRole('button', { name: tr.save, exact: true }).isDisabled());
+    await form.locator('[name=context_window]').fill('1000000');
+    assert(await form.getByRole('button', { name: tr.save, exact: true }).isEnabled());
+    await form.getByRole('button', { name: tr.fetchModels, exact: true }).click();
+    await form.getByText(/1.*ms/).waitFor();
+    await page.screenshot({ path: path.join(screenshotDirectory, `model-form-${theme}.png`) });
+    await form.getByRole('button', { name: tr.save, exact: true }).click();
+    await form.waitFor({ state: 'hidden' });
+    assert.equal(store.state().models.find(m => m.id === `m-${theme}`).context_window, 1000000);
+  }
+  await tab(tr.imageGeneration).click();
+  await select('OpenAI Images', 'Gemini Native');
+  await select('Auto', 'High');
+  await tab(tr.instructions).click();
+  await select(tr.global, 'Claude Code');
+  await page.locator('[name=instructions]').fill('Fixture instruction');
+  assert(await page.getByRole('button', { name: tr.save, exact: true }).isEnabled());
+  await tab(tr.accounts).click();
+  await select(tr.providerCodex, tr.providerClaude);
+  await select(tr.poolRoundRobin, tr.poolFillFirst);
+  await tab(tr.runtime).click();
+  const port = page.getByRole('spinbutton');
+  assert(await port.first().isDisabled());
+  assert(await page.getByText(tr.gatewayStopHint, { exact: true }).count());
+  await page.getByRole('button', { name: tr.stop, exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[name=proxy-port]').disabled);
+  assert(await port.first().isEnabled());
+  await port.first().fill('65536');
+  assert(await page.getByRole('button', { name: tr.save, exact: true }).isDisabled());
+  await port.first().fill('8318');
+  assert(await page.getByRole('button', { name: tr.save, exact: true }).isEnabled());
+  await page.locator('.axhub-kernel').selectOption('dsh');
+  await page.waitForFunction(() => !document.querySelector('.axhub-kernel').disabled);
+  assert.equal(store.state().default_kernel, 'dsh');
+  await page.evaluate(() => window.showAppearance());
+  await page.getByRole('switch').first().waitFor();
+  assert(await page.getByRole('switch').first().isEnabled());
+  assert(await page.locator('input[type=range]').first().isEnabled());
+  await page.evaluate(() => {
+    document.documentElement.classList.remove('axhub-custom-background');
+    window.showSettings();
+  });
+  await page.getByRole('button', { name: tr.addProvider, exact: true }).click();
+  await select('OpenAI Responses', 'Anthropic Messages');
+  assert.deepEqual(errors, []);
+  fs.writeFileSync(path.join(screenshotDirectory, 'verification.json'), JSON.stringify({
+    archive, themes: ['dark', 'light'], panelOpacity: 0, nativeMenuMetrics: results,
+    providerAndModelSaved: true, liveValidation: true, nativeKernelSelect: true, appearanceEnabled: true, errors,
+    boundary: 'Original native React settings/Select/CSS, production forms and HubStore in one headless Chromium fixture; no Electron launch.',
+  }, null, 2));
+});

@@ -662,3 +662,74 @@ const aboutLabels = {
 };
 for (const [locale, labels] of Object.entries(aboutLabels))
   aboutKeys.forEach((key, index) => { dictionaries[locale][key] = labels[index]; });
+
+const contextKeys = ['contextWindow', 'contextWindowHint', 'invalidContextWindow', 'autoCompactMode',
+  'autoCompactDefault', 'autoCompactCustom', 'autoCompactOff', 'autoCompactPercent',
+  'autoCompactDefaultHint', 'autoCompactOffHint', 'autoCompactPreview', 'invalidCompactPercent',
+  'saveBlocked', 'connectionBlocked', 'invalidProtocol', 'invalidKernel'];
+const contextLabels = {
+  en: ['Context window (tokens)', 'Enter a positive integer. 1M = 1000000 tokens.', 'Enter a positive whole number within the supported integer range.',
+    'Automatic context compaction', 'Model default', 'Custom percentage', 'Off', 'Auto-compact threshold (%)',
+    'Uses the model’s default automatic compaction threshold.', 'Automatic compaction is off; manual compaction is still available.',
+    'Compacts at {percent}% of the model window; for {window} tokens, the threshold is {tokens} tokens.',
+    'Enter a whole percentage from 1 to 100, or select Off or Model default.',
+    'Complete the highlighted fields to save:', 'Complete these fields to connect or fetch models:', 'Choose a supported protocol.', 'Choose a supported kernel.'],
+  'zh-CN': ['上下文窗口（Token）', '请输入正整数，1M = 1000000 tokens。', '请输入有效范围内的正整数。',
+    '自动压缩上下文', '模型默认', '自定义百分比', '关闭', '自动压缩阈值（%）',
+    '使用模型默认的自动压缩阈值。', '已关闭自动压缩，仍可手动压缩上下文。',
+    '当上下文占用达到窗口的 {percent}% 时自动压缩；{window} tokens 窗口的触发阈值为 {tokens} tokens。',
+    '请输入 1–100 的整数百分比，或选择“关闭 / 模型默认”。',
+    '请完成以下高亮字段后保存：', '连接或拉取模型前请完成以下字段：', '请选择支持的原生协议。', '请选择支持的执行内核。'],
+  'zh-TW': ['上下文視窗（Token）', '請輸入正整數，1M = 1000000 tokens。', '請輸入有效範圍內的正整數。',
+    '自動壓縮上下文', '模型預設', '自訂百分比', '關閉', '自動壓縮閾值（%）',
+    '使用模型預設的自動壓縮閾值。', '已關閉自動壓縮，仍可手動壓縮上下文。',
+    '上下文使用量達到視窗的 {percent}% 時自動壓縮；{window} tokens 視窗的觸發閾值為 {tokens} tokens。',
+    '請輸入 1–100 的整數百分比，或選擇「關閉 / 模型預設」。',
+    '請完成以下標示欄位後儲存：', '連線或取得模型前請完成以下欄位：', '請選擇支援的原生協定。', '請選擇支援的執行核心。'],
+  ja: ['コンテキストウィンドウ（トークン）', '正の整数を入力してください。1M = 1000000 トークン。', '有効な範囲の正の整数を入力してください。',
+    'コンテキストの自動圧縮', 'モデルの既定値', '割合を指定', 'オフ', '自動圧縮のしきい値（%）',
+    'モデル既定の自動圧縮しきい値を使用します。', '自動圧縮はオフです。手動圧縮は引き続き利用できます。',
+    '使用量がウィンドウの {percent}% に達すると圧縮します。{window} トークンの場合、しきい値は {tokens} トークンです。',
+    '1～100 の整数を入力するか、オフまたはモデルの既定値を選択してください。',
+    '保存するには、次の強調表示された項目を入力してください：', '接続またはモデル取得の前に入力してください：', '対応するプロトコルを選択してください。', '対応するカーネルを選択してください。'],
+  ko: ['컨텍스트 창 (토큰)', '양의 정수를 입력하세요. 1M = 1000000 토큰.', '유효한 범위의 양의 정수를 입력하세요.',
+    '컨텍스트 자동 압축', '모델 기본값', '백분율 지정', '끄기', '자동 압축 임계값 (%)',
+    '모델의 기본 자동 압축 임계값을 사용합니다.', '자동 압축이 꺼져 있습니다. 수동 압축은 계속 사용할 수 있습니다.',
+    '사용량이 창의 {percent}%에 도달하면 압축합니다. {window} 토큰 창의 임계값은 {tokens} 토큰입니다.',
+    '1~100의 정수를 입력하거나 끄기 또는 모델 기본값을 선택하세요.',
+    '저장하려면 강조된 항목을 입력하세요:', '연결하거나 모델을 가져오기 전에 입력하세요:', '지원되는 프로토콜을 선택하세요.', '지원되는 커널을 선택하세요.'],
+  es: ['Ventana de contexto (tokens)', 'Introduce un entero positivo. 1M = 1000000 tokens.', 'Introduce un entero positivo dentro del rango válido.',
+    'Compactación automática del contexto', 'Predeterminado del modelo', 'Porcentaje personalizado', 'Desactivada', 'Umbral de compactación automática (%)',
+    'Usa el umbral de compactación predeterminado del modelo.', 'La compactación automática está desactivada. La manual sigue disponible.',
+    'Compacta al alcanzar el {percent}% de la ventana; para {window} tokens, el umbral es de {tokens} tokens.',
+    'Introduce un entero del 1 al 100, o elige Desactivada o Predeterminado del modelo.',
+    'Completa los campos resaltados para guardar:', 'Completa estos campos para conectar u obtener modelos:', 'Elige un protocolo compatible.', 'Elige un núcleo compatible.'],
+  fr: ['Fenêtre de contexte (tokens)', 'Saisissez un entier positif. 1M = 1000000 tokens.', 'Saisissez un entier positif dans la plage autorisée.',
+    'Compression automatique du contexte', 'Valeur par défaut du modèle', 'Pourcentage personnalisé', 'Désactivée', 'Seuil de compression automatique (%)',
+    'Utilise le seuil de compression par défaut du modèle.', 'La compression automatique est désactivée. La compression manuelle reste disponible.',
+    'Compresse à {percent}% de la fenêtre ; pour {window} tokens, le seuil est de {tokens} tokens.',
+    'Saisissez un entier de 1 à 100, ou choisissez Désactivée ou Valeur par défaut du modèle.',
+    'Complétez les champs indiqués pour enregistrer :', 'Complétez ces champs pour vous connecter ou obtenir les modèles :', 'Choisissez un protocole pris en charge.', 'Choisissez un noyau pris en charge.'],
+  de: ['Kontextfenster (Tokens)', 'Gib eine positive ganze Zahl ein. 1M = 1000000 Tokens.', 'Gib eine positive ganze Zahl im gültigen Bereich ein.',
+    'Automatische Kontextkomprimierung', 'Modellstandard', 'Eigener Prozentsatz', 'Aus', 'Schwelle für automatische Komprimierung (%)',
+    'Verwendet die Standardschwelle des Modells.', 'Automatische Komprimierung ist aus. Manuelle Komprimierung bleibt verfügbar.',
+    'Komprimiert bei {percent}% des Fensters; bei {window} Tokens liegt die Schwelle bei {tokens} Tokens.',
+    'Gib eine ganze Zahl von 1 bis 100 ein oder wähle Aus oder Modellstandard.',
+    'Fülle zum Speichern die markierten Felder aus:', 'Fülle diese Felder zum Verbinden oder Laden der Modelle aus:', 'Wähle ein unterstütztes Protokoll.', 'Wähle einen unterstützten Kernel.'],
+};
+for (const [locale, labels] of Object.entries(contextLabels))
+  contextKeys.forEach((key, index) => { dictionaries[locale][key] = labels[index]; });
+const runtimeValidationLabels = {
+  en: ['Stop the gateway before changing its port or configuration.', 'Enter a whole port number from 1 to 65535.'],
+  'zh-CN': ['请先停止网关，再修改端口或配置。', '请输入 1–65535 的整数端口。'],
+  'zh-TW': ['請先停止閘道，再修改連接埠或設定。', '請輸入 1–65535 的整數連接埠。'],
+  ja: ['ポートや設定を変更する前にゲートウェイを停止してください。', '1～65535 の整数ポート番号を入力してください。'],
+  ko: ['포트나 설정을 변경하려면 먼저 게이트웨이를 중지하세요.', '1~65535의 정수 포트 번호를 입력하세요.'],
+  es: ['Detén la pasarela antes de cambiar su puerto o configuración.', 'Introduce un puerto entero del 1 al 65535.'],
+  fr: ['Arrêtez la passerelle avant de modifier son port ou sa configuration.', 'Saisissez un numéro de port entier de 1 à 65535.'],
+  de: ['Stoppe das Gateway, bevor du Port oder Konfiguration änderst.', 'Gib eine ganze Portnummer von 1 bis 65535 ein.'],
+};
+for (const [locale, labels] of Object.entries(runtimeValidationLabels)) {
+  dictionaries[locale].gatewayStopHint = labels[0];
+  dictionaries[locale].invalidPort = labels[1];
+}
