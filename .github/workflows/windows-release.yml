@@ -12,7 +12,7 @@ on:
       build_inputs_tag:
         description: Immutable release containing Windows runtime and source-matched compiled backend
         required: true
-        default: windows-build-inputs-0.1.6
+        default: windows-build-inputs-0.1.7
 
 permissions:
   contents: write
