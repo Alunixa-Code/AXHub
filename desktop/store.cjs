@@ -330,8 +330,11 @@ class HubStore {
     };
     check(PROTOCOLS.includes(provider.protocol), 'Unknown native protocol');
     check(provider.name.length > 0, 'Enter the provider name');
-    if (input.auto_compact_percent !== '' && input.auto_compact_percent != null) {
-      const percent = Number(input.auto_compact_percent);
+    const index = this.data.providers.findIndex(p => p.id === provider.id);
+    const compactPercent = Object.hasOwn(input, 'auto_compact_percent') ?
+      input.auto_compact_percent : this.data.providers[index]?.auto_compact_percent;
+    if (compactPercent !== '' && compactPercent != null) {
+      const percent = Number(compactPercent);
       check(Number.isInteger(percent) && percent >= 0 && percent <= 100, 'Auto-compact percentage must be 1-100, 0 to disable, or blank for the default');
       provider.auto_compact_percent = percent;
     }
@@ -340,7 +343,6 @@ class HubStore {
       provider.headers[key] = text(value, 'HTTP header', 2048);
       check(!/[\r\n]/.test(provider.headers[key]), 'Invalid HTTP header');
     }
-    const index = this.data.providers.findIndex(p => p.id === provider.id);
     if (input.api_key !== undefined && input.api_key !== '') {
       const key = text(input.api_key, 'API key', 16384);
       const old = this.keys[provider.id];
@@ -368,7 +370,8 @@ class HubStore {
     check(model.name.length > 0, 'Enter the model display name');
     check(this.data.providers.some(p => p.id === model.provider_id), 'Choose a configured provider');
     check(KERNELS.includes(model.kernel), 'Unknown kernel');
-    model.context_window = Number(input.context_window ?? this.modelTemplate.context_window ?? 200000);
+    const index = this.data.models.findIndex(m => m.id === model.id);
+    model.context_window = Number(input.context_window ?? this.data.models[index]?.context_window ?? this.modelTemplate.context_window ?? 200000);
     check(Number.isSafeInteger(model.context_window) && model.context_window > 0, 'Context window must be a positive safe integer');
     if (input.thinking_budget !== '' && input.thinking_budget != null) {
       model.thinking_budget = Number(input.thinking_budget);
@@ -377,7 +380,6 @@ class HubStore {
     model.max_output_tokens = Number(input.max_output_tokens || 8192);
     check(Number.isInteger(model.max_output_tokens) && model.max_output_tokens >= 256 && model.max_output_tokens <= 256000, 'Invalid output-token limit');
     if (model.kernel === 'custom') model.custom_prompt = text(input.custom_prompt ?? '', 'custom prompt', 256000);
-    const index = this.data.models.findIndex(m => m.id === model.id);
     if (index < 0) this.data.models.push(model); else this.data.models[index] = model;
     if (!this.data.default_model || input.default) {
       this.data.default_model = model.id;

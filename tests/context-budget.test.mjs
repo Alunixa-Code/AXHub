@@ -29,6 +29,10 @@ test('context windows and provider compaction percentages survive TOML, catalogu
   store = new HubStore(directory, { isEncryptionAvailable: () => false });
   assert.equal(store.runtime('', 'm').model.context_window, 1000000);
   assert.equal(store.runtime('', 'm').provider.auto_compact_percent, 99);
+  store.saveProvider({ ...provider, name: 'Renamed provider' });
+  store.saveModel({ ...model, name: 'Renamed model' });
+  assert.equal(store.runtime('', 'm').provider.auto_compact_percent, 99);
+  assert.equal(store.runtime('', 'm').model.context_window, 1000000);
   store.saveProvider({ ...provider, auto_compact_percent: 1 });
   assert.equal(catalogue().auto_compact_token_limit, 10000);
   store.saveProvider({ ...provider, auto_compact_percent: 100 });
