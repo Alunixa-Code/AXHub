@@ -1,0 +1,95 @@
+{
+  "version": "0.1.9",
+  "verifiedAt": "2026-11-23T13:52:13.699Z",
+  "sourceRevision": "a2fa26496e16ea113f7a52890a09728f0f7922e5",
+  "stage": "H:\\This_human_is_putting_pressure_on_themselves_again\\.artifacts\\stage\\win32-x64-z8bmQB",
+  "patchedArchiveSha256": "9cb2a7ac4edd77d2ab47f3cd014c3ab398743f908d303924df066eb6e7c6467d",
+  "backendSha256": "9365585320e783a667564cabde4c282d38e250f656eb63c000e0a3433a07136b",
+  "backendSourceChanged": false,
+  "tests": {
+    "npm": {
+      "tests": 55,
+      "pass": 55,
+      "fail": 0,
+      "skipped": 0
+    },
+    "syntax": true
+  },
+  "boundary": "Original native controls and CSS in a headless browser shell fixture; production loopback media/store and source renderer modules; no Electron launch.",
+  "surfaceOverlay": {
+    "defaultOpacity": 82,
+    "defaultColor": "auto",
+    "preview": "synchronous, 200ms debounced serialized persistence",
+    "catalogAccessOnSave": false,
+    "themes": [
+      {
+        "theme": "dark",
+        "panels": [
+          "[data-region=composer]",
+          "#message-edit",
+          ".axhub-kernel",
+          "#tool-card",
+          "[data-markdown-copy=code-block]",
+          ".diffs-container",
+          "[role=menu]",
+          "[role=dialog]",
+          "[role=alertdialog]",
+          "[data-sonner-toast]",
+          "#settings-card"
+        ],
+        "minimumButtonContrast": 14.58,
+        "opacityEndpoints": [
+          0,
+          100
+        ],
+        "customColors": [
+          "#ffffff",
+          "#000000"
+        ],
+        "globalOverlayIndependent": true,
+        "sendAndStopCallbacks": true,
+        "disabledPreserved": true,
+        "keyboardFocusAndHover": true,
+        "originalStylesRestored": true
+      },
+      {
+        "theme": "light",
+        "panels": [
+          "[data-region=composer]",
+          "#message-edit",
+          ".axhub-kernel",
+          "#tool-card",
+          "[data-markdown-copy=code-block]",
+          ".diffs-container",
+          "[role=menu]",
+          "[role=dialog]",
+          "[role=alertdialog]",
+          "[data-sonner-toast]",
+          "#settings-card"
+        ],
+        "minimumButtonContrast": 17.08,
+        "opacityEndpoints": [
+          0,
+          100
+        ],
+        "customColors": [
+          "#ffffff",
+          "#000000"
+        ],
+        "globalOverlayIndependent": true,
+        "sendAndStopCallbacks": true,
+        "disabledPreserved": true,
+        "keyboardFocusAndHover": true,
+        "originalStylesRestored": true
+      }
+    ],
+    "localMediaAndFullWindowBackground": true,
+    "sourceHashes": {
+      "desktop/store.cjs": "5a43edb88dc35440dbea1257d4fa3c9d61166a527b863afef99b02b79a73e21e",
+      "desktop/renderer/axhub-background.js": "441138e15d5644aef86634eab8b397a306224847e77f8ac2fc9428f5eae4c8dc",
+      "desktop/renderer/axhub-appearance.js": "f5f5472ab2d51fa8da92bb6f806975df417093881b5c58020f840c4afe0bd724",
+      "desktop/renderer/axhub.css": "a5ce4b0fe95ba9b7e547054656b1da666feb87a1ce4ccf23c8e34283ecb7e730",
+      "desktop/renderer/i18n.js": "527b6fdb4888f23867f21766010874581d1c6f19a8086b1092c753ec9abbe937"
+    }
+  }
+}
