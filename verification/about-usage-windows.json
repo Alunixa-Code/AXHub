@@ -1,0 +1,74 @@
+{
+  "version": "0.1.10",
+  "sourceRevision": "dca9e2503d10cf0207089a5517cd286b9e02c159",
+  "validationBoundary": "Exact packaged native components in a headless Chromium IPC fixture; desktop acceptance remains manual",
+  "npm": {
+    "tests": 61,
+    "failed": 0,
+    "pass": 61,
+    "skipped": 0
+  },
+  "python": {
+    "tests": 3,
+    "failed": 0,
+    "pass": 3
+  },
+  "backend": {
+    "sha256": "9365585320e783a667564cabde4c282d38e250f656eb63c000e0a3433a07136b",
+    "unchanged": true,
+    "fingerprint": "753efe6b3d19c4be0d5e2326c7095028002bc565ae78652c3939b76228dec797"
+  },
+  "desktop": {
+    "nativeComponents": true,
+    "asarSha256": "1589bc167f90879229cb41c4448098f4dc5513a35ecab987c11fd7ea83ee0e71",
+    "CspErrors": [],
+    "privateGitHubStatus": "private",
+    "vectorWordmarkPatched": true,
+    "updateDownloadAndActions": true,
+    "locales": [
+      "en",
+      "zh-CN",
+      "zh-TW",
+      "ja",
+      "ko",
+      "es",
+      "fr",
+      "de"
+    ],
+    "sponsorImages": 2,
+    "themes": [
+      "dark",
+      "light"
+    ]
+  },
+  "statistics": {
+    "existingServicesUnchanged": true,
+    "independentUnits": [
+      "axhub-stats.service",
+      "axhub-stats-tunnel.service"
+    ],
+    "serviceSourceSha256": "b707e84f49b92c66cc9543df56f13ec765fd417c3f2dd829f24cc520a831408a",
+    "binding": "127.0.0.1:48817",
+    "badge": "https://axhub-stats.alunixa.art/badge.svg",
+    "temporaryDeploymentCredentialsRevoked": true,
+    "firewallUnchanged": true,
+    "testRecordsRemoved": true,
+    "badgeCacheControl": "no-cache, max-age=300",
+    "view": "https://axhub-stats.alunixa.art/",
+    "publicEndpoints200": [
+      "/",
+      "/badge.svg",
+      "/api/stats",
+      "/api/ping"
+    ],
+    "duplicatePing": {
+      "rows": 1,
+      "pingCount": 2
+    }
+  },
+  "restrictions": {
+    "ElectronLaunched": false,
+    "largeDiffStressRun": false,
+    "crossPlatformBuildScriptsChanged": false
+  }
+}
