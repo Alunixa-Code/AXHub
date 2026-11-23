@@ -10,3 +10,6 @@ permissions:
 jobs:
   windows:
     uses: ./.github/workflows/windows-release.yml
+    with:
+      # The Rust/runtime sources are unchanged; restore verifies their source fingerprint.
+      build_inputs_tag: windows-build-inputs-0.1.7
