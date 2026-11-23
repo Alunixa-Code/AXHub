@@ -175,6 +175,12 @@ test('surface overlays migrate old settings, validate independently and never to
     assert.throws(() => store.saveBackground({ surface_overlay_color: color }), /surface overlay color/i);
   store.saveBackground({ surface_overlay_color: 'auto' });
   assert.equal(store.state().background.surface_overlay_opacity, 100);
+  const legacy = fs.readFileSync(store.file, 'utf8').replace(/^surface_overlay_(?:color|opacity)\s*=.*\r?\n/gm, '');
+  assert(!legacy.includes('surface_overlay_'));
+  fs.writeFileSync(store.file, legacy);
+  const migrated = new HubStore(directory, { isEncryptionAvailable: () => false });
+  assert.equal(migrated.state().background.surface_overlay_color, 'auto');
+  assert.equal(migrated.state().background.surface_overlay_opacity, 82);
 });
 
 test('local background media serves byte ranges, suffixes and HEAD without exposing arbitrary files or API credentials', async t => {
