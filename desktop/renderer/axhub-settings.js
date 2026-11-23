@@ -114,8 +114,12 @@ function RecordForm({ item, kind, state, tr, run, done }) {
   }));
   const [available, setAvailable] = useState([]), [selected, setSelected] = useState([]);
   const [result, setResult] = useState(''), [pending, setPending] = useState(false);
+  const [compactMode, setCompactMode] = useState(() => item?.auto_compact_percent == null ? 'default' :
+    Number(item.auto_compact_percent) === 0 ? 'off' : 'custom');
   const set = (name, value) => setDraft(current => ({ ...current, [name]: value }));
   const errors = model ? modelErrors(draft, state.providers) : providerErrors(draft);
+  if (!model && compactMode === 'custom' && draft.auto_compact_percent !== '' && Number(draft.auto_compact_percent) < 1)
+    errors.auto_compact_percent = 'invalidCompactPercent';
   const provider = state.providers.find(provider => provider.id === draft.provider_id);
   const probeErrors = model ? (provider ? {} : { provider_id: 'chooseProvider' }) :
     Object.fromEntries(Object.entries(errors).filter(([key]) => ['base_url', 'protocol', 'headers'].includes(key)));
@@ -123,8 +127,6 @@ function RecordForm({ item, kind, state, tr, run, done }) {
     base_url: 'baseUrl', protocol: 'protocol', headers: 'headers', thinking_budget: 'thinkingBudget',
     max_output_tokens: 'outputTokens', context_window: 'contextWindow', auto_compact_percent: 'autoCompactPercent' };
   const blocked = Object.keys(errors).map(key => tr(labels[key] ?? key)).join(' · ');
-  const compactMode = draft.auto_compact_percent === '' || draft.auto_compact_percent == null ? 'default' :
-    Number(draft.auto_compact_percent) === 0 ? 'off' : 'custom';
   const previewWindow = model ? draft.context_window :
     state.models.find(item => item.provider_id === draft.id)?.context_window ?? 1000000;
   const previewPercent = model ? provider?.auto_compact_percent : draft.auto_compact_percent;
@@ -182,7 +184,10 @@ function RecordForm({ item, kind, state, tr, run, done }) {
         h(Row, { key: 'protocol', label: tr('protocol'), control: choice(protocols, draft.protocol, value => set('protocol', value), pending) }),
         h(Row, { key: 'compact-mode', label: tr('autoCompactMode'), control: choice([
           ['default', tr('autoCompactDefault')], ['custom', tr('autoCompactCustom')], ['off', tr('autoCompactOff')],
-        ], compactMode, value => set('auto_compact_percent', value === 'default' ? '' : value === 'off' ? 0 : 90), pending) }),
+        ], compactMode, value => {
+          setCompactMode(value);
+          set('auto_compact_percent', value === 'default' ? '' : value === 'off' ? 0 : 90);
+        }, pending) }),
         ...(compactMode === 'custom' ? [field('auto_compact_percent', 'autoCompactPercent', 'number',
           { min: 1, max: 100, step: 1, description: compactPreview })] : []),
         field('api_key', 'apiKey', 'password', { placeholder: item?.has_key ? tr('keySaved') : undefined }),
