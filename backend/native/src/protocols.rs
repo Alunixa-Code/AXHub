@@ -236,6 +236,9 @@ fn anthropic_messages(request: &NativeRequest) -> Result<Vec<Value>> {
                 }
             }
             "message" => {
+                if matches!(item["role"].as_str(), Some("system" | "developer")) {
+                    continue;
+                }
                 let role = if item["role"] == "assistant" {
                     "assistant"
                 } else {
@@ -316,6 +319,9 @@ fn gemini_contents(request: &NativeRequest) -> Result<Vec<Value>> {
                 }
             }
             "message" => {
+                if matches!(item["role"].as_str(), Some("system" | "developer")) {
+                    continue;
+                }
                 let role = if item["role"] == "assistant" {
                     "model"
                 } else {
@@ -390,7 +396,12 @@ pub(crate) fn responses_input(input: &[Value]) -> Vec<Value> {
 }
 
 fn effort_level(value: &str) -> Option<&'static str> {
-    match value.trim().to_ascii_lowercase().replace([' ', '-', '_'], "").as_str() {
+    match value
+        .trim()
+        .to_ascii_lowercase()
+        .replace([' ', '-', '_'], "")
+        .as_str()
+    {
         "none" | "zero" => Some("none"),
         "minimal" | "min" => Some("minimal"),
         "low" => Some("low"),
@@ -405,13 +416,43 @@ fn thinking_budget(effort: &str, max: u32) -> Option<u32> {
     if effort == "none" || max <= 1024 {
         return None;
     }
-    let divisor = match effort {
-        "minimal" => 16,
-        "low" => 4,
-        "medium" => 2,
-        _ => 1,
+    let budget = match effort {
+        "minimal" => max / 16,
+        "low" => max / 4,
+        "medium" => max / 2,
+        _ => max.saturating_mul(3) / 4,
     };
-    Some((max / divisor).max(1024).min(max - 1))
+    // Leave room for the answer instead of spending max_tokens - 1 on thinking.
+    Some(budget.max(1024).min(max - 1))
+}
+
+fn system_instructions(request: &NativeRequest) -> String {
+    let mut parts = vec![request.instructions.clone()];
+    for item in &request.input {
+        if item["type"] == "message"
+            && matches!(item["role"].as_str(), Some("system" | "developer"))
+        {
+            let text = text_content(&item["content"]);
+            if !text.is_empty() {
+                parts.push(text);
+            }
+        }
+    }
+    parts.join("\n\n")
+}
+
+fn supports_adaptive_thinking(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    let mut version = model
+        .trim_start_matches("anthropic/")
+        .trim_start_matches("claude-")
+        .split(['-', '.'])
+        .filter_map(|part| part.parse::<u32>().ok());
+    match (version.next(), version.next()) {
+        (Some(major), _) if major >= 5 => true,
+        (Some(4), Some(minor)) => (6..100).contains(&minor),
+        _ => false,
+    }
 }
 
 pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
@@ -437,7 +478,11 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
     let route = &request.route;
     let base = route.provider.base_url.trim_end_matches('/');
     let model = &route.model.model;
-    let effort = route.model.reasoning_effort.as_deref().and_then(effort_level);
+    let effort = route
+        .model
+        .reasoning_effort
+        .as_deref()
+        .and_then(effort_level);
     let (tools, _) = tool_names(&request.tools);
     let mut headers = route.provider.headers.clone();
     headers.insert("content-type".into(), "application/json".into());
@@ -462,6 +507,20 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
         NativeProtocol::ChatCompletions => {
             let tools=tools.iter().map(|t|json!({"type":"function","function":{"name":t["name"],"description":t["description"],"parameters":t["parameters"]}})).collect::<Vec<_>>();
             let mut body = json!({"model":model,"messages":chat_messages(request)?,"stream":true,"stream_options":{"include_usage":true},"max_tokens":max});
+            let family = model
+                .rsplit('/')
+                .next()
+                .unwrap_or(model)
+                .to_ascii_lowercase();
+            if family.starts_with("gpt-5")
+                || family.starts_with("gpt-6")
+                || ["o1", "o3", "o4"]
+                    .iter()
+                    .any(|prefix| family == *prefix || family.starts_with(&format!("{prefix}-")))
+            {
+                body.as_object_mut().unwrap().remove("max_tokens");
+                body["max_completion_tokens"] = json!(max);
+            }
             if !tools.is_empty() {
                 body["tools"] = json!(tools);
             }
@@ -474,7 +533,7 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
                     _ => Some("high"),
                 };
                 if let Some(effort) = effort {
-                body["reasoning_effort"] = json!(effort);
+                    body["reasoning_effort"] = json!(effort);
                 }
             }
             (format!("{base}/chat/completions"), body)
@@ -485,16 +544,13 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
                 headers.insert("x-api-key".into(), route.api_key.clone());
             }
             let tools=tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"input_schema":t["parameters"]})).collect::<Vec<_>>();
-            let mut body = json!({"model":model,"system":[{"type":"text","text":request.instructions,"cache_control":{"type":"ephemeral"}}],"messages":anthropic_messages(request)?,"max_tokens":max,"stream":true});
+            let mut body = json!({"model":model,"system":[{"type":"text","text":system_instructions(request),"cache_control":{"type":"ephemeral"}}],"messages":anthropic_messages(request)?,"max_tokens":max,"stream":true});
             if !tools.is_empty() {
                 body["tools"] = json!(tools);
                 body["tools"].as_array_mut().unwrap().last_mut().unwrap()["cache_control"] =
                     json!({"type":"ephemeral"});
             }
-            if effort == Some("xhigh")
-                || effort.is_some_and(|value| value != "none")
-                    && (model.contains("4-6") || model.contains("4.6") || model.contains("4-7") || model.contains("4.7"))
-            {
+            if effort.is_some_and(|value| value != "none") && supports_adaptive_thinking(model) {
                 body["thinking"] = json!({"type":"adaptive"});
                 body["output_config"] = json!({"effort": match effort {
                     Some("minimal" | "low") => "low",
@@ -505,7 +561,12 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
                 body["thinking"] = json!({"type":"disabled"});
             } else if let Some(budget) = effort
                 .and_then(|value| thinking_budget(value, max))
-                .or_else(|| effort.is_none().then_some(route.model.thinking_budget).flatten())
+                .or_else(|| {
+                    effort
+                        .is_none()
+                        .then_some(route.model.thinking_budget)
+                        .flatten()
+                })
             {
                 if budget < 1024 || budget >= max {
                     bail!(
@@ -521,12 +582,12 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
                 headers.insert("x-goog-api-key".into(), route.api_key.clone());
             }
             let tools=tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"parameters":t["parameters"]})).collect::<Vec<_>>();
-            let mut body = json!({"systemInstruction":{"parts":[{"text":request.instructions}]},"contents":gemini_contents(request)?,"generationConfig":{"maxOutputTokens":max}});
+            let mut body = json!({"systemInstruction":{"parts":[{"text":system_instructions(request)}]},"contents":gemini_contents(request)?,"generationConfig":{"maxOutputTokens":max}});
             if !tools.is_empty() {
                 body["tools"] = json!([{"functionDeclarations":tools}]);
             }
             if let Some(effort) = effort {
-                if model.contains("gemini-3") {
+                if model.contains("gemini-3") || model.contains("gemini-4") {
                     let level = match effort {
                         "none" | "minimal" | "low" => "low",
                         "medium" if model.contains("flash") => "medium",
@@ -535,9 +596,16 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
                     body["generationConfig"]["thinkingConfig"] =
                         json!({"thinkingLevel":level,"includeThoughts":true});
                 } else {
-                    let budget = thinking_budget(effort, max).unwrap_or(0);
-                    body["generationConfig"]["thinkingConfig"] =
-                        json!({"thinkingBudget":budget,"includeThoughts":true});
+                    if !model.contains("gemini-2.0") {
+                        let budget = thinking_budget(effort, max).unwrap_or(0);
+                        let budget = if model.contains("gemini-2.5-pro") {
+                            budget.clamp(128, 32768)
+                        } else {
+                            budget.min(24576)
+                        };
+                        body["generationConfig"]["thinkingConfig"] =
+                            json!({"thinkingBudget":budget,"includeThoughts":true});
+                    }
                 }
             } else if let Some(budget) = route.model.thinking_budget {
                 body["generationConfig"]["thinkingConfig"] =
@@ -555,7 +623,10 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
     };
     match request.service_tier.as_deref() {
         Some(tier @ ("priority" | "fast" | "ultrafast" | "flex"))
-            if matches!(route.provider.protocol, NativeProtocol::Responses | NativeProtocol::ChatCompletions) =>
+            if matches!(
+                route.provider.protocol,
+                NativeProtocol::Responses | NativeProtocol::ChatCompletions
+            ) =>
         {
             body["service_tier"] = json!(if tier == "fast" { "priority" } else { tier });
         }
@@ -563,6 +634,16 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
             if route.provider.protocol == NativeProtocol::AnthropicMessages =>
         {
             body["speed"] = json!("fast");
+            let beta = headers.entry("anthropic-beta".into()).or_default();
+            if !beta
+                .split(',')
+                .any(|value| value.trim() == "fast-mode-2026-02-01")
+            {
+                if !beta.is_empty() {
+                    beta.push(',');
+                }
+                beta.push_str("fast-mode-2026-02-01");
+            }
         }
         Some("priority" | "fast" | "ultrafast")
             if route.provider.protocol == NativeProtocol::GeminiNative =>
@@ -645,9 +726,13 @@ impl Decoder {
                 serde_json::from_str(&call.args).context("Invalid custom-tool JSON arguments")?;
             json!({"type":"custom_tool_call","id":format!("ct_{id}"),"call_id":id,"name":mapping.name,"input":args["input"].as_str().unwrap_or("")})
         } else {
-            serde_json::from_str::<Value>(&call.args)
-                .context("Invalid function-call JSON arguments")?;
-            json!({"type":"function_call","id":format!("fc_{id}"),"call_id":id,"name":mapping.name,"arguments":call.args})
+            let args = if call.args.is_empty() {
+                "{}"
+            } else {
+                &call.args
+            };
+            serde_json::from_str::<Value>(args).context("Invalid function-call JSON arguments")?;
+            json!({"type":"function_call","id":format!("fc_{id}"),"call_id":id,"name":mapping.name,"arguments":args})
         };
         if let Some(ns) = &mapping.namespace {
             item["namespace"] = json!(ns);
@@ -752,6 +837,24 @@ impl Decoder {
             bail!(
                 "Provider stream error: {}",
                 sanitize_error_detail(&value["error"].to_string(), &self.secrets)
+            );
+        }
+        let kind = value["type"].as_str().unwrap_or(event);
+        if kind.starts_with("response.") && self.protocol != NativeProtocol::Responses
+            || matches!(
+                kind,
+                "message_start"
+                    | "message_delta"
+                    | "message_stop"
+                    | "content_block_start"
+                    | "content_block_delta"
+                    | "content_block_stop"
+            ) && self.protocol != NativeProtocol::AnthropicMessages
+        {
+            bail!(
+                "Provider protocol mismatch: configured {:?}, received {}",
+                self.protocol,
+                sanitize_error_detail(kind, &self.secrets)
             );
         }
         let mut events = Vec::new();
@@ -862,7 +965,10 @@ impl Decoder {
                     }
                     if let Some(reason) = choice["finish_reason"].as_str() {
                         if !matches!(reason, "stop" | "tool_calls" | "function_call") {
-                            bail!("Chat stream ended early: {}", sanitize_error_detail(reason, &self.secrets));
+                            bail!(
+                                "Chat stream ended early: {}",
+                                sanitize_error_detail(&choice.to_string(), &self.secrets)
+                            );
                         }
                         // Usage may arrive in a later chunk; terminal requires [DONE].
                     }
@@ -972,13 +1078,25 @@ impl Decoder {
                             .as_i64()
                             .unwrap_or(self.output_tokens);
                         if let Some(reason) = value["delta"]["stop_reason"].as_str() {
-                            if !matches!(reason, "end_turn" | "tool_use" | "stop_sequence") {
-                                bail!("Anthropic stream ended early: {}", sanitize_error_detail(&value["delta"].to_string(), &self.secrets));
+                            if !matches!(
+                                reason,
+                                "end_turn" | "tool_use" | "stop_sequence" | "refusal"
+                            ) {
+                                bail!(
+                                    "Anthropic stream ended early: {}",
+                                    sanitize_error_detail(
+                                        &value["delta"].to_string(),
+                                        &self.secrets
+                                    )
+                                );
                             }
                         }
                     }
                     "message_stop" => events.extend(self.finish()?),
-                    "error" => bail!("Anthropic stream error: {}", sanitize_error_detail(&value.to_string(), &self.secrets)),
+                    "error" => bail!(
+                        "Anthropic stream error: {}",
+                        sanitize_error_detail(&value.to_string(), &self.secrets)
+                    ),
                     _ => {}
                 }
             }
@@ -1152,15 +1270,7 @@ fn sanitize_error_detail(detail: &str, secrets: &[String]) -> String {
 
 fn http_error_detail(bytes: &[u8], request: &NativeRequest) -> String {
     let raw = String::from_utf8_lossy(bytes);
-    let parsed = serde_json::from_str::<Value>(&raw).ok();
-    let message = parsed.as_ref().and_then(|v| {
-        v.pointer("/error/message")
-            .and_then(Value::as_str)
-            .or_else(|| v.get("error").and_then(Value::as_str))
-            .or_else(|| v.get("message").and_then(Value::as_str))
-            .or_else(|| v.get("detail").and_then(Value::as_str))
-    });
-    sanitize_error_detail(message.unwrap_or(&raw), &error_secrets(request))
+    sanitize_error_detail(&raw, &error_secrets(request))
 }
 
 async fn stream_inner(
@@ -1219,7 +1329,15 @@ async fn stream_inner(
         if event.data.trim().is_empty() {
             continue;
         }
-        for item in decoder.feed(&event.event, &event.data)? {
+        let decoded = decoder.feed(&event.event, &event.data).map_err(|error| {
+            anyhow::anyhow!(
+                "{:?} stream at {} (model {}): {error}",
+                request.route.provider.protocol,
+                prepared.url,
+                request.route.model.model,
+            )
+        })?;
+        for item in decoded {
             if tx.send(Ok(item)).await.is_err() {
                 return Ok(());
             }
@@ -1302,17 +1420,120 @@ mod tests {
         ] {
             let mut req = request(protocol);
             let off = prepare(&req).unwrap().body;
-            assert!(off["service_tier"].is_null() && off["speed"].is_null() && off["serviceTier"].is_null());
+            assert!(
+                off["service_tier"].is_null()
+                    && off["speed"].is_null()
+                    && off["serviceTier"].is_null()
+            );
             for tier in ["priority", "ultrafast"] {
                 req.service_tier = Some(tier.into());
                 let body = prepare(&req).unwrap().body;
                 match protocol {
-                    NativeProtocol::Responses | NativeProtocol::ChatCompletions => assert_eq!(body["service_tier"], tier),
+                    NativeProtocol::Responses | NativeProtocol::ChatCompletions => {
+                        assert_eq!(body["service_tier"], tier)
+                    }
                     NativeProtocol::AnthropicMessages => assert_eq!(body["speed"], "fast"),
                     NativeProtocol::GeminiNative => assert_eq!(body["serviceTier"], "priority"),
                 }
             }
         }
+    }
+    #[test]
+    fn native_system_roles_and_empty_tool_inputs_roundtrip() {
+        for protocol in [
+            NativeProtocol::AnthropicMessages,
+            NativeProtocol::GeminiNative,
+        ] {
+            let mut req = request(protocol);
+            req.input.insert(0, json!({"type":"message","role":"developer","content":[{"type":"input_text","text":"Project engineering instructions"}]}));
+            let body = prepare(&req).unwrap().body;
+            let (instructions, conversation) = if protocol == NativeProtocol::AnthropicMessages {
+                (&body["system"][0]["text"], &body["messages"])
+            } else {
+                (
+                    &body["systemInstruction"]["parts"][0]["text"],
+                    &body["contents"],
+                )
+            };
+            assert!(
+                instructions
+                    .as_str()
+                    .unwrap()
+                    .contains("Project engineering instructions")
+            );
+            assert_eq!(conversation.as_array().unwrap().len(), 1);
+            assert!(conversation[0].to_string().contains("hello"));
+        }
+        let mut decoder = Decoder::new(&request(NativeProtocol::AnthropicMessages));
+        decoder.feed("content_block_start", r#"{"index":0,"content_block":{"type":"tool_use","id":"empty","name":"LS","input":{}}}"#).unwrap();
+        let events = decoder.feed("message_stop", "{}").unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, NativeEvent::Item(item) if item["arguments"] == "{}"))
+        );
+    }
+
+    #[test]
+    fn protocol_mismatch_and_real_refusal_are_not_reported_as_incomplete() {
+        let mut decoder = Decoder::new(&request(NativeProtocol::AnthropicMessages));
+        let error = decoder
+            .feed("", r#"{"type":"response.incomplete","response":{}}"#)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("protocol mismatch")
+                && error.contains("AnthropicMessages")
+                && error.contains("response.incomplete")
+        );
+        let mut decoder = Decoder::new(&request(NativeProtocol::AnthropicMessages));
+        decoder
+            .feed(
+                "content_block_delta",
+                r#"{"delta":{"type":"text_delta","text":"Provider refusal text"}}"#,
+            )
+            .unwrap();
+        decoder
+            .feed("message_delta", r#"{"delta":{"stop_reason":"refusal"}}"#)
+            .unwrap();
+        assert!(
+            decoder
+                .feed("message_stop", "{}")
+                .unwrap()
+                .iter()
+                .any(|event| matches!(event, NativeEvent::Completed { .. }))
+        );
+    }
+
+    #[test]
+    fn reasoning_budgets_reserve_answer_tokens_and_follow_model_versions() {
+        assert_eq!(thinking_budget("high", 8192), Some(6144));
+        for model in ["claude-sonnet-4-6", "claude-opus-4.7", "claude-sonnet-5-5"] {
+            assert!(supports_adaptive_thinking(model), "{model}");
+            let mut req = request(NativeProtocol::AnthropicMessages);
+            req.route.model.model = model.into();
+            req.route.model.reasoning_effort = Some("low".into());
+            assert_eq!(prepare(&req).unwrap().body["thinking"]["type"], "adaptive");
+        }
+        for model in [
+            "claude-sonnet-4-20250514",
+            "claude-sonnet-4-5-20250929",
+            "claude-3-7-sonnet-20250219",
+        ] {
+            assert!(!supports_adaptive_thinking(model), "{model}");
+        }
+        let mut req = request(NativeProtocol::ChatCompletions);
+        req.route.model.model = "openai/gpt-5.4".into();
+        let body = prepare(&req).unwrap().body;
+        assert!(body["max_tokens"].is_null());
+        assert_eq!(body["max_completion_tokens"], 8192);
+        req.route.provider.protocol = NativeProtocol::GeminiNative;
+        req.route.model.model = "gemini-2.5-pro".into();
+        req.route.model.reasoning_effort = Some("none".into());
+        assert_eq!(
+            prepare(&req).unwrap().body["generationConfig"]["thinkingConfig"]["thinkingBudget"],
+            128
+        );
     }
     #[test]
     fn responses_replay_preserves_native_reasoning_without_forwarding_foreign_signatures() {
@@ -1442,14 +1663,33 @@ mod tests {
     #[test]
     fn upstream_stream_failures_keep_reasons_without_exposing_credentials() {
         let cases = [
-            (NativeProtocol::Responses, json!({"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"error":{"message":"test-not-a-secret"}}}), "max_output_tokens"),
-            (NativeProtocol::ChatCompletions, json!({"choices":[{"finish_reason":"content_filter","delta":{}}]}), "content_filter"),
-            (NativeProtocol::AnthropicMessages, json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}), "max_tokens"),
-            (NativeProtocol::GeminiNative, json!({"candidates":[{"finishReason":"SAFETY","finishMessage":"test-not-a-secret"}]}), "SAFETY"),
+            (
+                NativeProtocol::Responses,
+                json!({"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"error":{"message":"test-not-a-secret"}}}),
+                "max_output_tokens",
+            ),
+            (
+                NativeProtocol::ChatCompletions,
+                json!({"choices":[{"finish_reason":"content_filter","delta":{}}]}),
+                "content_filter",
+            ),
+            (
+                NativeProtocol::AnthropicMessages,
+                json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}),
+                "max_tokens",
+            ),
+            (
+                NativeProtocol::GeminiNative,
+                json!({"candidates":[{"finishReason":"SAFETY","finishMessage":"test-not-a-secret"}]}),
+                "SAFETY",
+            ),
         ];
         for (protocol, event, reason) in cases {
             let mut decoder = Decoder::new(&request(protocol));
-            let error = decoder.feed("", &event.to_string()).unwrap_err().to_string();
+            let error = decoder
+                .feed("", &event.to_string())
+                .unwrap_err()
+                .to_string();
             assert!(error.contains(reason), "{error}");
             assert!(!error.contains("test-not-a-secret"), "{error}");
             assert!(!decoder.is_terminal());
@@ -1459,10 +1699,24 @@ mod tests {
     #[test]
     fn anthropic_normal_stop_is_completed_and_error_body_is_retained() {
         let mut decoder = Decoder::new(&request(NativeProtocol::AnthropicMessages));
-        decoder.feed("message_delta", r#"{"delta":{"stop_reason":"end_turn"}}"#).unwrap();
-        assert!(decoder.feed("message_stop", "{}").unwrap().iter().any(|event| matches!(event, NativeEvent::Completed { .. })));
+        decoder
+            .feed("message_delta", r#"{"delta":{"stop_reason":"end_turn"}}"#)
+            .unwrap();
+        assert!(
+            decoder
+                .feed("message_stop", "{}")
+                .unwrap()
+                .iter()
+                .any(|event| matches!(event, NativeEvent::Completed { .. }))
+        );
         let mut decoder = Decoder::new(&request(NativeProtocol::AnthropicMessages));
-        let error = decoder.feed("error", r#"{"error":{"type":"overloaded_error","message":"provider busy"}}"#).unwrap_err().to_string();
+        let error = decoder
+            .feed(
+                "error",
+                r#"{"error":{"type":"overloaded_error","message":"provider busy"}}"#,
+            )
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("overloaded_error") && error.contains("provider busy"));
     }
 }

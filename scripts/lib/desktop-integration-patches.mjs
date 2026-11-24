@@ -125,9 +125,12 @@ export function patchBackgroundResponseHeaders(source) {
 
 export function patchEffortPicker(source) {
   source = replace(source, 'Zt=!he&&!de&&at&&nt.availableOptions.length>1',
-    'Zt=(globalThis.axhubBridge||!he&&!de&&at)&&nt.availableOptions.length>1');
+    'Zt=Boolean(globalThis.axhubBridge)||!he&&!de&&at&&nt.availableOptions.length>1');
+  source = replace(source, 'F=p&&!l?.isLocked&&l?.reasoningEffort===`ultra`',
+    'F=!globalThis.axhubBridge&&p&&!l?.isLocked&&l?.reasoningEffort===`ultra`');
+  source = replace(source, 'ae=N&&!j?', 'ae=!globalThis.axhubBridge&&N&&!j?');
   source = replace(source, ':ie=t[56];let ae;',
-    ':ie=t[56];if(globalThis.axhubBridge&&o!=null){let axSpeed=u===`ultrafast`?{id:`serviceTier.ultrafast.label`,defaultMessage:`Ultrafast`}:u!=null?{id:`serviceTier.fast.label`,defaultMessage:`Fast`}:{id:`serviceTier.standard.label`,defaultMessage:`Standard`};ie=(0,dU.jsx)(Ud.Item,{"aria-label":m.formatMessage(axSpeed),className:UH.FastModeToggle,"data-fast-mode-enabled":u!=null,"data-axhub-speed":u??`off`,onSelect:e=>{e.preventDefault(),o(u==null?`priority`:u===`ultrafast`?null:`ultrafast`)},tooltipSide:`top`,tooltipText:(0,dU.jsx)(q,{...axSpeed}),variant:`unstyled`,children:(0,dU.jsx)(`span`,{className:UH.FastModeToggleContent,children:u===`ultrafast`?(0,dU.jsx)(JH,{"aria-hidden":!0,className:UH.UltrafastIcon}):u!=null?(0,dU.jsx)(Te,{}):(0,dU.jsx)(wc,{})})})}let ae;');
+    ':ie=t[56];if(globalThis.axhubBridge&&o!=null){let axSpeed=u===`ultrafast`?{id:`serviceTier.ultrafast.label`,defaultMessage:`UltraFast`}:u!=null?{id:`serviceTier.fast.label`,defaultMessage:`Fast`}:{id:`serviceTier.standard.label`,defaultMessage:`Standard`};ie=(0,dU.jsx)(Ud.Item,{"aria-label":m.formatMessage(axSpeed),className:UH.FastModeToggle,"data-fast-mode-enabled":u!=null,"data-max-power-selection":u===`ultrafast`,"data-axhub-speed":u??`off`,onSelect:e=>{e.preventDefault(),o(u==null?`priority`:u===`ultrafast`?null:`ultrafast`)},tooltipSide:`top`,tooltipText:(0,dU.jsx)(q,{...axSpeed}),variant:`unstyled`,children:(0,dU.jsx)(`span`,{className:UH.FastModeToggleContent,children:u===`ultrafast`?(0,dU.jsx)(JH,{"aria-hidden":!0,className:UH.UltrafastIcon}):u!=null?(0,dU.jsx)(Te,{}):(0,dU.jsx)(wc,{})})})}let ae;');
   source = replace(source, 'function tU(e){let t=',
     'function tU(e){if(globalThis.axhubBridge&&!(typeof e.displayName===`string`&&e.displayName.trim()))e={...e,displayName:e.model||e.slug||``};let t=');
   source = replace(source, 'xt=Xx(je,Ae),St=',

@@ -193,7 +193,7 @@ function RecordForm({ item, kind, state, tr, run, done }) {
         field('api_key', 'apiKey', 'password', { placeholder: item?.has_key ? tr('keySaved') : undefined }),
         field('headers', 'headers', 'textarea'),
       ])),
-    model && provider ? note(`${tr('protocol')}: ${provider.protocol} · ${tr('recommendedKernel')}: ${recommendRoute(draft.model, provider).kernel}`) : null,
+    model && provider ? note(`${tr('protocol')}: ${protocols.find(([value]) => value === provider.protocol)?.[1] ?? provider.protocol} · ${tr('recommendedKernel')}: ${recommendRoute(draft.model, provider).kernel}`) : null,
     model && provider ? note(compactPreview) : null,
     result ? note(result) : null,
     available.length ? h(Block, null, ...available.map(upstream => h(Row, {

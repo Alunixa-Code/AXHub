@@ -23,6 +23,14 @@ test('original native settings menus remain clickable above inputs and save vali
   const p = { id: 'one', name: 'Provider One', base_url: 'https://example.test/v1', protocol: 'responses', auto_compact_percent: 99 };
   store.saveProvider(p);
   store.saveModel({ id: 'model-one', name: 'Model One', model: 'fixture-model', provider_id: p.id, kernel: 'codex', context_window: 1000000 });
+  const protocolCases = [
+    ['claude-sonnet-5-5', 'anthropic_messages'],
+    ['gpt-6.2-sol', 'responses'],
+    ['deepseek-v4.1-flash', 'chat_completions'],
+    ['gemini-4-hydrogen', 'gemini_native'],
+  ];
+  for (const [model, protocol] of protocolCases)
+    store.saveProvider({ ...p, id: model, name: `DeepSeek Gemini Anthropic Gateway ${model}`, protocol });
   let browser, server, gatewayRunning = true;
   t.after(async () => {
     if (browser) await browser.close();
@@ -190,6 +198,28 @@ window.showSettings();window.disposeComposer=mountComposerRoute();`;
     await form.waitFor({ state: 'hidden' });
     assert.equal(store.state().models.find(m => m.id === `m-${theme}`).context_window, 1000000);
   }
+  const confirmationsBefore = calls.filter(call => call.action === 'confirm').length;
+  for (const [model] of protocolCases) {
+    await page.getByRole('button', { name: tr.addModel, exact: true }).click();
+    const form = page.locator('form[data-axhub-record-form]');
+    await form.locator('[name=id]').fill(`matched-${model}`);
+    await form.locator('[name=name]').fill(model);
+    await form.locator('[name=model]').fill(model);
+    await select(tr.chooseProvider, `DeepSeek Gemini Anthropic Gateway ${model}`);
+    await form.getByRole('button', { name: tr.save, exact: true }).click();
+    await form.waitFor({ state: 'hidden' });
+    assert.equal(store.state().models.find(item => item.id === `matched-${model}`).provider_id, model);
+    assert.equal(calls.filter(call => call.action === 'confirm').length, confirmationsBefore, model);
+  }
+  await page.getByRole('button', { name: tr.addModel, exact: true }).click();
+  const wrongForm = page.locator('form[data-axhub-record-form]');
+  await wrongForm.locator('[name=id]').fill('mismatched-claude');
+  await wrongForm.locator('[name=name]').fill('Claude mismatch');
+  await wrongForm.locator('[name=model]').fill('claude-sonnet-5-5');
+  await select(tr.chooseProvider, 'Provider One');
+  await wrongForm.getByRole('button', { name: tr.save, exact: true }).click();
+  await wrongForm.waitFor({ state: 'hidden' });
+  assert.equal(calls.filter(call => call.action === 'confirm').length, confirmationsBefore + 1);
   await tab(tr.imageGeneration).click();
   await select('OpenAI Images', 'Gemini Native');
   await select('Auto', 'High');

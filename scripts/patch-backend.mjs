@@ -133,7 +133,13 @@ patch('core/src/tools/spec_plan.rs',s=>once(s,'    add_core_tool_sources(&contex
     let registered_mcp_tools`));
 // Independent filenames throughout both the public config layer and core edits.
 for(const file of ['config/src/lib.rs','core/src/config/mod.rs']) {
-  patch(file,s=>once(s,'pub const CONFIG_TOML_FILE: &str = "config.toml";','pub const CONFIG_TOML_FILE: &str = "axhub.config.toml";'));
+  patch(file,s=>{
+    s=once(s,'pub const CONFIG_TOML_FILE: &str = "config.toml";','pub const CONFIG_TOML_FILE: &str = "axhub.config.toml";');
+    if(file==='core/src/config/mod.rs')s=once(s,
+      '        let service_tier = service_tier.and_then(|service_tier| {',
+      '        let service_tier = service_tier.and_then(|service_tier| {\n            if std::env::var_os("AXHUB_MODE").is_some() && matches!(service_tier.as_str(), "fast" | "priority" | "ultrafast" | "default") {\n                return Some(if service_tier == "fast" { "priority".to_string() } else { service_tier });\n            }');
+    return s;
+  });
 }
 // Keep project AGENTS.md support, but isolate both per-user instruction variants.
 patch('codex-home/src/instructions/mod.rs',s=>{

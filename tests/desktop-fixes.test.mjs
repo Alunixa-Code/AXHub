@@ -132,6 +132,7 @@ test('protocol recommendations compare the chosen model family and normalized pr
     assert.equal(recommendRoute(model, { protocol: 'responses' }).protocol, protocol, model);
     assert.equal(protocolMismatch(model, { protocol }), false, `${model} ${protocol}`);
     assert.equal(protocolMismatch(model, { protocol: alias }), false, `${model} ${alias}`);
+    assert.equal(protocolMismatch(model, { protocol, name: 'DeepSeek Gemini Anthropic Gateway', base_url: 'https://gemini.example.test/v1' }), false, model);
     const wrong = protocol === 'responses' ? 'anthropic_messages' : 'responses';
     assert.equal(protocolMismatch(model, { protocol: wrong }), true, `${model} ${wrong}`);
   }

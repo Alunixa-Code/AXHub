@@ -209,7 +209,7 @@ test('native picker speed button cycles through all three tiers', { skip: !nativ
   ];
   let selected = null;
   for (const [current, next, label] of [
-    [null, 'priority', 'Standard'], ['priority', 'ultrafast', 'Fast'], ['ultrafast', null, 'Ultrafast'],
+    [null, 'priority', 'Standard'], ['priority', 'ultrafast', 'Fast'], ['ultrafast', null, 'UltraFast'],
   ]) {
     assert.equal(selected, current);
     const tree = context.p3e({
