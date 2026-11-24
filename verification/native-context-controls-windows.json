@@ -1,0 +1,73 @@
+{
+  "verifiedAt": "2026-11-24T00:42:48.665Z",
+  "sourceRevision": "5e195f82004f28b8000f8689148449e269dcf919",
+  "version": "0.1.10",
+  "platform": "win32-x64",
+  "executable": "H:\\This_human_is_putting_pressure_on_themselves_again\\.artifacts\\stage\\win32-x64-Er5kdl\\AXHub.exe",
+  "backendSha256": "88affd88cdf22e8764feed28101e4532359df9165db8e0f791a55575dad186d1",
+  "patchedArchiveSha256": "8673b208ed4fa6080f0ce5c485c118878a9e1bec230e22e7b891501af1298e45",
+  "tests": {
+    "node": {
+      "passed": 65,
+      "failed": 0,
+      "skipped": 0
+    },
+    "rust": {
+      "passed": 46,
+      "failed": 0
+    },
+    "backendReleaseBuild": true
+  },
+  "nativeUi": {
+    "themes": [
+      "dark",
+      "light"
+    ],
+    "panelOpacity": 0,
+    "menuSelections": 14,
+    "allPortalsOutsideRoot": true,
+    "opaqueMenusWithBackground": 13,
+    "allPointerHitTestsPassed": true,
+    "nativeBackgroundRestoredWhenDisabled": true,
+    "liveRequiredFieldValidation": true,
+    "providerAndModelSave": true,
+    "stablePercentageInput": true,
+    "appearanceAndKernelControls": true
+  },
+  "contextBudgets": [
+    {
+      "kernel": "codex",
+      "threshold": 990000,
+      "aboveNative90Percent": true,
+      "explicitOff": true,
+      "liveReload": true,
+      "contextWindow": 2000000
+    },
+    {
+      "kernel": "claude",
+      "threshold": 990000,
+      "aboveNative90Percent": true,
+      "explicitOff": true,
+      "liveReload": true,
+      "contextWindow": 2000000
+    },
+    {
+      "kernel": "dsh",
+      "threshold": 990000,
+      "aboveNative90Percent": true,
+      "explicitOff": true,
+      "liveReload": true,
+      "contextWindow": 2000000
+    }
+  ],
+  "persistence": {
+    "toml": true,
+    "modelCatalogue": true,
+    "restart": true,
+    "positiveIntegerValidation": true,
+    "percentageBoundaries": true,
+    "exactFloor": true
+  },
+  "boundary": "Original native React components and CSS in headless Chromium; actual staged app-server with mock SSE token usage. No Electron launch or large Diff stress.",
+  "delivery": "Local Windows stage only; manual desktop acceptance follows."
+}
