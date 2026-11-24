@@ -238,6 +238,12 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   assert.equal(captured.at(-1).model, 'deepseek-fixture');
   assertShared(home, expected);
   await closeRpc(rpc); rpc = null;
+  await start();
+  const explicitResume = await rpc.call('thread/resume', { threadId: created.id, cwd: workspace,
+    modelProvider: 'axhub', config: { model_reasoning_effort: 'low' }, serviceTier: null });
+  assert.equal(explicitResume.reasoningEffort, 'low', 'Explicit effort must override private resume settings');
+  assert.equal(explicitResume.serviceTier, null, 'Explicit speed-off must override private resume settings');
+  await closeRpc(rpc); rpc = null;
   await start(true);
   for (const thread of [original, created]) {
     const resumed = await rpc.call('thread/resume', { threadId: thread.id, cwd: workspace });
@@ -353,6 +359,7 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
     originalProviderPreserved: true, originalProvider: 'original', newProvider: 'custom',
     officialResumeAndSend: true, officialModelOverrideRequired: false, compressedMigration: true,
     immutableRolloutProjectionInvalidated: true, legacyProjectionRepair: true, metadataExtensionsPreserved: true,
+    explicitResumeOverridesPreserved: true,
     boundary: 'Real app-server RPCs, JSONL, SQLite and native repair; loopback SSE fixture. No Electron launch.',
   }, null, 2));
 });
