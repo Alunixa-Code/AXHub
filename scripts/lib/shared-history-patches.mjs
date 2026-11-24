@@ -133,7 +133,7 @@ fn merge_persisted_resume_metadata(
         && let Some(reasoning_effort) = persisted_metadata.reasoning_effort.as_ref()
     {
         request_overrides.get_or_insert_with(HashMap::new).insert(`);
-  return once(source, `        let persisted_metadata = state_db_ctx
+  source = once(source, `        let persisted_metadata = state_db_ctx
             .get_thread(resumed_history.conversation_id)
             .await
             .ok()
@@ -158,4 +158,31 @@ fn merge_persisted_resume_metadata(
             }
         }
         merge_persisted_resume_metadata`);
+  const resumeAnchor = `        let response_history = thread_history.clone();
+
+        match self
+            .thread_manager`;
+  return once(source, resumeAnchor, `        if std::env::var_os("AXHUB_MODE").is_some()
+            && let InitialHistory::Resumed(history) = &thread_history
+            && let Ok(private) = axhub_native::shared_history::read_state(
+                &axhub_native::config::home(), &history.conversation_id.to_string(),
+            )
+        {
+            // Paginated resume snapshots come from the shared projection, whose settings
+            // intentionally describe the official client. Restore only AXHub's routing choices.
+            let runtime = &private["runtime"];
+            if !has_explicit_model_resume_override
+                && let Some(effort) = runtime.get("reasoning_effort").or_else(|| runtime.get("effort"))
+                && let Ok(effort) = serde_json::from_value(effort.clone())
+            {
+                config.model_reasoning_effort = effort;
+            }
+            if restore_service_tier
+                && let Some(tier) = runtime.get("service_tier")
+                && let Ok(tier) = serde_json::from_value(tier.clone())
+            {
+                config.service_tier = tier;
+            }
+        }
+${resumeAnchor}`);
 }

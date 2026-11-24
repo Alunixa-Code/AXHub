@@ -125,7 +125,8 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   const server = http.createServer(async (request, response) => {
     let raw = ''; for await (const chunk of request) raw += chunk;
     const body = JSON.parse(raw), responseId = `shared_fixture_${++ordinal}`;
-    captured.push({ url: request.url, model: body.model });
+    const geminiModel = request.url.match(/\/models\/([^/:?]+):streamGenerateContent/);
+    captured.push({ url: request.url, model: body.model ?? (geminiModel ? decodeURIComponent(geminiModel[1]) : undefined) });
     const send = value => response.write(`data: ${JSON.stringify(value)}\n\n`);
     response.writeHead(200, { 'Content-Type': 'text/event-stream' });
     if (request.url.endsWith('/responses')) {
@@ -224,6 +225,10 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   expected.push([created.id, 'custom']);
   assertShared(home, expected);
   await closeRpc(rpc); rpc = null;
+  const privateSettings = JSON.parse(fs.readFileSync(path.join(home, 'axhub/thread-state', `${created.id}.json`), 'utf8'));
+  assert.equal(privateSettings.runtime.effort ?? privateSettings.runtime.reasoning_effort, 'ultra',
+    'Private effort must be persisted before restart');
+  assert.equal(privateSettings.runtime.service_tier, 'ultrafast', 'Private speed must be persisted before restart');
   await start();
   const axhubResume = await rpc.call('thread/resume', { threadId: created.id, cwd: workspace, modelProvider: 'axhub' });
   assert.equal(axhubResume.model, 'chat_completions-dsh', 'AXHub must restore its isolated model into the native composer');
