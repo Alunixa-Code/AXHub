@@ -23,10 +23,22 @@ test('real app-server uses provider percentages beyond 90%, live context windows
   let rpc, control, server, usage = 10, ordinal = 0;
   const requests = [];
   t.after(async () => {
-    if (rpc) await rpc.stop();
+    if (rpc) {
+      const closed = rpc.child.exitCode === null && rpc.child.signalCode === null ? once(rpc.child, 'close') : null;
+      await rpc.stop();
+      if (closed) await closed;
+      if (!rpc.log.closed) {
+        const closed = once(rpc.log, 'close');
+        rpc.log.destroy();
+        await closed;
+      }
+    }
     if (control) await control.close();
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
-    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    const target = fs.realpathSync(directory);
+    assert.equal(path.dirname(target), fs.realpathSync(os.tmpdir()));
+    assert(path.basename(target).startsWith('axhub-context-rpc-'));
+    await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
   server = http.createServer(async (request, response) => {
     let body = '';
