@@ -36,7 +36,7 @@ struct Rollout {
     records: Vec<Record>,
     contaminated: bool,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct JournalEntry {
     path: PathBuf,
     backup: PathBuf,
@@ -44,10 +44,12 @@ struct JournalEntry {
     before: String,
     after: String,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Journal {
     entries: Vec<JournalEntry>,
     threads: BTreeMap<String, SharedIdentity>,
+    #[serde(default)]
+    projections_repaired: bool,
 }
 
 fn digest_file(path: &Path) -> Result<String> {
@@ -118,9 +120,7 @@ fn inspect(home: &Path, path: PathBuf, report: &mut RepairReport) -> Result<Opti
     let identity = if contaminated {
         shared::identity(home, &thread, &metadata)?
     } else { shared::identity_from_items(home, &metadata) };
-    let name = path.file_name().context("Missing rollout name")?.to_string_lossy();
-    let stem = name.trim_end_matches(".zst").trim_end_matches(".jsonl");
-    let rollout = stem.get(stem.len().saturating_sub(36)..).unwrap_or(&thread).to_owned();
+    let rollout = shared::rollout_id(&path).unwrap_or_else(|| thread.clone());
     Ok(Some(Rollout { path, thread, rollout, identity, records, contaminated }))
 }
 
@@ -261,6 +261,58 @@ async fn repair_databases(home: &Path, identities: &BTreeMap<String, SharedIdent
     Ok(changed)
 }
 
+async fn invalidate_projections(home: &Path, journal: &Journal) -> Result<()> {
+    // Projections contain decoded byte offsets and serialized settings; rebuild only affected rows.
+    let projection = home.join("thread_history_1.sqlite");
+    if projection.is_file() && !journal.entries.is_empty() {
+        let mut projection_ids: BTreeSet<String> = journal.threads.keys().cloned().collect();
+        for entry in &journal.entries {
+            if let Some(rollout) = shared::rollout_id(&entry.path) {
+                projection_ids.insert(rollout);
+            }
+        }
+        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&projection).create_if_missing(false)
+            .busy_timeout(std::time::Duration::from_secs(2));
+        let mut db = sqlx::SqliteConnection::connect_with(&options).await?;
+        let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'thread_%'")
+            .fetch_all(&mut db).await?;
+        let mut transaction = db.begin().await?;
+        for table in tables {
+            let query = match table.as_str() {
+                "thread_turns" => "DELETE FROM thread_turns WHERE thread_id=?",
+                "thread_items" => "DELETE FROM thread_items WHERE thread_id=?",
+                "thread_realtime_items" => "DELETE FROM thread_realtime_items WHERE thread_id=?",
+                "thread_history_projection_state" => "DELETE FROM thread_history_projection_state WHERE thread_id=?",
+                _ => continue,
+            };
+            for id in &projection_ids {
+                sqlx::query(query).bind(id).execute(&mut *transaction).await?;
+            }
+        }
+        transaction.commit().await?;
+        db.close().await?;
+    }
+    Ok(())
+}
+
+async fn repair_completed_projections(home: &Path, directory: &Path, report: &mut RepairReport) -> Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !entry.file_type()?.is_file() || !name.starts_with("completed-") || !name.ends_with(".json") { continue; }
+        let mut journal: Journal = serde_json::from_slice(&fs::read(entry.path())?)?;
+        if journal.projections_repaired { continue; }
+        let Some(_locks) = acquire(home, journal.threads.keys().cloned())? else {
+            report.busy += journal.threads.len(); continue;
+        };
+        invalidate_projections(home, &journal).await?;
+        journal.projections_repaired = true;
+        shared::atomic_private(&entry.path(), &serde_json::to_vec(&journal)?)?;
+    }
+    Ok(())
+}
+
 async fn apply(home: &Path, directory: &Path, journal: &Journal, report: &mut RepairReport) -> Result<()> {
     let Some(_locks) = acquire(home, journal.threads.keys().cloned())? else {
         report.busy += journal.threads.len(); return Ok(());
@@ -279,30 +331,10 @@ async fn apply(home: &Path, directory: &Path, journal: &Journal, report: &mut Re
         report.files_repaired += 1;
     }
     report.database_rows_repaired += repair_databases(home, &journal.threads, true).await?;
-    // Projections contain decoded byte offsets and serialized settings; rebuild only affected rows.
-    let projection = home.join("thread_history_1.sqlite");
-    if projection.is_file() && !journal.entries.is_empty() {
-        let options = sqlx::sqlite::SqliteConnectOptions::new().filename(&projection).create_if_missing(false)
-            .busy_timeout(std::time::Duration::from_secs(2));
-        let mut db = sqlx::SqliteConnection::connect_with(&options).await?;
-        let tables: Vec<String> = sqlx::query_scalar("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'thread_%'")
-            .fetch_all(&mut db).await?;
-        let mut transaction = db.begin().await?;
-        for table in tables {
-            let query = match table.as_str() {
-                "thread_turns" => "DELETE FROM thread_turns WHERE thread_id=?",
-                "thread_items" => "DELETE FROM thread_items WHERE thread_id=?",
-                "thread_realtime_items" => "DELETE FROM thread_realtime_items WHERE thread_id=?",
-                "thread_history_projection_state" => "DELETE FROM thread_history_projection_state WHERE thread_id=?",
-                _ => continue,
-            };
-            for id in journal.threads.keys() {
-                sqlx::query(query).bind(id).execute(&mut *transaction).await?;
-            }
-        }
-        transaction.commit().await?;
-        db.close().await?;
-    }
+    invalidate_projections(home, journal).await?;
+    let mut completed = journal.clone();
+    completed.projections_repaired = true;
+    shared::atomic_private(&directory.join("journal.json"), &serde_json::to_vec(&completed)?)?;
     fs::rename(directory.join("journal.json"), directory.join(format!("completed-{}.json", uuid::Uuid::new_v4())))?;
     Ok(())
 }
@@ -327,6 +359,7 @@ pub async fn repair(home: &Path) -> Result<RepairReport> {
             if report.busy != 0 { return Ok(report); }
         }
     }
+    repair_completed_projections(home, &directory, &mut report).await?;
     let mut files = Vec::new();
     collect(&home.join("sessions"), &mut files)?;
     collect(&home.join("archived_sessions"), &mut files)?;
@@ -379,7 +412,7 @@ pub async fn repair(home: &Path) -> Result<RepairReport> {
     if entries.is_empty() {
         report.database_rows_repaired += repair_databases(home, &identities, false).await?;
     } else {
-        let journal = Journal { entries, threads: identities };
+        let journal = Journal { entries, threads: identities, projections_repaired: false };
         shared::atomic_private(&journal_file, &serde_json::to_vec(&journal)?)?;
         apply(home, &directory, &journal, &mut report).await?;
         if report.busy != 0 {

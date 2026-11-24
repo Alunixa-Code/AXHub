@@ -5,6 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
@@ -274,23 +275,57 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   const legacyIndex = new DatabaseSync(path.join(home, 'state_5.sqlite'));
   legacyIndex.prepare("UPDATE threads SET model_provider='axhub' WHERE id=?").run(created.id); legacyIndex.close();
   // The official client's SQLite path can point to a compressed sibling.
+  const immutableRollout = randomUUID();
+  let renamedRollout;
   for (const file of rollouts(home)) {
     if (file.endsWith('.zst')) continue;
     const header = JSON.parse(readRollout(file).split('\n')[0]);
     if (header.payload.id === created.id) {
-      fs.writeFileSync(`${file}.zst`, zstdCompressSync(fs.readFileSync(file)));
+      renamedRollout = file.replace(/[0-9a-f-]{36}(?=\.jsonl$)/i, immutableRollout);
+      assert.notEqual(renamedRollout, file);
+      fs.writeFileSync(`${renamedRollout}.zst`, zstdCompressSync(fs.readFileSync(file)));
       fs.unlinkSync(file);
     }
   }
+  assert(renamedRollout);
+  const rolloutIndex = new DatabaseSync(path.join(home, 'state_5.sqlite'));
+  rolloutIndex.prepare('UPDATE threads SET rollout_path=? WHERE id=?').run(renamedRollout, created.id);
+  rolloutIndex.close();
+  const projectionFile = path.join(home, 'thread_history_1.sqlite');
+  const projection = new DatabaseSync(projectionFile);
+  projection.prepare('INSERT OR REPLACE INTO thread_history_projection_state(thread_id,next_rollout_byte_offset,next_rollout_ordinal) VALUES(?,?,?)')
+    .run(immutableRollout, 1, 1);
+  projection.close();
   const repaired = await repairSharedHistory(binary, home);
   assert.equal(repaired.busy, 0);
   assert.equal(repaired.files_repaired, contaminated);
   assert.equal(repaired.database_rows_repaired, 1);
+  const repairedProjection = new DatabaseSync(projectionFile, { readOnly: true });
+  assert.equal(repairedProjection.prepare('SELECT count(*) AS n FROM thread_history_projection_state WHERE thread_id=?').get(immutableRollout).n, 0,
+    'Repair must invalidate projection caches by immutable rollout ID as well as conversation ID');
+  repairedProjection.close();
   assertShared(home, expected);
+  const privateBackup = path.join(home, 'axhub/history-repair');
+  const completedJournal = path.join(privateBackup, fs.readdirSync(privateBackup).find(name => name.startsWith('completed-')));
+  const legacyJournal = JSON.parse(fs.readFileSync(completedJournal, 'utf8'));
+  delete legacyJournal.projections_repaired;
+  fs.writeFileSync(completedJournal, JSON.stringify(legacyJournal));
+  const legacyProjection = new DatabaseSync(projectionFile);
+  legacyProjection.prepare('INSERT INTO thread_history_projection_state(thread_id,next_rollout_byte_offset,next_rollout_ordinal) VALUES(?,?,?)')
+    .run(immutableRollout, 1, 1);
+  legacyProjection.close();
   const second = await repairSharedHistory(binary, home);
   assert.equal(second.files_repaired, 0);
   assert.equal(second.database_rows_repaired, 0);
-  const privateBackup = path.join(home, 'axhub/history-repair');
+  assert.equal(JSON.parse(fs.readFileSync(completedJournal, 'utf8')).projections_repaired, true);
+  const completedProjection = new DatabaseSync(projectionFile, { readOnly: true });
+  assert.equal(completedProjection.prepare('SELECT count(*) AS n FROM thread_history_projection_state WHERE thread_id=?').get(immutableRollout).n, 0);
+  completedProjection.close();
+  const completedBytes = fs.readFileSync(completedJournal);
+  const third = await repairSharedHistory(binary, home);
+  assert.equal(third.files_repaired, 0);
+  assert.equal(third.database_rows_repaired, 0);
+  assert(fs.readFileSync(completedJournal).equals(completedBytes), 'Completed projection repair must be idempotent');
   assert(fs.readdirSync(privateBackup).some(name => name.endsWith('.backup')));
   assert.equal(fs.readFileSync(path.join(home, 'config.toml'), 'utf8'), originalConfig);
   await start(true);
@@ -305,6 +340,7 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
     binary, officialBinary, realOfficial: officialBinary !== binary, matrix, repaired, deferred, idempotent: true,
     originalProviderPreserved: true, originalProvider: 'original', newProvider: 'custom',
     officialResumeAndSend: true, officialModelOverrideRequired: false, compressedMigration: true,
+    immutableRolloutProjectionInvalidated: true, legacyProjectionRepair: true,
     boundary: 'Real app-server RPCs, JSONL, SQLite and native repair; loopback SSE fixture. No Electron launch.',
   }, null, 2));
 });

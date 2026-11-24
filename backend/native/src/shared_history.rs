@@ -70,6 +70,15 @@ pub fn state_path(home: &Path, thread: &str) -> Result<PathBuf> {
         .join(format!("{thread}.json")))
 }
 
+/// Projection rows belong to immutable rollout IDs, which can differ from the thread ID.
+pub fn rollout_id(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    let stem = name.strip_suffix(".zst").unwrap_or(name);
+    let stem = stem.strip_suffix(".jsonl")?;
+    let id = stem.get(stem.len().checked_sub(36)?..)?;
+    uuid::Uuid::parse_str(id).ok().map(|id| id.to_string())
+}
+
 pub fn read_state(home: &Path, thread: &str) -> Result<Value> {
     let file = state_path(home, thread)?;
     match fs::read(file) {
@@ -498,5 +507,17 @@ mod tests {
         );
         assert!(!plain.exists());
         Ok(())
+    }
+
+    #[test]
+    fn immutable_rollout_identity_is_resolved_from_plain_and_compressed_filenames() {
+        let id = "01234567-89ab-cdef-0123-456789abcdef";
+        for suffix in [".jsonl", ".jsonl.zst"] {
+            let file = format!("rollout-2026-11-24T12-00-00-{id}{suffix}");
+            assert_eq!(rollout_id(Path::new(&file)).as_deref(), Some(id));
+        }
+        assert!(rollout_id(Path::new("unrelated.jsonl")).is_none());
+        assert!(rollout_id(Path::new(&format!("{id}.json"))).is_none());
+        assert!(rollout_id(Path::new(&format!("{id}/rollout.jsonl"))).is_none());
     }
 }
