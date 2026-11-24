@@ -455,6 +455,18 @@ fn supports_adaptive_thinking(model: &str) -> bool {
     }
 }
 
+fn responses_item(item: &Value) -> Value {
+    let mut item = item.clone();
+    if item["type"] == "message" {
+        for part in item["content"].as_array_mut().into_iter().flatten() {
+            if part["type"] == "refusal" {
+                *part = json!({"type":"output_text","text":part["refusal"].as_str().unwrap_or("")});
+            }
+        }
+    }
+    item
+}
+
 pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
     validate_endpoint(&request.route.provider.base_url)?;
     let restored;
@@ -869,11 +881,11 @@ impl Decoder {
                             .to_owned(),
                     )),
                     "response.output_item.added" => {
-                        events.push(NativeEvent::ItemAdded(value["item"].clone()))
+                        events.push(NativeEvent::ItemAdded(responses_item(&value["item"])))
                     }
-                    "response.output_text.delta" => events.push(NativeEvent::Text(
-                        value["delta"].as_str().unwrap_or("").to_owned(),
-                    )),
+                    "response.output_text.delta" | "response.refusal.delta" => events.push(
+                        NativeEvent::Text(value["delta"].as_str().unwrap_or("").to_owned()),
+                    ),
                     "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
                         events.push(NativeEvent::Thinking(
                             value["delta"].as_str().unwrap_or("").to_owned(),
@@ -888,7 +900,7 @@ impl Decoder {
                         })
                     }
                     "response.output_item.done" => {
-                        events.push(NativeEvent::Item(value["item"].clone()))
+                        events.push(NativeEvent::Item(responses_item(&value["item"])))
                     }
                     "response.completed" => {
                         let r = &value["response"];
@@ -940,7 +952,11 @@ impl Decoder {
                         self.reasoning.push_str(text);
                         events.push(NativeEvent::Thinking(text.to_owned()));
                     }
-                    if let Some(text) = d["content"].as_str().filter(|s| !s.is_empty()) {
+                    if let Some(text) = d["content"]
+                        .as_str()
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| d["refusal"].as_str().filter(|s| !s.is_empty()))
+                    {
                         events.extend(self.begin("message"));
                         self.text.push_str(text);
                         events.push(NativeEvent::Text(text.to_owned()));
@@ -1485,6 +1501,15 @@ mod tests {
             error.contains("protocol mismatch")
                 && error.contains("AnthropicMessages")
                 && error.contains("response.incomplete")
+        );
+        let mut decoder = Decoder::new(&request(NativeProtocol::Responses));
+        let events = decoder.feed("", r#"{"type":"response.output_item.done","item":{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"Provider refusal text"}]}}"#).unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, NativeEvent::Item(item)
+            if item["content"][0]["type"] == "output_text"
+                && item["content"][0]["text"] == "Provider refusal text"))
         );
         let mut decoder = Decoder::new(&request(NativeProtocol::AnthropicMessages));
         decoder
