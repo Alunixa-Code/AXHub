@@ -74,13 +74,20 @@ AXHub 默认共享 `~/.codex` 下的会话、线程数据库、Skills 和 Worktr
 
 | 文件或目录 | 用途 |
 | --- | --- |
-| `axhub.config.toml` | 服务商、模型、背景、生图及会话绑定 |
+| `axhub.config.toml` | 服务商、模型、背景及生图配置 |
+| `axhub.threads.json` | AXHub 独立的会话服务商、模型与内核绑定 |
+| `axhub/thread-state/`、`axhub/history-overrides/` | AXHub 私有运行时设置与协议元数据 |
+| `axhub/history-repair/` | 共享历史修复备份和可恢复日志 |
 | `axhub.credentials.bin` | 加密后的服务商凭据 |
 | `axhub.credentials.key` | 系统凭据库不可用时的本机加密密钥 |
 | `axhub.instructions.md`、`axhub.<kernel>.instructions.md` | 全局及内核指令 |
 | `axhub.desktop-state.json` | 独立桌面偏好 |
 | `axhub/compactions/` | 本地对话恢复快照，与本地会话一样以可读取形式存储 |
 | `axhub-images/` | 默认生成图片保存目录 |
+
+共享会话保留原 Provider；AXHub 新会话使用官方 `config.toml` 中的默认 Provider，未配置时为 `openai`，AXHub 的实际请求路由独立保存喵~
+
+启动时自动检查旧版 Provider 污染，也可在「设置 → AXHub → 运行环境 → 修复共享会话」重试；修复保留本地备份，使用中的会话延后处理，消息正文保持不变喵~
 
 Codex 沿用原生审批与权限；当前 Claude-compatible 和 DSH 本地工具要求会话显式选择 Full Access 与 Never 审批策略，程序不会自动提升权限喵~
 

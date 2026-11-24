@@ -733,3 +733,32 @@ for (const [locale, labels] of Object.entries(runtimeValidationLabels)) {
   dictionaries[locale].gatewayStopHint = labels[0];
   dictionaries[locale].invalidPort = labels[1];
 }
+const historyRepairKeys = ['repairSharedHistory', 'repairSharedHistoryHint', 'repairingHistory', 'historyRepairResult', 'historyRepairFailed'];
+const historyRepairLabels = {
+  en: ['Repair shared conversations', 'Restore compatibility with official Codex while retaining AXHub routing and local backups. Active conversations are deferred.',
+    'Repairing…', 'Repaired {files} history files and {rows} index entries. {busy} active conversations deferred.',
+    'The startup repair could not finish. Retry here; local backups remain available.'],
+  'zh-CN': ['修复共享会话', '恢复与原版 Codex 的兼容性，保留 AXHub 路由与本地备份；正在使用的会话将延后修复。',
+    '正在修复…', '已修复 {files} 个历史文件、{rows} 条索引记录；{busy} 个使用中的会话延后处理。',
+    '启动修复未完成，请在此重试；本地备份仍然保留。'],
+  'zh-TW': ['修復共用對話', '恢復與原版 Codex 的相容性，保留 AXHub 路由及本機備份；使用中的對話會延後修復。',
+    '正在修復…', '已修復 {files} 個歷史檔案、{rows} 筆索引；{busy} 個使用中的對話延後處理。',
+    '啟動修復未完成，請在此重試；本機備份仍然保留。'],
+  ja: ['共有会話を修復', '公式 Codex との互換性を復元し、AXHub のルートとローカルバックアップを保持します。使用中の会話は後で修復します。',
+    '修復中…', '履歴 {files} 件と索引 {rows} 件を修復しました。使用中 {busy} 件は保留です。',
+    '起動時の修復が完了しませんでした。ここで再試行できます。バックアップは保持されています。'],
+  ko: ['공유 대화 복구', 'AXHub 경로와 로컬 백업을 유지하며 공식 Codex 호환성을 복구합니다. 사용 중인 대화는 나중에 처리합니다.',
+    '복구 중…', '기록 파일 {files}개와 색인 {rows}개를 복구했습니다. 사용 중인 대화 {busy}개는 보류됩니다.',
+    '시작 복구를 완료하지 못했습니다. 여기서 다시 시도하세요. 로컬 백업은 유지됩니다.'],
+  es: ['Reparar conversaciones compartidas', 'Restaura la compatibilidad con Codex oficial y conserva las rutas de AXHub y las copias locales. Las conversaciones activas se aplazan.',
+    'Reparando…', '{files} archivos y {rows} entradas reparados. {busy} conversaciones activas aplazadas.',
+    'La reparación inicial no terminó. Reintenta aquí; las copias locales se conservan.'],
+  fr: ['Réparer les conversations partagées', 'Rétablit la compatibilité avec Codex officiel en conservant les routes AXHub et les sauvegardes locales. Les conversations actives sont différées.',
+    'Réparation…', '{files} fichiers et {rows} entrées réparés. {busy} conversations actives différées.',
+    'La réparation au démarrage n’a pas abouti. Réessayez ici ; les sauvegardes locales sont conservées.'],
+  de: ['Gemeinsame Unterhaltungen reparieren', 'Stellt die Kompatibilität mit dem offiziellen Codex wieder her und behält AXHub-Routen und lokale Sicherungen. Aktive Unterhaltungen werden zurückgestellt.',
+    'Reparatur läuft…', '{files} Verlaufsdateien und {rows} Indexeinträge repariert. {busy} aktive Unterhaltungen zurückgestellt.',
+    'Die Startreparatur wurde nicht abgeschlossen. Hier erneut versuchen; lokale Sicherungen bleiben erhalten.'],
+};
+for (const [locale, labels] of Object.entries(historyRepairLabels))
+  historyRepairKeys.forEach((key, index) => { dictionaries[locale][key] = labels[index]; });

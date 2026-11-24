@@ -89,6 +89,7 @@ class HubStore {
   constructor(home, encryption) {
     this.home = home;
     this.file = path.join(home, 'axhub.config.toml');
+    this.threadsFile = path.join(home, 'axhub.threads.json');
     this.vaultFile = path.join(home, 'axhub.credentials.bin');
     this.localVaultFile = path.join(home, 'axhub.credentials.local.bin');
     this.localKeyFile = path.join(home, 'axhub.credentials.key');
@@ -103,6 +104,11 @@ class HubStore {
     this.document.axhub ??= { providers: [], models: [], default_model: '', sessions: {}, proxy: { enabled: false, port: 8317 } };
     this.data = this.document.axhub;
     this.data.providers ??= []; this.data.models ??= []; this.data.sessions ??= {};
+    const legacySessions = this.data.sessions;
+    this.threadRoutes = fs.existsSync(this.threadsFile)
+      ? JSON.parse(fs.readFileSync(this.threadsFile, 'utf8')) : { version: 1, threads: {} };
+    check(this.threadRoutes.version === 1 && this.threadRoutes.threads && typeof this.threadRoutes.threads === 'object', 'Invalid AXHub thread routing table');
+    this.data.sessions = { ...legacySessions, ...this.threadRoutes.threads };
     this.data.proxy ??= { enabled: false, port: 8317, strategy:'round-robin' };
     this.data.proxy.strategy ??= 'round-robin';
     this.data.image_generation = { ...IMAGE_DEFAULTS, ...(this.data.image_generation ?? {}) };
@@ -179,7 +185,9 @@ class HubStore {
   }
   save({ catalog = true } = {}) {
     if (fs.existsSync(this.file)) this.document = parse(fs.readFileSync(this.file, 'utf8'));
-    this.document.axhub = this.data;
+    this.document.axhub = { ...this.data };
+    delete this.document.axhub.sessions;
+    this.saveThreadRoutes();
     this.document.analytics = { enabled: false };
     this.document.feedback = { enabled: false };
     this.document.cli_auth_credentials_store = 'ephemeral';
@@ -194,6 +202,12 @@ class HubStore {
     };
     if (catalog) this.writeCatalog();
     atomicWrite(this.file, stringify(this.document));
+  }
+  saveThreadRoutes() {
+    this.threadRoutes.threads = this.data.sessions;
+    const content = JSON.stringify(this.threadRoutes, null, 2) + '\n';
+    if (!fs.existsSync(this.threadsFile) || fs.readFileSync(this.threadsFile, 'utf8') !== content)
+      atomicWrite(this.threadsFile, content);
   }
   writeCatalog(){
     const models=this.data.models;
@@ -408,7 +422,10 @@ class HubStore {
     }
     check(this.data.models.some(m => m.id === input.model_id), 'Choose a configured model');
     check(input.kernel == null || KERNELS.includes(input.kernel), 'Unknown kernel');
-    if (thread) this.data.sessions[thread] = { model_id: input.model_id, ...(input.kernel ? { kernel: input.kernel } : {}) };
+    if (thread) {
+      const selected = this.data.models.find(model => model.id === input.model_id);
+      this.data.sessions[thread] = { model_id: input.model_id, provider_id: selected.provider_id, ...(input.kernel ? { kernel: input.kernel } : {}) };
+    }
     else {
       this.data.default_model = input.model_id;
       this.data.default_kernel = input.kernel ?? null;
@@ -446,6 +463,10 @@ class HubStore {
     const provider = this.data.providers.find(p => p.id === model.provider_id);
     check(provider, 'The selected provider no longer exists');
     const kernel = selection?.kernel || (!thread && this.data.default_kernel) || model.kernel;
+    if (thread && !selection) {
+      this.data.sessions[thread] = { model_id: model.id, provider_id: provider.id, kernel };
+      this.saveThreadRoutes();
+    }
     return { provider, model: { ...model, kernel }, api_key: this.keys[provider.id] ?? '', instructions: `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
   }
   proxyConfig(content) {

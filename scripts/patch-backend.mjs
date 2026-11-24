@@ -3,6 +3,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { patchContextWindowBudget, patchContextWindowModel } from './lib/context-budget-patches.mjs';
+import { patchSharedHistory } from './lib/shared-history-patches.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const upstream = path.join(root,'.references/codex');
@@ -39,6 +40,7 @@ function copyChanged(source, destination) {
   }
 }
 copyChanged(path.join(root,'backend/native'),path.join(base,'axhub-native'));
+patchSharedHistory({patch,once,writeChanged,root,base,fs,path});
 patch('Cargo.toml',s=>{
   s=once(s,'[workspace]','[workspace]\nexclude = ["axhub-native"]');
   return once(s,'v8 = { git = "https://github.com/openai-oss-forks/rusty_v8.git", rev = "90a65f887a0c0f048f3784afbcb320b373c8a2e0" }','v8 = { path = "../axhub-v8" }');
@@ -238,7 +240,16 @@ patch('cli/src/main.rs',s=>once(
   s,
   'fn main() -> anyhow::Result<()> {',
   `fn main() -> anyhow::Result<()> {
-    axhub_native::config::take_control_from_environment()?;`,
+    axhub_native::config::take_control_from_environment()?;
+    if std::env::var_os("AXHUB_MODE").is_some()
+        && std::env::args().nth(1).as_deref() == Some("--axhub-repair-shared-history")
+    {
+        let home = axhub_native::config::home();
+        let report = tokio::runtime::Builder::new_current_thread().enable_all().build()?
+            .block_on(codex_rollout::axhub_history_repair::repair(&home))?;
+        println!("{}", serde_json::to_string(&report)?);
+        return Ok(());
+    }`,
 ));
 patch('app-server/src/main.rs',s=>once(
   s,

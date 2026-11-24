@@ -15,6 +15,7 @@ credentials.json
 credentials.enc
 axhub.config.toml
 axhub.models.json
+axhub.threads.json
 axhub.credentials*
 auth.json
 *.key

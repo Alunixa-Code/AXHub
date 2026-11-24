@@ -136,7 +136,24 @@ fn load(path: &Path, marker: &Value) -> Result<Option<Checkpoint>> {
 /// Missing imported checkpoints may continue through Responses unchanged, but
 /// are never silently dropped by a different protocol.
 pub fn for_route(home: &Path, route: &Route, input: &[Value]) -> Result<Vec<Value>> {
-    restore(home, route, input, false)
+    restore(home, route, input, false, false)
+}
+
+/// Expand only locally owned checkpoints for official clients. Imported native
+/// OpenAI checkpoints retain their original ciphertext and ownership.
+pub fn for_shared_history(home: &Path, input: &[Value]) -> Result<Vec<Value>> {
+    restore(
+        home,
+        &Route {
+            provider: Default::default(),
+            model: Default::default(),
+            api_key: String::new(),
+            instructions: String::new(),
+        },
+        input,
+        true,
+        true,
+    )
 }
 
 fn restore(
@@ -144,6 +161,7 @@ fn restore(
     route: &Route,
     input: &[Value],
     force_portable: bool,
+    allow_imported: bool,
 ) -> Result<Vec<Value>> {
     let mut history = input.to_vec();
     let mut cursor = history.len();
@@ -155,7 +173,7 @@ fn restore(
         let checkpoint = load(&checkpoint_path(home, &history[cursor])?, &history[cursor])?;
         let can_replay = !force_portable && route.provider.protocol == NativeProtocol::Responses;
         let Some(checkpoint) = checkpoint else {
-            if can_replay {
+            if can_replay || allow_imported {
                 continue;
             }
             bail!(
@@ -230,7 +248,7 @@ pub fn save(home: &Path, route: &Route, input: &[Value], output: &[Value]) -> Re
     let mut checkpoint = Checkpoint {
         version: 1,
         origin: origin(route),
-        input: restore(home, route, input, true)?,
+        input: restore(home, route, input, true, false)?,
         output: output.to_vec(),
         integrity: String::new(),
     };

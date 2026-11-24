@@ -3,6 +3,7 @@ pub mod config;
 pub mod kernels;
 pub mod portable_history;
 pub mod protocols;
+pub mod shared_history;
 pub mod tools;
 
 pub use config::{Kernel, NativeProtocol, Route};

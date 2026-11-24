@@ -301,11 +301,22 @@ function Accounts({ state, tr, run }) {
 
 function Runtime({ state, tr, run }) {
   const [port, setPort] = useState(state.gateway?.port ?? state.proxy.port), [config, setConfig] = useState(null);
+  const [repairing, setRepairing] = useState(false), [repair, setRepair] = useState(state.history_repair);
   const status = state.gateway?.state ?? 'stopped', stopped = ['stopped', 'failed'].includes(status);
   const validPort = Number.isInteger(Number(port)) && Number(port) >= 1 && Number(port) <= 65535;
   return h(Group, null, h(Group.Header, { title: tr('runtime'), subtitle: tr('runtimeSub') }),
     h(Block, null, ...[['backend', state.backend?.path], ['sharedHistory', state.home], ['isolatedConfig', state.config_file], ['acceleration', state.gpu?.gpu_compositing], ['kernelTools', state.kernels.join(' · ')]]
       .map(([key, value]) => h(Row, { key, label: tr(key), description: value, control: null }))),
+    h(Block, null, h(Row, { label: tr('repairSharedHistory'), description: tr('repairSharedHistoryHint'),
+      control: button(tr(repairing ? 'repairingHistory' : 'repairSharedHistory'), async () => {
+        setRepairing(true);
+        try { setRepair(await run('repair-shared-history')); }
+        catch { /* The settings page renders the operation error. */ }
+        finally { setRepairing(false); }
+      }, { disabled: repairing }) })),
+    repair?.failed ? note(tr('historyRepairFailed'), true) : repair ? note(
+      tr('historyRepairResult').replace('{files}', String(repair.files_repaired))
+        .replace('{rows}', String(repair.database_rows_repaired)).replace('{busy}', String(repair.busy))) : null,
     h(Block, null, h(Row, { label: tr('gateway'), description: tr(status), control: button(tr(status === 'running' ? 'stop' : 'start'), () => run(status === 'running' ? 'stop-proxy' : 'start-proxy')) }),
       h(Field, { label: tr('gatewayPort'), name: 'proxy-port', value: port, setValue: setPort, type: 'number',
         min: 1, max: 65535, step: 1, disabled: !stopped, error: validPort ? undefined : tr('invalidPort'),

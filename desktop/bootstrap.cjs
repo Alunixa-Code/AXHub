@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { HubStore } = require('./store.cjs');
+const { repairSharedHistory } = require('./shared-history.cjs');
 const { startControl } = require('./control.cjs');
 const { EmbeddedGateway } = require('./services.cjs');
 const { selectEncryption } = require('./encryption.cjs');
@@ -42,7 +43,14 @@ process.env.OTEL_SDK_DISABLED = 'true';
 process.env.DO_NOT_TRACK = '1';
 // All environment changes above are confined to AXHub and its own descendants.
 
-let store, control, gateway, updater, windowsIntegration, quitting = false;
+let store, control, gateway, updater, windowsIntegration, historyRepair, historyRepairJob, quitting = false;
+function repairHistory() {
+  if (historyRepairJob) return historyRepairJob;
+  historyRepairJob = repairSharedHistory(process.env.CODEX_CLI_PATH, home)
+    .then(result => { historyRepair = result; notify(); return result; })
+    .finally(() => { historyRepairJob = null; });
+  return historyRepairJob;
+}
 const availableModels = {};
 const backends = new Set();
 const originalSpawn = childProcess.spawn;
@@ -73,7 +81,7 @@ const notify = () => {
     if (!window.isDestroyed()) window.webContents.send('axhub:changed');
   }
 };
-const state = () => ({ ...store.state(), available_models: availableModels, gateway: gateway.state(), gpu: app.getGPUFeatureStatus(), version: productVersion, backend: { path: process.env.CODEX_CLI_PATH, pids: [...backends].map(child => child.pid).filter(Boolean) }, kernels:['codex','claude','dsh','custom'] });
+const state = () => ({ ...store.state(), history_repair: historyRepair, available_models: availableModels, gateway: gateway.state(), gpu: app.getGPUFeatureStatus(), version: productVersion, backend: { path: process.env.CODEX_CLI_PATH, pids: [...backends].map(child => child.pid).filter(Boolean) }, kernels:['codex','claude','dsh','custom'] });
 
 function authorized(event) {
   if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame.parent) return false;
@@ -89,6 +97,7 @@ function installIPC() {
       let value;
       switch (request.action) {
         case 'state': value = state(); break;
+        case 'repair-shared-history': value = await repairHistory(); break;
         case 'about-info': value = { version: productVersion, repository: REPO_URL, discord: DISCORD_URL, qq: '1093394496', update: updater.state() }; break;
         case 'open-about-link': {
           const url = { repository: REPO_URL, discord: DISCORD_URL, release: updater.state().release_url }[request.data.kind];
@@ -237,6 +246,8 @@ async function start() {
   importProjects(home);
   if (process.platform !== 'win32') await app.whenReady();
   store = new HubStore(home, selectEncryption(electron,bin));
+  // Complete migration before the native host can resume and append any shared thread.
+  await repairHistory().catch(() => { historyRepair = { failed: true }; });
   gateway = new EmbeddedGateway(store, bin, notify);
   updater = new GitHubUpdater({ version: productVersion, directory: path.join(app.getPath('downloads'), 'AXHub'), changed: notify });
   control = await startControl(store);

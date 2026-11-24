@@ -66,9 +66,7 @@ pub fn workspace(thread: &str) -> PathBuf {
 }
 
 pub fn configured_kernel(thread: &str, requested_model: &str) -> Kernel {
-    std::fs::read_to_string(config_path())
-        .ok()
-        .and_then(|text| toml::from_str::<ConfigFile>(&text).ok())
+    read_config()
         .and_then(|c| select(&c.axhub, thread, requested_model).ok())
         .map(|r| r.model.kernel)
         .unwrap_or_default()
@@ -186,7 +184,11 @@ fn context_limits_from_config(
     requested_model: &str,
     fallback_window: Option<i64>,
 ) -> Option<ContextLimits> {
-    let config: ConfigFile = toml::from_str(text).ok()?;
+    let mut config: ConfigFile = toml::from_str(text).ok()?;
+    merge_thread_routes(
+        &mut config.axhub,
+        &config_path().with_file_name("axhub.threads.json"),
+    );
     let route = select(&config.axhub, thread, requested_model).ok()?;
     Some(ContextLimits {
         context_window: route.model.context_window.or(fallback_window),
@@ -287,6 +289,28 @@ pub fn config_path() -> PathBuf {
     std::env::var_os("AXHUB_CONFIG")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join("axhub.config.toml"))
+}
+
+fn read_config() -> Option<ConfigFile> {
+    let path = config_path();
+    let mut config: ConfigFile = toml::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+    merge_thread_routes(
+        &mut config.axhub,
+        &path.with_file_name("axhub.threads.json"),
+    );
+    Some(config)
+}
+
+fn merge_thread_routes(config: &mut HubConfig, path: &std::path::Path) {
+    #[derive(Deserialize)]
+    struct Routes {
+        threads: BTreeMap<String, Selection>,
+    }
+    if let Ok(bytes) = std::fs::read(path)
+        && let Ok(routes) = serde_json::from_slice::<Routes>(&bytes)
+    {
+        config.sessions.extend(routes.threads);
+    }
 }
 
 pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result<Route> {
@@ -393,8 +417,7 @@ pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
             .await
             .context("Invalid runtime route");
     }
-    let text = std::fs::read_to_string(config_path()).context("AXHub configuration not found")?;
-    let config: ConfigFile = toml::from_str(&text).context("Invalid axhub.config.toml")?;
+    let config = read_config().context("Invalid or missing axhub.config.toml")?;
     select(&config.axhub, thread, requested_model)
 }
 
@@ -615,4 +638,26 @@ model_id = "b"
         assert!(validate_endpoint("http://example.com/v1").is_err());
         assert!(validate_endpoint("https://secret@example.com").is_err());
     }
+}
+#[test]
+fn isolated_thread_routes_override_legacy_config_without_changing_shared_history() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("axhub.threads.json");
+    std::fs::write(
+        &file,
+        r#"{"version":1,"threads":{"thread":{"model_id":"new","provider_id":"p","kernel":"dsh"}}}"#,
+    )
+    .unwrap();
+    let mut config = HubConfig::default();
+    config.sessions.insert(
+        "thread".into(),
+        Selection {
+            model_id: "old".into(),
+            kernel: None,
+        },
+    );
+    merge_thread_routes(&mut config, &file);
+    assert_eq!(config.sessions["thread"].model_id, "new");
+    assert_eq!(config.sessions["thread"].kernel, Some(Kernel::Dsh));
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
 }

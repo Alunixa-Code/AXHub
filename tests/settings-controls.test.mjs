@@ -93,6 +93,7 @@ window.showSettings();window.disposeComposer=mountComposerRoute();`;
         if (action === 'proxy-routing-strategy') result = { strategy: 'round-robin' };
         if (action === 'confirm') result = true;
         if (action === 'proxy-config') result = { content: '{}' };
+        if (action === 'repair-shared-history') result = { files_scanned: 3, files_repaired: 2, database_rows_repaired: 1, busy: 0, parse_errors: 0 };
         response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify(result)); return;
       }
       if (pathname === initial.replace('webview', '')) {
@@ -232,6 +233,11 @@ window.showSettings();window.disposeComposer=mountComposerRoute();`;
   await select(tr.providerCodex, tr.providerClaude);
   await select(tr.poolRoundRobin, tr.poolFillFirst);
   await tab(tr.runtime).click();
+  const repairButton = page.getByRole('button', { name: tr.repairSharedHistory, exact: true });
+  await repairButton.click();
+  await page.getByText(tr.historyRepairResult.replace('{files}', '2').replace('{rows}', '1').replace('{busy}', '0'), { exact: true }).waitFor();
+  assert(await repairButton.isEnabled());
+  assert.equal(calls.filter(call => call.action === 'repair-shared-history').length, 1);
   const port = page.getByRole('spinbutton');
   assert(await port.first().isDisabled());
   assert(await page.getByText(tr.gatewayStopHint, { exact: true }).count());
