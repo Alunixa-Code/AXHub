@@ -177,6 +177,7 @@ window.showSettings();window.disposeComposer=mountComposerRoute();`;
     await form.getByRole('button', { name: tr.save, exact: true }).click();
     await form.waitFor({ state: 'hidden' });
     assert.equal(store.state().providers.find(p => p.id === `p-${theme}`).auto_compact_percent, 99);
+    assert.equal(store.state().providers.find(p => p.id === `p-${theme}`).protocol, 'chat_completions');
     await tab(tr.models).click();
     await page.getByRole('button', { name: tr.addModel, exact: true }).click();
     form = page.locator('form[data-axhub-record-form]');
@@ -254,6 +255,14 @@ window.showSettings();window.disposeComposer=mountComposerRoute();`;
   });
   await page.getByRole('button', { name: tr.addProvider, exact: true }).click();
   await select('OpenAI Responses', 'Anthropic Messages');
+  const nativeProvider = page.locator('form[data-axhub-record-form]');
+  await nativeProvider.locator('[name=id]').fill('anthropic-ui');
+  await nativeProvider.locator('[name=name]').fill('Anthropic API');
+  await nativeProvider.getByRole('button', { name: tr.save, exact: true }).click();
+  await nativeProvider.waitFor({ state: 'hidden' });
+  assert.equal(store.state().providers.find(provider => provider.id === 'anthropic-ui').protocol, 'anthropic_messages');
+  const persisted = new HubStore(directory, { isEncryptionAvailable: () => false });
+  assert.equal(persisted.state().providers.find(provider => provider.id === 'anthropic-ui').protocol, 'anthropic_messages');
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(screenshotDirectory, 'verification.json'), JSON.stringify({
     archive, themes: ['dark', 'light'], panelOpacity: 0, nativeMenuMetrics: results,

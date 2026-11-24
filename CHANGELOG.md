@@ -1,3 +1,18 @@
+# AXHub 0.1.12
+
+2026-11-24 · Windows x64 喵~
+
+- 修复模型保存时推荐协议误报：按当前模型家族及所选服务商的规范化协议判断，服务商名称和网关域名不再干扰 Claude、GPT、DeepSeek、Gemini 的匹配结果，表单明确显示实际协议喵~
+- 四套协议保留上游终止原因、错误类型及错误体，并对凭据脱敏；协议与 SSE 事件格式不符时明确报出实际协议和端点，正常 Anthropic 结束事件及拒绝文本不再变成笼统的 incomplete 或消息类型解析错误喵~
+- 更新新版 Claude Adaptive Thinking 识别，旧版思考预算为回答预留输出空间；修复 Anthropic／Gemini 系统角色归属、GPT 推理模型 Chat Completions 输出长度字段、Gemini 思考范围和无参数工具调用喵~
+- 在原生模型／思考弹窗左上角恢复「关闭 → Fast → UltraFast → 关闭」按钮，复用原生图标、对称布局、主题色、Tooltip 和翻译；所有本地模型均可操作，Ultra 思考档位也保留速度按钮喵~
+- 速度选择贯通实际 app-server 请求：关闭时不发送速度字段；Responses／Chat Completions 使用 priority／ultrafast，Anthropic 映射为合法 fast 速度及所需 beta 标头，Gemini 映射为 priority 服务等级；实际加速能力由上游模型和账户决定喵~
+- 补充原生表单保存链路、四协议 × 三内核速度请求与开关回归，Windows Actions 使用本次源码对应的全新后端输入，构建安装版、便携 EXE、ZIP 并发布校验文件喵~
+
+验证范围：npm test、cargo test、Rust release 增量编译、原生组件 Chromium 夹具及实际 app-server 的本地 SSE 协议测试；不运行大 Diff 压测或循环启动 Electron 喵~
+
+---
+
 # AXHub 0.1.11
 
 2026-11-24 · Windows x64 喵~
