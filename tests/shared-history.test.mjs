@@ -199,8 +199,21 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   }
   const created = (await rpc.call('thread/start', { cwd: workspace, model: 'chat_completions-dsh', ephemeral: false,
     approvalPolicy: 'never', sandbox: 'danger-full-access' })).thread;
-  await turn(created.id, 'New AXHub conversation.', 'chat_completions-dsh');
+  const settingsAfter = rpc.events.length;
+  await rpc.call('thread/settings/update', { threadId: created.id, model: 'chat_completions-dsh',
+    effort: 'ultra', serviceTier: 'ultrafast' });
+  await rpc.wait('thread/settings/updated', params => params.threadId === created.id, settingsAfter);
+  await turn(created.id, 'New AXHub conversation.', 'chat_completions-dsh', { effort: 'ultra', serviceTier: 'ultrafast' });
   expected.push([created.id, 'custom']);
+  assertShared(home, expected);
+  await closeRpc(rpc); rpc = null;
+  await start();
+  const axhubResume = await rpc.call('thread/resume', { threadId: created.id, cwd: workspace, modelProvider: 'axhub' });
+  assert.equal(axhubResume.model, 'chat_completions-dsh', 'AXHub must restore its isolated model into the native composer');
+  assert.equal(axhubResume.reasoningEffort, 'ultra', 'Private effort must survive shared metadata normalization');
+  assert.equal(axhubResume.serviceTier, 'ultrafast', 'Private speed must survive shared metadata normalization');
+  await turn(created.id, 'Continue with the isolated route after restart.', undefined);
+  assert.equal(captured.at(-1).model, 'deepseek-fixture');
   assertShared(home, expected);
   await closeRpc(rpc); rpc = null;
   await start(true);

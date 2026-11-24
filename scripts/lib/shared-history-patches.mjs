@@ -87,3 +87,75 @@ ${guard}        let recency_at = recency_at
     } else { items };
     let after = super::history_revision::read(path).await;`));
 }
+
+export function patchSharedResume(source, once) {
+  source = once(source, `    typesafe_overrides.model.is_some()
+        || typesafe_overrides.model_provider.is_some()
+        || request_overrides.is_some_and(|overrides| {
+            overrides.contains_key("model") || overrides.contains_key("model_provider")
+        })`, `    typesafe_overrides.model.is_some()
+        || (std::env::var_os("AXHUB_MODE").is_none() && typesafe_overrides.model_provider.is_some())
+        || request_overrides.is_some_and(|overrides| {
+            overrides.contains_key("model") || (std::env::var_os("AXHUB_MODE").is_none()
+                && overrides.contains_key("model_provider"))
+        })`);
+  source = once(source, 'fn merge_persisted_resume_metadata(\n', `fn axhub_private_resume_model(thread: &str) -> Option<String> {
+    let config_path = axhub_native::config::config_path();
+    let mut config: axhub_native::config::ConfigFile =
+        toml::from_str(&std::fs::read_to_string(&config_path).ok()?).ok()?;
+    if let Ok(bytes) = std::fs::read(config_path.with_file_name("axhub.threads.json"))
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && value["version"] == 1
+        && let Ok(routes) = serde_json::from_value::<std::collections::BTreeMap<
+            String, axhub_native::config::Selection,
+        >>(value["threads"].clone())
+    {
+        config.axhub.sessions.extend(routes);
+    }
+    let saved = axhub_native::shared_history::read_state(&axhub_native::config::home(), thread).ok();
+    let hint = if config.axhub.sessions.contains_key(thread) { "" } else {
+        saved.as_ref().and_then(|state| state["runtime"]["model"].as_str()).unwrap_or("")
+    };
+    axhub_native::config::select(&config.axhub, thread, hint).ok().map(|route| route.model.id)
+}
+
+fn merge_persisted_resume_metadata(
+`);
+  source = once(source, `    let has_model_override =
+        has_model_resume_override(request_overrides.as_ref(), typesafe_overrides);`, `    let has_model_override = if std::env::var_os("AXHUB_MODE").is_some() {
+        typesafe_overrides.model.is_some() || request_overrides.as_ref()
+            .is_some_and(|overrides| overrides.contains_key("model"))
+    } else {
+        has_model_resume_override(request_overrides.as_ref(), typesafe_overrides)
+    };`);
+  source = once(source, `    if let Some(reasoning_effort) = persisted_metadata.reasoning_effort.as_ref() {
+        request_overrides.get_or_insert_with(HashMap::new).insert(`, `    if !request_overrides.as_ref().is_some_and(|overrides| overrides.contains_key("model_reasoning_effort"))
+        && let Some(reasoning_effort) = persisted_metadata.reasoning_effort.as_ref()
+    {
+        request_overrides.get_or_insert_with(HashMap::new).insert(`);
+  return once(source, `        let persisted_metadata = state_db_ctx
+            .get_thread(resumed_history.conversation_id)
+            .await
+            .ok()
+            .flatten()?;
+        merge_persisted_resume_metadata`, `        let mut persisted_metadata = state_db_ctx
+            .get_thread(resumed_history.conversation_id)
+            .await
+            .ok()
+            .flatten()?;
+        if std::env::var_os("AXHUB_MODE").is_some() {
+            if let Some(model) = axhub_private_resume_model(&resumed_history.conversation_id.to_string()) {
+                persisted_metadata.model = Some(model);
+            }
+            if let Some(effort) = resumed_history.history.iter().rev().find_map(|item| match item {
+                RolloutItem::TurnContext(context) => Some(context.effort.clone()),
+                RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
+                    if event.thread_id == Some(resumed_history.conversation_id) =>
+                        Some(event.thread_settings.reasoning_effort.clone()),
+                _ => None,
+            }) {
+                persisted_metadata.reasoning_effort = effort;
+            }
+        }
+        merge_persisted_resume_metadata`);
+}

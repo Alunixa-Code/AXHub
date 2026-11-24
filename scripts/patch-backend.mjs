@@ -3,7 +3,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { patchContextWindowBudget, patchContextWindowModel } from './lib/context-budget-patches.mjs';
-import { patchSharedHistory } from './lib/shared-history-patches.mjs';
+import { patchSharedHistory, patchSharedResume } from './lib/shared-history-patches.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const upstream = path.join(root,'.references/codex');
@@ -198,6 +198,7 @@ patch('app-server/src/request_processors/catalog_processor.rs',s=>once(s,
         let (config, models_manager) = match requested_provider {`,
 ));
 patch('app-server/src/request_processors/thread_processor.rs',s=>{
+  s=patchSharedResume(s,once);
   s=once(s,
     '        let model_provider_filter = match model_providers {\n',
     '        let model_provider_filter = match model_providers {\n            None if std::env::var_os("AXHUB_MODE").is_some() => None,\n',
