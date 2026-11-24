@@ -383,8 +383,9 @@ pub async fn repair(home: &Path) -> Result<RepairReport> {
                 let parsed = crate::parse_rollout_line_bytes(&record.raw)
                     .context("Affected history item failed the official rollout decoder")?;
                 let runtime = serde_json::to_value(parsed.item)?;
-                let published = shared::publish(home, &rollout.thread, &[runtime], &rollout.identity)?.remove(0);
-                record.shared["payload"] = published["payload"].clone();
+                shared::publish(home, &rollout.thread, &[runtime], &rollout.identity)?;
+                // Keep unknown extension fields on disk; typed snapshots are only private lookup keys.
+                shared::sanitize(home, &mut record.shared, &rollout.identity)?;
             }
         }
     }

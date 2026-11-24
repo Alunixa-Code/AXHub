@@ -250,7 +250,10 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
     const before = readRollout(file);
     const lines = before.trimEnd().split('\n').map(line => {
       const item = JSON.parse(line);
-      if (item.type === 'session_meta' && item.payload.id === created.id) item.payload.model_provider = 'axhub';
+      if (item.type === 'session_meta' && item.payload.id === created.id) {
+        item.payload.model_provider = 'axhub';
+        item.payload.axhub_coexistence_fixture = { source: 'existing-extension', preserve: true };
+      }
       if (item.type === 'event_msg' && item.payload.type === 'thread_settings_applied' && item.payload.thread_id === created.id)
         item.payload.thread_settings.model_provider_id = 'axhub';
       return JSON.stringify(item);
@@ -305,6 +308,10 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
     'Repair must invalidate projection caches by immutable rollout ID as well as conversation ID');
   repairedProjection.close();
   assertShared(home, expected);
+  const repairedHeader = rollouts(home).map(file => JSON.parse(readRollout(file).split('\n')[0]))
+    .find(record => record.payload.id === created.id);
+  assert.deepEqual(repairedHeader.payload.axhub_coexistence_fixture, { source: 'existing-extension', preserve: true },
+    'Migration must preserve unknown metadata extensions');
   const privateBackup = path.join(home, 'axhub/history-repair');
   const completedJournal = path.join(privateBackup, fs.readdirSync(privateBackup).find(name => name.startsWith('completed-')));
   const legacyJournal = JSON.parse(fs.readFileSync(completedJournal, 'utf8'));
@@ -340,7 +347,7 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
     binary, officialBinary, realOfficial: officialBinary !== binary, matrix, repaired, deferred, idempotent: true,
     originalProviderPreserved: true, originalProvider: 'original', newProvider: 'custom',
     officialResumeAndSend: true, officialModelOverrideRequired: false, compressedMigration: true,
-    immutableRolloutProjectionInvalidated: true, legacyProjectionRepair: true,
+    immutableRolloutProjectionInvalidated: true, legacyProjectionRepair: true, metadataExtensionsPreserved: true,
     boundary: 'Real app-server RPCs, JSONL, SQLite and native repair; loopback SSE fixture. No Electron launch.',
   }, null, 2));
 });

@@ -140,9 +140,35 @@ pub fn identity_from_items(home: &Path, items: &[Value]) -> SharedIdentity {
         .iter()
         .find(|item| item["type"] == "session_meta")
         .and_then(|item| item["payload"]["id"].as_str());
+    let canonical_provider = items
+        .iter()
+        .find(|item| item["type"] == "session_meta")
+        .and_then(|item| item["payload"]["model_provider"].as_str())
+        .filter(|provider| !provider.is_empty() && *provider != "axhub");
+    if let Some(provider) = canonical_provider {
+        identity.model_provider = provider.to_owned();
+    }
+    let mut compatible_context = true;
     for item in items {
         let Some(meta) = metadata(item) else { continue };
-        if item["type"] == "session_meta" && meta["id"].as_str() != canonical {
+        if item["type"] == "session_meta" {
+            let owned = meta["id"].as_str() == canonical;
+            compatible_context =
+                owned || meta["model_provider"].as_str() == Some(identity.model_provider.as_str());
+            if !owned {
+                continue;
+            }
+        }
+        if item["type"] == "event_msg"
+            && let Some(owner) = item["payload"]["thread_id"].as_str()
+        {
+            if Some(owner) != canonical {
+                compatible_context = false;
+                continue;
+            }
+            compatible_context = true;
+        }
+        if !compatible_context {
             continue;
         }
         if polluted(item) {
@@ -153,6 +179,9 @@ pub fn identity_from_items(home: &Path, items: &[Value]) -> SharedIdentity {
             .or_else(|| meta["model_provider_id"].as_str())
             .filter(|name| !name.is_empty())
         {
+            if canonical_provider.is_some_and(|original| original != provider) {
+                break;
+            }
             identity.model_provider = provider.to_owned();
         }
         if let Some(model) = meta["model"].as_str().filter(|name| !name.is_empty()) {
@@ -519,5 +548,41 @@ mod tests {
         assert!(rollout_id(Path::new("unrelated.jsonl")).is_none());
         assert!(rollout_id(Path::new(&format!("{id}.json"))).is_none());
         assert!(rollout_id(Path::new(&format!("{id}/rollout.jsonl"))).is_none());
+    }
+
+    #[test]
+    fn foreign_settings_and_context_cannot_replace_canonical_identity() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        fs::write(
+            home.path().join("config.toml"),
+            "model_provider='custom'\nmodel='fallback-model'\n",
+        )?;
+        let items = vec![
+            json!({"type":"session_meta","payload":{"id":"owner","model_provider":"openai"}}),
+            json!({"type":"event_msg","payload":{"type":"thread_settings_applied","thread_id":"owner","thread_settings":{
+                "model_provider_id":"openai","model":"owned-model","reasoning_effort":"high"}}}),
+            json!({"type":"session_meta","payload":{"id":"source","model_provider":"foreign"}}),
+            json!({"type":"event_msg","payload":{"type":"thread_settings_applied","thread_id":"source","thread_settings":{
+                "model_provider_id":"foreign","model":"foreign-model","reasoning_effort":"ultra"}}}),
+            json!({"type":"turn_context","payload":{"model":"foreign-model","effort":"ultra"}}),
+            json!({"type":"event_msg","payload":{"type":"thread_settings_applied","thread_id":"owner","thread_settings":{
+                "model_provider_id":"axhub","model":"axhub-route","reasoning_effort":"ultra"}}}),
+        ];
+        for with_foreign_header in [true, false] {
+            let history: Vec<_> = items
+                .iter()
+                .filter(|item| {
+                    with_foreign_header
+                        || item["type"] != "session_meta"
+                        || item["payload"]["id"] != "source"
+                })
+                .cloned()
+                .collect();
+            let identity = identity_from_items(home.path(), &history);
+            assert_eq!(identity.model_provider, "openai");
+            assert_eq!(identity.model, "owned-model");
+            assert_eq!(identity.reasoning_effort.as_deref(), Some("high"));
+        }
+        Ok(())
     }
 }
