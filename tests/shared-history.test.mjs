@@ -163,7 +163,10 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
   const base = `http://127.0.0.1:${server.address().port}/v1`;
   const officialConfig = { model_provider: 'custom', model: 'gpt-5.4', cli_auth_credentials_store: 'ephemeral',
-    model_providers: { custom: { name: 'Official fixture', base_url: base, wire_api: 'responses', requires_openai_auth: false } } };
+    model_providers: {
+      custom: { name: 'Official default fixture', base_url: base, wire_api: 'responses', requires_openai_auth: false },
+      original: { name: 'Original conversation fixture', base_url: base, wire_api: 'responses', requires_openai_auth: false },
+    } };
   const originalConfig = stringify(officialConfig);
   fs.writeFileSync(path.join(home, 'config.toml'), originalConfig);
   const store = new HubStore(home, { isEncryptionAvailable: () => false });
@@ -194,14 +197,14 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
     assert.equal(done.turn.status, 'completed', JSON.stringify(done.turn.error));
   }
   await start(true);
-  const original = (await rpc.call('thread/start', { cwd: workspace, model: 'gpt-5.4', ephemeral: false,
+  const original = (await rpc.call('thread/start', { cwd: workspace, model: 'gpt-5.4', modelProvider: 'original', ephemeral: false,
     approvalPolicy: 'never', sandbox: 'danger-full-access' })).thread;
   await turn(original.id, 'Preserve original user message.', 'gpt-5.4');
   await closeRpc(rpc); rpc = null;
   control = await startControl(store);
   await start();
   await rpc.call('thread/resume', { threadId: original.id, cwd: workspace, model: 'responses-codex' });
-  const expected = [[original.id, 'custom']];
+  const expected = [[original.id, 'original']];
   const matrix = [];
   for (const [protocol, model] of cases) for (const kernel of ['codex', 'claude', 'dsh']) {
     store.select({ thread_id: original.id, model_id: `${protocol}-${kernel}`, kernel });
@@ -298,7 +301,8 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   fs.mkdirSync(evidence, { recursive: true });
   fs.writeFileSync(path.join(evidence, 'regression.json'), JSON.stringify({
     binary, officialBinary, realOfficial: officialBinary !== binary, matrix, repaired, deferred, idempotent: true,
-    originalProviderPreserved: true, newProvider: 'custom', officialResumeAndSend: true, compressedMigration: true,
+    originalProviderPreserved: true, originalProvider: 'original', newProvider: 'custom',
+    officialResumeAndSend: true, compressedMigration: true,
     boundary: 'Real app-server RPCs, JSONL, SQLite and native repair; loopback SSE fixture. No Electron launch.',
   }, null, 2));
 });
