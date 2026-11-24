@@ -133,6 +133,12 @@ fn merge_persisted_resume_metadata(
         && let Some(reasoning_effort) = persisted_metadata.reasoning_effort.as_ref()
     {
         request_overrides.get_or_insert_with(HashMap::new).insert(`);
+  source = once(source, `        if typesafe_overrides.approval_policy.is_none()`, `        let axhub_explicit_service_tier = if std::env::var_os("AXHUB_MODE").is_some() {
+            typesafe_overrides.service_tier.clone()
+        } else {
+            None
+        };
+        if typesafe_overrides.approval_policy.is_none()`);
   source = once(source, `        let persisted_metadata = state_db_ctx
             .get_thread(resumed_history.conversation_id)
             .await
@@ -183,6 +189,9 @@ fn merge_persisted_resume_metadata(
             {
                 config.service_tier = tier;
             }
+        }
+        if let Some(service_tier) = axhub_explicit_service_tier {
+            config.service_tier = service_tier;
         }
 ${resumeAnchor}`);
 }
