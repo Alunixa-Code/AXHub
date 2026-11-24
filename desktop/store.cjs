@@ -220,6 +220,11 @@ class HubStore {
       model.supported_reasoning_levels=['none','minimal','low','medium','high','xhigh','max','ultra']
         .map(effort=>({effort,description:effort}));
       model.supports_reasoning_effort_updates=true;
+      model.service_tiers=[
+        {id:'priority',name:'Fast',description:'Priority processing'},
+        {id:'ultrafast',name:'Ultrafast',description:'Ultrafast processing'},
+      ];
+      model.default_service_tier=null;
       return model;
     })};
     const content = JSON.stringify(catalog, null, 2) + '\n';

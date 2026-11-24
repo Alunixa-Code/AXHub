@@ -78,6 +78,7 @@ async fn fixture(
             json!({"type":"message","role":"user","content":[{"type":"input_text","text":"test"}]}),
         ],
         tools: axhub_native::kernels::schemas(Kernel::Claude),
+        service_tier: None,
     };
     (req, server)
 }
@@ -128,6 +129,7 @@ async fn http_failure_preserves_message_model_path_and_retry_classification() {
             instructions: String::new(),
             input: vec![],
             tools: vec![],
+            service_tier: None,
         };
         let events = collect(req).await;
         let error = events.into_iter().find_map(Result::err).unwrap();

@@ -15,6 +15,7 @@ pub struct NativeRequest {
     pub instructions: String,
     pub input: Vec<Value>,
     pub tools: Vec<Value>,
+    pub service_tier: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -552,6 +553,24 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
             (url.to_string(), body)
         }
     };
+    match request.service_tier.as_deref() {
+        Some(tier @ ("priority" | "fast" | "ultrafast" | "flex"))
+            if matches!(route.provider.protocol, NativeProtocol::Responses | NativeProtocol::ChatCompletions) =>
+        {
+            body["service_tier"] = json!(if tier == "fast" { "priority" } else { tier });
+        }
+        Some("priority" | "fast" | "ultrafast")
+            if route.provider.protocol == NativeProtocol::AnthropicMessages =>
+        {
+            body["speed"] = json!("fast");
+        }
+        Some("priority" | "fast" | "ultrafast")
+            if route.provider.protocol == NativeProtocol::GeminiNative =>
+        {
+            body["serviceTier"] = json!("priority");
+        }
+        _ => {}
+    }
     if matches!(
         route.provider.protocol,
         NativeProtocol::Responses | NativeProtocol::ChatCompletions
@@ -1241,6 +1260,7 @@ mod tests {
                 json!({"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}),
             ],
             tools: crate::kernels::schemas(Kernel::Claude),
+            service_tier: None,
         }
     }
     #[test]
@@ -1268,6 +1288,28 @@ mod tests {
                 }
                 NativeProtocol::GeminiNative => {
                     assert!(prepared.url.contains(":streamGenerateContent?alt=sse"))
+                }
+            }
+        }
+    }
+    #[test]
+    fn service_tiers_follow_each_protocol_and_are_absent_when_disabled() {
+        for protocol in [
+            NativeProtocol::Responses,
+            NativeProtocol::ChatCompletions,
+            NativeProtocol::AnthropicMessages,
+            NativeProtocol::GeminiNative,
+        ] {
+            let mut req = request(protocol);
+            let off = prepare(&req).unwrap().body;
+            assert!(off["service_tier"].is_null() && off["speed"].is_null() && off["serviceTier"].is_null());
+            for tier in ["priority", "ultrafast"] {
+                req.service_tier = Some(tier.into());
+                let body = prepare(&req).unwrap().body;
+                match protocol {
+                    NativeProtocol::Responses | NativeProtocol::ChatCompletions => assert_eq!(body["service_tier"], tier),
+                    NativeProtocol::AnthropicMessages => assert_eq!(body["speed"], "fast"),
+                    NativeProtocol::GeminiNative => assert_eq!(body["serviceTier"], "priority"),
                 }
             }
         }

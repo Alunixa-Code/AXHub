@@ -49,6 +49,7 @@ pub(crate) async fn try_compact(
         instructions,
         input,
         tools: Vec::new(),
+        service_tier: None,
     };
     let item = TurnItem::ContextCompaction(ContextCompactionItem::new());
     sess.emit_turn_item_started(turn_context, &item).await;

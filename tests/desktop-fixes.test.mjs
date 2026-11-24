@@ -137,6 +137,19 @@ test('protocol recommendations compare the chosen model family and normalized pr
   }
   assert.equal(protocolMismatch('vendor/custom', { protocol: 'anthropic_messages' }), false);
 });
+test('catalogue exposes speed choices for every configured model', t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'axhub-speed-catalog-'));
+  t.after(()=>fs.rmSync(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100}));
+  const store=new HubStore(directory,{isEncryptionAvailable:()=>false});
+  store.saveProvider({id:'fixture',name:'Fixture',protocol:'anthropic_messages',base_url:'https://example.test/v1'});
+  for(const [id,model] of [['claude','claude-sonnet'],['custom','vendor/model']])
+    store.saveModel({id,name:id,model,provider_id:'fixture',kernel:'codex'});
+  const catalog=JSON.parse(fs.readFileSync(path.join(directory,'axhub.models.json'),'utf8'));
+  for(const model of catalog.models) {
+    assert.deepEqual(model.service_tiers.map(tier=>tier.id),['priority','ultrafast']);
+    assert.equal(model.default_service_tier,null);
+  }
+});
 test('provider probe uses /v1/models and returns latency or the real redacted upstream error',async t=>{
   const requests=[];
   const server=http.createServer((req,res)=>{

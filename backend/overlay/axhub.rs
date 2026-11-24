@@ -12,6 +12,7 @@ pub(crate) async fn stream(
     model: &str,
     prompt: &Prompt,
     effort: Option<codex_protocol::openai_models::ReasoningEffort>,
+    service_tier: Option<String>,
 ) -> Result<ResponseStream> {
     let mut route = axhub_native::config::resolve(thread_id, model)
         .await
@@ -28,7 +29,7 @@ pub(crate) async fn stream(
         tools.extend(native);
     }
     let input = prompt.input.iter().map(serde_json::to_value).collect::<std::result::Result<Vec<_>,_>>()?;
-    let request = NativeRequest {route,instructions,input,tools};
+    let request = NativeRequest {route,instructions,input,tools,service_tier};
     let (tx_native,mut rx_native) = mpsc::channel(64);
     let (tx,rx_event) = mpsc::channel(64);
     let consumer_dropped = CancellationToken::new();

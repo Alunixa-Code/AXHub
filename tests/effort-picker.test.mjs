@@ -190,6 +190,57 @@ test('native model query preserves max/ultra locally despite four-stop preferenc
   assert.equal(patchEffortPicker(patched.primary), patched.primary);
 });
 
+test('native picker speed button cycles through all three tiers', { skip: !nativeAvailable }, () => {
+  const jsx = (type, props) => ({ type, props });
+  const context = vm.createContext({
+    axhubBridge: {}, Symbol,
+    _3e: { c: count => Array(count).fill(Symbol.for('react.memo_cache_sentinel')) },
+    v3e: { useId: () => 'speed-fixture' },
+    Ve: () => ({ formatMessage: descriptor => descriptor.defaultMessage }),
+    dU: { jsx, jsxs: jsx }, Ud: { Item: 'item' }, UH: {},
+    q: 'message', tU: 'model', l3e: 'old-speed-control',
+    Nne: value => value != null, Te: 'fast-icon', wc: 'off-icon', JH: 'ultrafast-icon',
+    fo: 'expand', ete: 'reset', IH: {}, RH: {},
+  });
+  for (const name of ['m3e', 'h3e', 'g3e', 'p3e']) vm.runInContext(functionSource(patched.primary, name), context);
+  const options = [
+    { value: null, iconKind: null }, { value: 'priority', iconKind: 'fast' },
+    { value: 'ultrafast', iconKind: 'ultrafast' },
+  ];
+  let selected = null;
+  for (const [current, next, label] of [
+    [null, 'priority', 'Standard'], ['priority', 'ultrafast', 'Fast'], ['ultrafast', null, 'Ultrafast'],
+  ]) {
+    assert.equal(selected, current);
+    const tree = context.p3e({
+      serviceTierOptions: options, selectedServiceTier: selected, onSelectServiceTier: value => { selected = value; },
+      onToggle() {}, selectedPowerSelection: { model: 'any-model', reasoningEffort: 'high', labels: {} },
+    });
+    const button = tree.props.children.find(child => child?.props?.['data-axhub-speed'] != null);
+    assert(button, `missing speed button for ${current}`);
+    assert.equal(button.props['aria-label'], label);
+    assert.equal(button.props['data-axhub-speed'], current ?? 'off');
+    button.props.onSelect({ preventDefault() {} });
+    assert.equal(selected, next);
+  }
+});
+
+test('local third-party sessions are allowed to select speed tiers', { skip: !nativeAvailable }, () => {
+  function allowed(hostId, bridge) {
+    const context = vm.createContext({
+      axhubBridge: bridge, Symbol,
+      Jfi: { c: count => Array(count).fill(Symbol.for('react.memo_cache_sentinel')) },
+      J: () => hostId, jc: 'host', be: () => ({ authMethod: 'apikey' }),
+      Zh: () => ({ data: null, isPending: false }), xp: 'requirements',
+    });
+    vm.runInContext(functionSource(patched.initial, 'qfi'), context);
+    return context.qfi({ hostId }).isServiceTierAllowed;
+  }
+  assert.equal(allowed('local', {}), true);
+  assert.equal(allowed('remote', {}), false);
+  assert.equal(allowed('local', undefined), false);
+});
+
 test('actual app-server catalogue drives the native visual slider through Max and Ultra', {
   skip: process.platform !== 'win32' || !nativeAvailable || !fs.existsSync(binary), timeout: 60_000,
 }, async t => {

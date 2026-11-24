@@ -25,6 +25,7 @@ fn payload(protocol: NativeProtocol, kernel: Kernel, model: &str, effort: &str) 
         instructions: String::new(),
         input: vec![json!({"type":"message","role":"user","content":[{"type":"input_text","text":"Edited message"}]})],
         tools: vec![],
+        service_tier: None,
     })
     .unwrap()
     .body

@@ -48,7 +48,9 @@ for(const [source,dest] of [['axhub.rs','core/src/axhub.rs'],['axhub_compact.rs'
 }
 patch('core/Cargo.toml',s=>once(s,'[dependencies]','[dependencies]\naxhub-native = { path = "../axhub-native" }'));
 patch('core/src/lib.rs',s=>once(s,'mod client;','mod client;\nmod axhub;\nmod axhub_compact;'));
-patch('core/src/client.rs',s=>once(s,'        let wire_api = self.client.state.provider.info().wire_api;','        if std::env::var_os("AXHUB_MODE").is_some() {\n            return crate::axhub::stream(&self.client.state.thread_id.to_string(), &model_info.slug, prompt, effort).await;\n        }\n        let wire_api = self.client.state.provider.info().wire_api;'));
+patch('core/src/client.rs',s=>once(s,'        let wire_api = self.client.state.provider.info().wire_api;','        if std::env::var_os("AXHUB_MODE").is_some() {\n            return crate::axhub::stream(&self.client.state.thread_id.to_string(), &model_info.slug, prompt, effort, service_tier).await;\n        }\n        let wire_api = self.client.state.provider.info().wire_api;'));
+patch('core/src/session/mod.rs',s=>once(s,'    let service_tier = configured_service_tier?;',
+  '    let service_tier = configured_service_tier?;\n    if std::env::var_os("AXHUB_MODE").is_some() && matches!(service_tier.as_str(), "priority" | "ultrafast" | "default") {\n        return Some(service_tier);\n    }'));
 // The isolated host provider is a placeholder. Dispatch compaction from the
 // real per-conversation AXHub route, not the placeholder's capabilities.
 patch('core/src/tasks/compact.rs',s=>{
