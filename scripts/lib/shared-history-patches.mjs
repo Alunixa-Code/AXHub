@@ -133,12 +133,20 @@ fn merge_persisted_resume_metadata(
         && let Some(reasoning_effort) = persisted_metadata.reasoning_effort.as_ref()
     {
         request_overrides.get_or_insert_with(HashMap::new).insert(`);
-  source = once(source, `        if typesafe_overrides.approval_policy.is_none()`, `        let axhub_explicit_service_tier = if std::env::var_os("AXHUB_MODE").is_some() {
+  source = once(source, `        if typesafe_overrides.approval_policy.is_none()
+            && let Some(value) = request_overrides
+                .as_mut()
+                .and_then(|overrides| overrides.remove("approval_policy"))
+        {`, `        let axhub_explicit_service_tier = if std::env::var_os("AXHUB_MODE").is_some() {
             typesafe_overrides.service_tier.clone()
         } else {
             None
         };
-        if typesafe_overrides.approval_policy.is_none()`);
+        if typesafe_overrides.approval_policy.is_none()
+            && let Some(value) = request_overrides
+                .as_mut()
+                .and_then(|overrides| overrides.remove("approval_policy"))
+        {`);
   source = once(source, `        let persisted_metadata = state_db_ctx
             .get_thread(resumed_history.conversation_id)
             .await
