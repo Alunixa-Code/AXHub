@@ -119,6 +119,24 @@ test('form validation blocks empty model/provider fields and recommends native D
   assert.deepEqual(recommendRoute('deepseek-v4.1-flash',{protocol:'responses'}),{protocol:'chat_completions',kernel:'dsh'});
   assert(modelErrors({id:'m',name:'M',model:'test',provider_id:'p',thinking_budget:9000,max_output_tokens:8192},[{id:'p'}]).thinking_budget);
 });
+test('protocol recommendations compare the chosen model family and normalized provider protocol',()=>{
+  const cases = [
+    ['claude-sonnet-4-6', 'anthropic_messages', 'anthropic'],
+    ['anthropic/claude-opus-4', 'anthropic_messages', 'claude'],
+    ['gpt-5.4', 'responses', 'openai_responses'],
+    ['openai/o3-mini', 'responses', 'responses'],
+    ['deepseek-v4.1-flash', 'chat_completions', 'openai_chat_completions'],
+    ['gemini-3-flash', 'gemini_native', 'gemini'],
+  ];
+  for (const [model, protocol, alias] of cases) {
+    assert.equal(recommendRoute(model, { protocol: 'responses' }).protocol, protocol, model);
+    assert.equal(protocolMismatch(model, { protocol }), false, `${model} ${protocol}`);
+    assert.equal(protocolMismatch(model, { protocol: alias }), false, `${model} ${alias}`);
+    const wrong = protocol === 'responses' ? 'anthropic_messages' : 'responses';
+    assert.equal(protocolMismatch(model, { protocol: wrong }), true, `${model} ${wrong}`);
+  }
+  assert.equal(protocolMismatch('vendor/custom', { protocol: 'anthropic_messages' }), false);
+});
 test('provider probe uses /v1/models and returns latency or the real redacted upstream error',async t=>{
   const requests=[];
   const server=http.createServer((req,res)=>{

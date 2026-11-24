@@ -575,6 +575,7 @@ struct Call {
 
 pub struct Decoder {
     protocol: NativeProtocol,
+    secrets: Vec<String>,
     names: BTreeMap<String, ToolName>,
     id: String,
     text: String,
@@ -594,6 +595,7 @@ impl Decoder {
     pub fn new(request: &NativeRequest) -> Self {
         Self {
             protocol: request.route.provider.protocol,
+            secrets: error_secrets(request),
             names: tool_names(&request.tools).1,
             id: format!("ax_{}", uuid::Uuid::new_v4().simple()),
             text: String::new(),
@@ -730,9 +732,7 @@ impl Decoder {
         if !value["error"].is_null() {
             bail!(
                 "Provider stream error: {}",
-                value["error"]["message"]
-                    .as_str()
-                    .unwrap_or("unknown provider error")
+                sanitize_error_detail(&value["error"].to_string(), &self.secrets)
             );
         }
         let mut events = Vec::new();
@@ -779,7 +779,15 @@ impl Decoder {
                         events.extend(self.finish()?);
                     }
                     "response.failed" | "response.incomplete" | "error" => {
-                        bail!("Responses stream terminated without completion: {kind}")
+                        let details = json!({
+                            "status": value["response"]["status"],
+                            "incomplete_details": value["response"]["incomplete_details"],
+                            "error": value["response"]["error"],
+                        });
+                        bail!(
+                            "Responses stream terminated without completion: {kind}: {}",
+                            sanitize_error_detail(&details.to_string(), &self.secrets)
+                        )
                     }
                     _ => {}
                 }
@@ -835,7 +843,7 @@ impl Decoder {
                     }
                     if let Some(reason) = choice["finish_reason"].as_str() {
                         if !matches!(reason, "stop" | "tool_calls" | "function_call") {
-                            bail!("Chat stream ended early: {reason}");
+                            bail!("Chat stream ended early: {}", sanitize_error_detail(reason, &self.secrets));
                         }
                         // Usage may arrive in a later chunk; terminal requires [DONE].
                     }
@@ -946,12 +954,12 @@ impl Decoder {
                             .unwrap_or(self.output_tokens);
                         if let Some(reason) = value["delta"]["stop_reason"].as_str() {
                             if !matches!(reason, "end_turn" | "tool_use" | "stop_sequence") {
-                                bail!("Anthropic stream ended early: {reason}");
+                                bail!("Anthropic stream ended early: {}", sanitize_error_detail(&value["delta"].to_string(), &self.secrets));
                             }
                         }
                     }
                     "message_stop" => events.extend(self.finish()?),
-                    "error" => bail!("Anthropic stream error"),
+                    "error" => bail!("Anthropic stream error: {}", sanitize_error_detail(&value.to_string(), &self.secrets)),
                     _ => {}
                 }
             }
@@ -1020,7 +1028,7 @@ impl Decoder {
                     }
                     if let Some(reason) = candidate["finishReason"].as_str() {
                         if reason != "STOP" {
-                            bail!("Gemini stream ended early: {reason}");
+                            bail!("Gemini stream ended early: {}", sanitize_error_detail(&json!({"finishReason":reason,"finishMessage":candidate["finishMessage"],"safetyRatings":candidate["safetyRatings"]}).to_string(), &self.secrets));
                         }
                         events.extend(self.finish()?);
                     }
@@ -1028,7 +1036,7 @@ impl Decoder {
                 if !value["promptFeedback"]["blockReason"].is_null() {
                     bail!(
                         "Gemini returned no completion: {}",
-                        value["promptFeedback"]["blockReason"]
+                        sanitize_error_detail(&value["promptFeedback"].to_string(), &self.secrets)
                     );
                 }
             }
@@ -1081,6 +1089,48 @@ pub fn retryable_error(error: &anyhow::Error) -> bool {
         .is_some_and(|network| network.is_timeout() || network.is_connect() || network.is_body())
 }
 
+fn error_secrets(request: &NativeRequest) -> Vec<String> {
+    std::iter::once(request.route.api_key.as_str())
+        .chain(
+            request
+                .route
+                .provider
+                .headers
+                .iter()
+                .filter(|(k, _)| {
+                    let k = k.to_ascii_lowercase();
+                    k.contains("auth") || k.contains("key") || k.contains("token") || k == "cookie"
+                })
+                .map(|(_, v)| v.as_str()),
+        )
+        .filter(|secret| !secret.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn sanitize_error_detail(detail: &str, secrets: &[String]) -> String {
+    let mut detail = detail.to_owned();
+    for secret in secrets {
+        detail = detail.replace(secret, "[redacted]");
+        if let Ok(encoded) = serde_json::to_string(secret) {
+            let escaped = &encoded[1..encoded.len() - 1];
+            if !escaped.is_empty() {
+                detail = detail.replace(escaped, "[redacted]");
+            }
+        }
+    }
+    let detail: String = detail
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
+        .take(4096)
+        .collect();
+    if detail.trim().is_empty() {
+        "Empty upstream error response".into()
+    } else {
+        detail
+    }
+}
+
 fn http_error_detail(bytes: &[u8], request: &NativeRequest) -> String {
     let raw = String::from_utf8_lossy(bytes);
     let parsed = serde_json::from_str::<Value>(&raw).ok();
@@ -1091,33 +1141,7 @@ fn http_error_detail(bytes: &[u8], request: &NativeRequest) -> String {
             .or_else(|| v.get("message").and_then(Value::as_str))
             .or_else(|| v.get("detail").and_then(Value::as_str))
     });
-    let mut detail = message.unwrap_or(&raw).to_string();
-    for secret in std::iter::once(request.route.api_key.as_str()).chain(
-        request
-            .route
-            .provider
-            .headers
-            .iter()
-            .filter(|(k, _)| {
-                let k = k.to_ascii_lowercase();
-                k.contains("auth") || k.contains("key") || k.contains("token") || k == "cookie"
-            })
-            .map(|(_, v)| v.as_str()),
-    ) {
-        if !secret.is_empty() {
-            detail = detail.replace(secret, "[redacted]");
-        }
-    }
-    detail = detail
-        .chars()
-        .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
-        .take(4096)
-        .collect();
-    if detail.trim().is_empty() {
-        "Empty upstream error response".into()
-    } else {
-        detail
-    }
+    sanitize_error_detail(message.unwrap_or(&raw), &error_secrets(request))
 }
 
 async fn stream_inner(
@@ -1372,5 +1396,31 @@ mod tests {
                 .is_err()
         );
         assert!(!decoder.is_terminal());
+    }
+    #[test]
+    fn upstream_stream_failures_keep_reasons_without_exposing_credentials() {
+        let cases = [
+            (NativeProtocol::Responses, json!({"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"error":{"message":"test-not-a-secret"}}}), "max_output_tokens"),
+            (NativeProtocol::ChatCompletions, json!({"choices":[{"finish_reason":"content_filter","delta":{}}]}), "content_filter"),
+            (NativeProtocol::AnthropicMessages, json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}), "max_tokens"),
+            (NativeProtocol::GeminiNative, json!({"candidates":[{"finishReason":"SAFETY","finishMessage":"test-not-a-secret"}]}), "SAFETY"),
+        ];
+        for (protocol, event, reason) in cases {
+            let mut decoder = Decoder::new(&request(protocol));
+            let error = decoder.feed("", &event.to_string()).unwrap_err().to_string();
+            assert!(error.contains(reason), "{error}");
+            assert!(!error.contains("test-not-a-secret"), "{error}");
+            assert!(!decoder.is_terminal());
+        }
+    }
+
+    #[test]
+    fn anthropic_normal_stop_is_completed_and_error_body_is_retained() {
+        let mut decoder = Decoder::new(&request(NativeProtocol::AnthropicMessages));
+        decoder.feed("message_delta", r#"{"delta":{"stop_reason":"end_turn"}}"#).unwrap();
+        assert!(decoder.feed("message_stop", "{}").unwrap().iter().any(|event| matches!(event, NativeEvent::Completed { .. })));
+        let mut decoder = Decoder::new(&request(NativeProtocol::AnthropicMessages));
+        let error = decoder.feed("error", r#"{"error":{"type":"overloaded_error","message":"provider busy"}}"#).unwrap_err().to_string();
+        assert!(error.contains("overloaded_error") && error.contains("provider busy"));
     }
 }
