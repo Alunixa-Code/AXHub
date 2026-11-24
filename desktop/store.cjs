@@ -417,7 +417,8 @@ class HubStore {
     const thread = text(input.thread_id ?? '', 'thread', 128);
     check(thread === '' || /^[a-fA-F0-9-]{32,64}$/.test(thread), 'Invalid thread ID');
     if (thread && input.model_id == null) {
-      delete this.data.sessions[thread];
+      // An explicit reset must override old private history hints after restart.
+      this.data.sessions[thread] = { model_id: '', inherit: true };
       this.save(); return this.state();
     }
     check(this.data.models.some(m => m.id === input.model_id), 'Choose a configured model');
@@ -457,7 +458,15 @@ class HubStore {
   }
   runtime(thread, requestedModel) {
     const selection = this.data.sessions[thread];
-    const selected = selection?.model_id || (this.data.models.some(m => m.id === requestedModel || m.model === requestedModel) ? requestedModel : this.data.default_model);
+    let restoredModel = '';
+    if (!selection && /^[a-fA-F0-9-]{32,64}$/.test(thread)) {
+      try {
+        const saved = JSON.parse(fs.readFileSync(path.join(this.home, 'axhub', 'thread-state', `${thread}.json`), 'utf8'));
+        restoredModel = saved.runtime?.model || saved.runtime?.collaboration_mode?.settings?.model || '';
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    const known = value => this.data.models.some(m => m.id === value || m.model === value);
+    const selected = selection?.model_id || (known(restoredModel) ? restoredModel : known(requestedModel) ? requestedModel : this.data.default_model);
     const model = this.data.models.find(m => m.id === selected || m.model === selected);
     check(model, 'Add a provider and model in AXHub settings');
     const provider = this.data.providers.find(p => p.id === model.provider_id);

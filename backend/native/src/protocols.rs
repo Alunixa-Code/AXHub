@@ -390,7 +390,14 @@ pub(crate) fn responses_input(input: &[Value]) -> Vec<Value> {
                     json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":summary}]})
                 });
             }
-            Some(item.clone())
+            let mut portable = item.clone();
+            if portable["encrypted_content"]
+                .as_str()
+                .is_some_and(|value| value.starts_with(NATIVE_META))
+            {
+                portable.as_object_mut().unwrap().remove("encrypted_content");
+            }
+            Some(portable)
         })
         .collect()
 }
@@ -1564,6 +1571,10 @@ mod tests {
     fn responses_replay_preserves_native_reasoning_without_forwarding_foreign_signatures() {
         let mut req = request(NativeProtocol::Responses);
         req.input.push(json!({
+            "type":"function_call","name":"Read","call_id":"gemini-call","arguments":"{}",
+            "encrypted_content":encode_meta("gemini-call",&json!({"thoughtSignature":"foreign-tool-signature"})),
+        }));
+        req.input.push(json!({
             "type":"reasoning",
             "summary":[{"type":"summary_text","text":"Previously inspected the project"}],
             "encrypted_content":encode_meta("anthropic",&json!([{"type":"thinking","thinking":"Previously inspected the project","signature":"foreign-signature"}])),
@@ -1578,6 +1589,7 @@ mod tests {
         let encoded = body.to_string();
         assert!(!encoded.contains(NATIVE_META));
         assert!(!encoded.contains("foreign-signature"));
+        assert!(!encoded.contains("foreign-tool-signature"));
         assert!(encoded.contains("Previously inspected the project"));
         assert!(
             body["input"]

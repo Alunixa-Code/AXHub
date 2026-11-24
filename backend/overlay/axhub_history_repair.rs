@@ -170,24 +170,32 @@ fn offsets(rollouts: &[Rollout], maps: &Offsets) -> Result<Offsets> {
 fn write_replacement(rollout: &Rollout, target: &Path, maps: &Offsets) -> Result<()> {
     let file = OpenOptions::new().write(true).create_new(true).open(target)?;
     let compressed = rollout.path.extension().is_some_and(|e| e == "zst");
-    let mut out: Box<dyn Write> = if compressed {
-        Box::new(zstd::stream::write::Encoder::new(file, 3)?.auto_finish())
-    } else { Box::new(file) };
+    if compressed {
+        let mut encoder = zstd::stream::write::Encoder::new(file, 3)?;
+        write_contents(rollout, &mut encoder, maps)?;
+        encoder.finish()?.sync_all()?;
+    } else {
+        let mut file = file;
+        write_contents(rollout, &mut file, maps)?;
+        file.sync_all()?;
+    }
+    Ok(())
+}
+
+fn write_contents(rollout: &Rollout, out: &mut dyn Write, maps: &Offsets) -> Result<()> {
     let mut input = reader(&rollout.path)?;
     let mut consumed = 0;
     for record in &rollout.records {
         let mut prefix = (&mut input).take(record.start - consumed);
-        std::io::copy(&mut prefix, &mut out)?;
+        std::io::copy(&mut prefix, &mut *out)?;
         let mut original = vec![0; record.raw.len()];
         input.read_exact(&mut original)?;
         if original != record.raw { bail!("History changed during repair preparation"); }
         out.write_all(&line_bytes(record, maps)?)?;
         consumed = record.end;
     }
-    std::io::copy(&mut input, &mut out)?;
+    std::io::copy(&mut input, &mut *out)?;
     out.flush()?;
-    drop(out);
-    File::open(target)?.sync_all()?;
     Ok(())
 }
 
@@ -308,9 +316,16 @@ pub async fn repair(home: &Path) -> Result<RepairReport> {
     let mut report = RepairReport::default();
     let journal_file = directory.join("journal.json");
     if journal_file.is_file() {
-        let journal = serde_json::from_slice(&fs::read(&journal_file)?)?;
-        apply(home, &directory, &journal, &mut report).await?;
-        if report.busy != 0 { return Ok(report); }
+        let journal: Journal = serde_json::from_slice(&fs::read(&journal_file)?)?;
+        let hashes = journal.entries.iter().map(|entry| digest_file(&entry.path)).collect::<Result<Vec<_>>>()?;
+        let stale = journal.entries.iter().zip(&hashes).any(|(entry, hash)| *hash != entry.before && *hash != entry.after);
+        let partially_applied = journal.entries.iter().zip(&hashes).any(|(entry, hash)| *hash == entry.after);
+        if stale && !partially_applied {
+            fs::rename(&journal_file, directory.join(format!("superseded-{}.json", uuid::Uuid::new_v4())))?;
+        } else {
+            apply(home, &directory, &journal, &mut report).await?;
+            if report.busy != 0 { return Ok(report); }
+        }
     }
     let mut files = Vec::new();
     collect(&home.join("sessions"), &mut files)?;
@@ -367,6 +382,10 @@ pub async fn repair(home: &Path) -> Result<RepairReport> {
         let journal = Journal { entries, threads: identities };
         shared::atomic_private(&journal_file, &serde_json::to_vec(&journal)?)?;
         apply(home, &directory, &journal, &mut report).await?;
+        if report.busy != 0 {
+            // Nothing from this fresh plan was published. Keep its backups but rescan on retry.
+            fs::rename(&journal_file, directory.join(format!("deferred-{}.json", uuid::Uuid::new_v4())))?;
+        }
     }
     Ok(report)
 }

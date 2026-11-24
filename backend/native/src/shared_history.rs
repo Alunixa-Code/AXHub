@@ -160,6 +160,17 @@ pub fn identity_from_items(home: &Path, items: &[Value]) -> SharedIdentity {
 }
 
 pub fn read_metadata(path: &Path) -> Result<Vec<Value>> {
+    let compressed;
+    let path = if !path.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
+        compressed = PathBuf::from(format!("{}.zst", path.display()));
+        if compressed.is_file() {
+            compressed.as_path()
+        } else {
+            path
+        }
+    } else {
+        path
+    };
     let file = fs::File::open(path)?;
     let input: Box<dyn std::io::Read> = if path.extension().is_some_and(|e| e == "zst") {
         Box::new(zstd::stream::read::Decoder::new(file)?)
@@ -254,10 +265,9 @@ pub fn sanitize(home: &Path, value: &mut Value, identity: &SharedIdentity) -> Re
 }
 
 fn sanitize_native_reasoning(value: &mut Value) {
-    if value["type"] == "reasoning"
-        && value["encrypted_content"]
-            .as_str()
-            .is_some_and(|s| s.starts_with("axhub-native:"))
+    if value["encrypted_content"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("axhub-native:"))
     {
         value.as_object_mut().unwrap().remove("encrypted_content");
     }
@@ -414,6 +424,10 @@ mod tests {
         let original = thought.clone();
         sanitize(home.path(), &mut thought, &identity)?;
         assert_eq!(thought, original);
+        let mut gemini_call = json!({"type":"response_item","payload":{"type":"function_call","name":"Read","call_id":"call","arguments":"{}","encrypted_content":"axhub-native:gemini-call"}});
+        sanitize(home.path(), &mut gemini_call, &identity)?;
+        assert!(gemini_call["payload"].get("encrypted_content").is_none());
+        assert_eq!(gemini_call["payload"]["arguments"], "{}");
         assert!(state_path(home.path(), "../../outside").is_err());
         Ok(())
     }
@@ -464,6 +478,25 @@ mod tests {
         let before = imported.clone();
         sanitize(home.path(), &mut imported, &official_defaults(home.path()))?;
         assert_eq!(imported, before);
+        Ok(())
+    }
+
+    #[test]
+    fn compressed_official_history_retains_its_provider_through_plain_path_resolution() -> Result<()>
+    {
+        let home = tempfile::tempdir()?;
+        let plain = home.path().join("rollout.jsonl");
+        let compressed = home.path().join("rollout.jsonl.zst");
+        let bytes =
+            br#"{"type":"session_meta","payload":{"id":"owner","model_provider":"original-custom"}}
+"#;
+        fs::write(compressed, zstd::stream::encode_all(bytes.as_slice(), 1)?)?;
+        let items = read_metadata(&plain)?;
+        assert_eq!(
+            identity_from_items(home.path(), &items).model_provider,
+            "original-custom"
+        );
+        assert!(!plain.exists());
         Ok(())
     }
 }

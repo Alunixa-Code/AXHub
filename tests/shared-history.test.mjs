@@ -7,6 +7,7 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
+import { zstdCompressSync, zstdDecompressSync } from 'node:zlib';
 import { Rpc } from '../scripts/verify-backend.mjs';
 
 const require = createRequire(import.meta.url);
@@ -44,6 +45,12 @@ test('legacy AXHub bindings migrate into the isolated routing table and survive 
     assert.equal(JSON.parse(fs.readFileSync(store.threadsFile, 'utf8')).threads[id].provider_id, 'p');
     assert.equal(JSON.parse(fs.readFileSync(store.threadsFile, 'utf8')).threads[id].kernel, 'dsh');
     assert(!JSON.stringify(store.state()).includes('api_key'));
+    const legacyThread = '11234567-89ab-cdef-0123-456789abcdef';
+    fs.mkdirSync(path.join(home, 'axhub/thread-state'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'axhub/thread-state', `${legacyThread}.json`), JSON.stringify({ runtime: { model: 'route' } }));
+    assert.equal(store.runtime(legacyThread, 'missing-model').model.model, 'actual-model');
+    store.select({ thread_id: legacyThread, model_id: null });
+    assert.equal(JSON.parse(fs.readFileSync(store.threadsFile, 'utf8')).threads[legacyThread].inherit, true);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 
@@ -54,15 +61,19 @@ function rollouts(home) {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
       if (entry.isDirectory()) walk(file);
-      else if (entry.isFile() && entry.name.endsWith('.jsonl')) output.push(file);
+      else if (entry.isFile() && (entry.name.endsWith('.jsonl') || entry.name.endsWith('.jsonl.zst'))) output.push(file);
     }
   };
   walk(path.join(home, 'sessions')); walk(path.join(home, 'archived_sessions'));
   return output;
 }
+function readRollout(file) {
+  const bytes = fs.readFileSync(file);
+  return (file.endsWith('.zst') ? zstdDecompressSync(bytes) : bytes).toString('utf8');
+}
 function assertShared(home, expected) {
   for (const file of rollouts(home)) {
-    for (const line of fs.readFileSync(file, 'utf8').trim().split('\n')) {
+    for (const line of readRollout(file).trim().split('\n')) {
       const record = JSON.parse(line);
       const inspect = value => {
         if (!value || typeof value !== 'object') return;
@@ -109,7 +120,9 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
       send({ type: 'response.output_item.added', item: { ...item, content: [] } });
       send({ type: 'response.output_text.delta', delta: 'Shared history fixture reply.', item_id: item.id });
       send({ type: 'response.output_item.done', item });
-      send({ type: 'response.completed', response: { id: responseId, status: 'completed', usage: { input_tokens: 10, output_tokens: 2 } } });
+      send({ type: 'response.completed', response: { id: responseId, status: 'completed',
+        usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12,
+          input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } } } });
     } else if (request.url.endsWith('/chat/completions')) {
       send({ id: responseId, choices: [{ index: 0, delta: { content: 'Shared history fixture reply.', reasoning_content: 'Local thought' }, finish_reason: 'stop' }] });
       response.write('data: [DONE]\n\n');
@@ -203,7 +216,7 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   // Reproduce old AXHub metadata pollution without touching any message bytes.
   let contaminated = 0;
   for (const file of rollouts(home)) {
-    const before = fs.readFileSync(file, 'utf8');
+    const before = readRollout(file);
     const lines = before.trimEnd().split('\n').map(line => {
       const item = JSON.parse(line);
       if (item.type === 'session_meta' && item.payload.id === created.id) item.payload.model_provider = 'axhub';
@@ -213,12 +226,32 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
     });
     const after = lines.join('\n') + '\n';
     if (after.includes('"model_provider":"axhub"') || after.includes('"model_provider_id":"axhub"')) {
-      fs.writeFileSync(file, after); contaminated++;
+      fs.writeFileSync(file, file.endsWith('.zst') ? zstdCompressSync(Buffer.from(after)) : after); contaminated++;
     }
   }
   assert(contaminated > 0);
   const db = new DatabaseSync(path.join(home, 'state_5.sqlite'));
   db.prepare("UPDATE threads SET model_provider='axhub' WHERE id=?").run(created.id); db.close();
+  await start();
+  await rpc.call('thread/resume', { threadId: created.id, cwd: workspace, model: 'chat_completions-dsh' });
+  const beforeDeferred = new Map(rollouts(home).map(file => [file, fs.readFileSync(file)]));
+  const deferred = await repairSharedHistory(binary, home);
+  assert(deferred.busy > 0, 'An active rollout writer must defer publication');
+  assert.equal(deferred.files_repaired, 0);
+  for (const [file, bytes] of beforeDeferred) assert(fs.readFileSync(file).equals(bytes));
+  await turn(created.id, 'Continue while repair is deferred.', 'chat_completions-dsh');
+  await closeRpc(rpc); rpc = null;
+  const legacyIndex = new DatabaseSync(path.join(home, 'state_5.sqlite'));
+  legacyIndex.prepare("UPDATE threads SET model_provider='axhub' WHERE id=?").run(created.id); legacyIndex.close();
+  // The official client's SQLite path can point to a compressed sibling.
+  for (const file of rollouts(home)) {
+    if (file.endsWith('.zst')) continue;
+    const header = JSON.parse(readRollout(file).split('\n')[0]);
+    if (header.payload.id === created.id) {
+      fs.writeFileSync(`${file}.zst`, zstdCompressSync(fs.readFileSync(file)));
+      fs.unlinkSync(file);
+    }
+  }
   const repaired = await repairSharedHistory(binary, home);
   assert.equal(repaired.busy, 0);
   assert.equal(repaired.files_repaired, contaminated);
@@ -238,8 +271,8 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   const evidence = path.join(root, '.artifacts/shared-history');
   fs.mkdirSync(evidence, { recursive: true });
   fs.writeFileSync(path.join(evidence, 'regression.json'), JSON.stringify({
-    binary, officialBinary, realOfficial: officialBinary !== binary, matrix, repaired, idempotent: true,
-    originalProviderPreserved: true, newProvider: 'custom', officialResumeAndSend: true,
+    binary, officialBinary, realOfficial: officialBinary !== binary, matrix, repaired, deferred, idempotent: true,
+    originalProviderPreserved: true, newProvider: 'custom', officialResumeAndSend: true, compressedMigration: true,
     boundary: 'Real app-server RPCs, JSONL, SQLite and native repair; loopback SSE fixture. No Electron launch.',
   }, null, 2));
 });

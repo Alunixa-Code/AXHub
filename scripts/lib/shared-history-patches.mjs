@@ -48,11 +48,12 @@ export function patchSharedHistory({ patch, once, writeChanged, root, base, fs, 
             let mut shared = metadata.clone();
             let existing = self.get_thread(metadata.id).await?;
             let thread = metadata.id.to_string();
-            let saved = axhub_native::shared_history::read_state(self.sqlite.home(), &thread)?;
+            let home = axhub_native::config::home();
+            let saved = axhub_native::shared_history::read_state(&home, &thread)?;
             let history = if saved.get("shared").is_none() {
                 axhub_native::shared_history::read_metadata(&metadata.rollout_path).unwrap_or_default()
             } else { Vec::new() };
-            let identity = axhub_native::shared_history::identity(self.sqlite.home(), &thread, &history)?;
+            let identity = axhub_native::shared_history::identity(&home, &thread, &history)?;
             shared.model_provider = existing.as_ref()
                 .map(|m| m.model_provider.clone()).filter(|p| !p.is_empty() && p != "axhub")
                 .unwrap_or_else(|| identity.model_provider.clone());

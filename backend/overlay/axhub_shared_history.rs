@@ -11,7 +11,7 @@ pub fn identity(home: &Path, thread: &str, path: Option<&Path>) -> std::io::Resu
     {
         return Ok(identity);
     }
-    let history = path.filter(|p| p.is_file())
+    let history = path
         .map(shared_history::read_metadata).transpose()
         .map_err(std::io::Error::other)?.unwrap_or_default();
     shared_history::identity(home, thread, &history).map_err(std::io::Error::other)
