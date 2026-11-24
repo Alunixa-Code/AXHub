@@ -234,9 +234,10 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   await closeRpc(rpc); rpc = null;
   await start(true);
   for (const thread of [original, created]) {
-    const resumed = await rpc.call('thread/resume', { threadId: thread.id, cwd: workspace, model: 'gpt-5.4' });
+    const resumed = await rpc.call('thread/resume', { threadId: thread.id, cwd: workspace });
     assert.equal(resumed.thread.id, thread.id);
-    await turn(thread.id, 'Continue in official Codex.', 'gpt-5.4');
+    assert.equal(resumed.model, 'gpt-5.4', 'Official resume must work without a model override');
+    await turn(thread.id, 'Continue in official Codex.');
     assert.equal(captured.at(-1).url, '/v1/responses');
   }
   assertShared(home, expected);
@@ -293,16 +294,17 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   assert(fs.readdirSync(privateBackup).some(name => name.endsWith('.backup')));
   assert.equal(fs.readFileSync(path.join(home, 'config.toml'), 'utf8'), originalConfig);
   await start(true);
-  const restored = await rpc.call('thread/resume', { threadId: created.id, cwd: workspace, model: 'gpt-5.4' });
+  const restored = await rpc.call('thread/resume', { threadId: created.id, cwd: workspace });
   assert.equal(restored.thread.id, created.id);
-  await turn(created.id, 'Continue after repairing old history.', 'gpt-5.4');
+  assert.equal(restored.model, 'gpt-5.4');
+  await turn(created.id, 'Continue after repairing old history.');
   assertShared(home, expected);
   const evidence = path.join(root, '.artifacts/shared-history');
   fs.mkdirSync(evidence, { recursive: true });
   fs.writeFileSync(path.join(evidence, 'regression.json'), JSON.stringify({
     binary, officialBinary, realOfficial: officialBinary !== binary, matrix, repaired, deferred, idempotent: true,
     originalProviderPreserved: true, originalProvider: 'original', newProvider: 'custom',
-    officialResumeAndSend: true, compressedMigration: true,
+    officialResumeAndSend: true, officialModelOverrideRequired: false, compressedMigration: true,
     boundary: 'Real app-server RPCs, JSONL, SQLite and native repair; loopback SSE fixture. No Electron launch.',
   }, null, 2));
 });
