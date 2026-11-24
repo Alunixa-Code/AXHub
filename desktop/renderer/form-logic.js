@@ -6,12 +6,31 @@ export function normalizeBaseUrl(value, protocol = 'responses') {
   if (!url.pathname || url.pathname === '/') url.pathname = protocol === 'gemini_native' ? '/v1beta' : '/v1';
   return url.toString().replace(/\/+$/, '');
 }
+export function normalizeProtocol(value = '') {
+  const name = String(value).trim().toLowerCase().replace(/[\s-]+/g, '_');
+  return ({
+    openai_responses: 'responses',
+    openai_chat: 'chat_completions',
+    openai_chat_completions: 'chat_completions',
+    chat: 'chat_completions',
+    anthropic: 'anthropic_messages',
+    claude: 'anthropic_messages',
+    gemini: 'gemini_native',
+  })[name] ?? name;
+}
 export function recommendRoute(model = '', provider = {}) {
-  const signature = `${model} ${provider.name ?? ''} ${provider.base_url ?? ''}`.toLowerCase();
-  if (/deepseek/.test(signature)) return { protocol: 'chat_completions', kernel: 'dsh' };
+  // A gateway's name or URL may mention a different family than the chosen model.
+  // Classify the upstream model itself first and leave unknown models unrestricted.
+  const signature = String(model).toLowerCase();
   if (/claude|anthropic/.test(signature)) return { protocol: 'anthropic_messages', kernel: 'claude' };
-  if (/gemini|generativelanguage\.googleapis/.test(signature)) return { protocol: 'gemini_native', kernel: 'codex' };
-  return { protocol: provider.protocol ?? 'responses', kernel: 'codex' };
+  if (/deepseek/.test(signature)) return { protocol: 'chat_completions', kernel: 'dsh' };
+  if (/gemini/.test(signature)) return { protocol: 'gemini_native', kernel: 'codex' };
+  if (/(?:^|[/:])(?:gpt(?:[-_.\d]|$)|o[134](?:[-_.\d]|$)|codex(?:[-_.\d]|$))/.test(signature))
+    return { protocol: 'responses', kernel: 'codex' };
+  return { protocol: normalizeProtocol(provider.protocol) || 'responses', kernel: 'codex' };
+}
+export function protocolMismatch(model, provider) {
+  return normalizeProtocol(recommendRoute(model, provider).protocol) !== normalizeProtocol(provider?.protocol);
 }
 export function providerErrors(values) {
   const errors = {};

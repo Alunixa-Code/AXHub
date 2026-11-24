@@ -1,6 +1,6 @@
 import { React, h, Section, Group, Block, Row, Button, Input, Textarea, Select, Switch } from './axhub-native-ui.js';
 import { localeFor, translator } from './i18n.js';
-import { normalizeBaseUrl, providerErrors, modelErrors, recommendRoute, modelId, compactTokenLimit } from './form-logic.js';
+import { normalizeBaseUrl, providerErrors, modelErrors, recommendRoute, protocolMismatch, modelId, compactTokenLimit } from './form-logic.js';
 import { bindAfterHours } from './after-hours.js';
 import { About } from './axhub-about.js';
 
@@ -156,7 +156,7 @@ function RecordForm({ item, kind, state, tr, run, done }) {
     setPending(true);
     try {
       if (model) {
-        if (recommendRoute(draft.model, provider).protocol !== provider.protocol &&
+        if (protocolMismatch(draft.model, provider) &&
           !await invoke('confirm', { message: tr('protocolMismatchConfirm'), confirm: tr('confirmAction'), cancel: tr('cancel') })) return;
         for (const [index, upstream] of [...new Set([draft.model, ...selected])].entries()) await invoke('save-model', {
           ...draft, model: upstream, id: index ? modelId(draft.provider_id, upstream) : draft.id,

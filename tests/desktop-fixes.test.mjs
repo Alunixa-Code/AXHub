@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
 import { createRequire } from 'node:module';
-import { normalizeBaseUrl, providerErrors, modelErrors, recommendRoute } from '../desktop/renderer/form-logic.js';
+import { normalizeBaseUrl, providerErrors, modelErrors, recommendRoute, protocolMismatch } from '../desktop/renderer/form-logic.js';
 import { latestWindowsApp } from '../scripts/lib/desktop-baseline.mjs';
 import { patchBrandStrings } from '../scripts/lib/desktop-ui-patches.mjs';
 import { parse } from 'acorn';
