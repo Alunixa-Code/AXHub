@@ -1,6 +1,6 @@
 # AXHub 0.1.13
 
-2026-11-24 · Windows x64 喵~
+2026-11-25 · Windows x64 喵~
 
 - 分离 AXHub 运行时路由和共享会话身份：打开及续写原版会话时保留原 Provider，新会话采用官方配置中的默认 Provider，未配置时使用 openai 喵~
 - 在 JSONL 发布和 SQLite 元数据更新两处保护共享历史；模型、思考与速度设置保存为 AXHub 私有元数据，原生恢复不再依赖 axhub Provider 喵~
