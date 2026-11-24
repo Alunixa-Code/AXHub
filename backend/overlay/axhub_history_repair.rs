@@ -414,8 +414,9 @@ pub async fn repair(home: &Path) -> Result<RepairReport> {
     } else {
         let journal = Journal { entries, threads: identities, projections_repaired: false };
         shared::atomic_private(&journal_file, &serde_json::to_vec(&journal)?)?;
+        let busy_before = report.busy;
         apply(home, &directory, &journal, &mut report).await?;
-        if report.busy != 0 {
+        if report.busy > busy_before {
             // Nothing from this fresh plan was published. Keep its backups but rescan on retry.
             fs::rename(&journal_file, directory.join(format!("deferred-{}.json", uuid::Uuid::new_v4())))?;
         }
