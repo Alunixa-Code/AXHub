@@ -41,9 +41,13 @@ test('legacy AXHub bindings migrate into the isolated routing table and survive 
     assert.equal(fs.readFileSync(path.join(home, 'config.toml'), 'utf8'), official);
     store = new HubStore(home, { isEncryptionAvailable: () => false });
     assert.equal(store.runtime(id, 'different-model').model.model, 'actual-model');
+    const globalConfiguration = fs.readFileSync(store.file);
+    const catalogue = fs.readFileSync(store.catalogFile);
     store.select({ thread_id: id, model_id: 'route', kernel: 'dsh' });
     assert.equal(JSON.parse(fs.readFileSync(store.threadsFile, 'utf8')).threads[id].provider_id, 'p');
     assert.equal(JSON.parse(fs.readFileSync(store.threadsFile, 'utf8')).threads[id].kernel, 'dsh');
+    assert(fs.readFileSync(store.file).equals(globalConfiguration));
+    assert(fs.readFileSync(store.catalogFile).equals(catalogue));
     assert(!JSON.stringify(store.state()).includes('api_key'));
     const legacyThread = '11234567-89ab-cdef-0123-456789abcdef';
     fs.mkdirSync(path.join(home, 'axhub/thread-state'), { recursive: true });
@@ -51,6 +55,15 @@ test('legacy AXHub bindings migrate into the isolated routing table and survive 
     assert.equal(store.runtime(legacyThread, 'missing-model').model.model, 'actual-model');
     store.select({ thread_id: legacyThread, model_id: null });
     assert.equal(JSON.parse(fs.readFileSync(store.threadsFile, 'utf8')).threads[legacyThread].inherit, true);
+    const rename = fs.renameSync;
+    fs.renameSync = (from, to) => {
+      if (to === store.threadsFile) throw Object.assign(new Error('Fixture route replacement failed'), { code: 'EIO' });
+      return rename(from, to);
+    };
+    try {
+      assert.throws(() => store.select({ thread_id: id, model_id: 'route', kernel: 'claude' }), /Fixture route replacement failed/);
+      assert.equal(store.runtime(id, 'route').model.kernel, 'dsh');
+    } finally { fs.renameSync = rename; }
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
 

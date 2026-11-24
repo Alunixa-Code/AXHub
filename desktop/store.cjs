@@ -209,6 +209,16 @@ class HubStore {
     if (!fs.existsSync(this.threadsFile) || fs.readFileSync(this.threadsFile, 'utf8') !== content)
       atomicWrite(this.threadsFile, content);
   }
+  setThreadRoute(thread, selection) {
+    const previous = this.data.sessions[thread];
+    this.data.sessions[thread] = selection;
+    try { this.saveThreadRoutes(); }
+    catch (error) {
+      if (previous === undefined) delete this.data.sessions[thread];
+      else this.data.sessions[thread] = previous;
+      throw error;
+    }
+  }
   writeCatalog(){
     const models=this.data.models;
     const catalog={models:models.map((configured,index)=>{
@@ -418,14 +428,15 @@ class HubStore {
     check(thread === '' || /^[a-fA-F0-9-]{32,64}$/.test(thread), 'Invalid thread ID');
     if (thread && input.model_id == null) {
       // An explicit reset must override old private history hints after restart.
-      this.data.sessions[thread] = { model_id: '', inherit: true };
-      this.save(); return this.state();
+      this.setThreadRoute(thread, { model_id: '', inherit: true });
+      return this.state();
     }
     check(this.data.models.some(m => m.id === input.model_id), 'Choose a configured model');
     check(input.kernel == null || KERNELS.includes(input.kernel), 'Unknown kernel');
     if (thread) {
       const selected = this.data.models.find(model => model.id === input.model_id);
-      this.data.sessions[thread] = { model_id: input.model_id, provider_id: selected.provider_id, ...(input.kernel ? { kernel: input.kernel } : {}) };
+      this.setThreadRoute(thread, { model_id: input.model_id, provider_id: selected.provider_id, ...(input.kernel ? { kernel: input.kernel } : {}) });
+      return this.state();
     }
     else {
       this.data.default_model = input.model_id;
@@ -473,8 +484,7 @@ class HubStore {
     check(provider, 'The selected provider no longer exists');
     const kernel = selection?.kernel || (!thread && this.data.default_kernel) || model.kernel;
     if (thread && !selection) {
-      this.data.sessions[thread] = { model_id: model.id, provider_id: provider.id, kernel };
-      this.saveThreadRoutes();
+      this.setThreadRoute(thread, { model_id: model.id, provider_id: provider.id, kernel });
     }
     return { provider, model: { ...model, kernel }, api_key: this.keys[provider.id] ?? '', instructions: `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
   }
