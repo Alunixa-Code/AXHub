@@ -54,7 +54,7 @@ test('New API management uses user auth, selects fastest healthy node and syncs 
       assert.equal(req.headers['new-api-user'],'42'); assert.equal(req.headers.authorization,'Bearer management-fixture');
       let body=''; for await(const chunk of req) body+=chunk;
       calls.push({url:req.url,method:req.method,body:body?JSON.parse(body):null});
-      if (req.url.startsWith('/api/token/?')) assert.equal(new URL(req.url,'http://localhost').searchParams.get('p'),'1');
+      if (req.method==='GET' && req.url.startsWith('/api/token/?')) assert.equal(new URL(req.url,'http://localhost').searchParams.get('p'),'1');
       const data = req.url.endsWith('/key') ? {key:'model-fixture'} : req.url === '/api/user/self' ? {quota:123} :
         req.url === '/api/user/self/groups' ? {default:{},special:{}} : req.url === '/api/user/models?group=special' ? ['gemini-3-flash'] : req.url === '/api/user/models' ? ['gpt-5','claude-sonnet','deepseek-chat','gemini-3-flash'] :
         req.url.startsWith('/api/token/?') ? {items:[{id:1,name:'test',key:'must-not-render',status:1,group:'default'}]} : {};
@@ -81,6 +81,7 @@ test('New API management uses user auth, selects fastest healthy node and syncs 
   const config = fs.readFileSync(store.file,'utf8'); assert(!config.includes('management-fixture')); assert(!config.includes('model-fixture'));
   assert(calls.some(call=>call.method==='POST'&&call.url==='/api/token/'));
   assert(calls.some(call=>call.method==='PUT'&&call.body.status===2));
+  assert(calls.some(call=>call.method==='PUT'&&call.url==='/api/token/?status_only=true'&&call.body.status===2));
   service.save('test',{user_id:'42',node:slow,manual:true}); await service.measure('test'); assert.equal(service.state('test').node,slow);
   assert.equal(recommendRoute('gemini-3-flash').kernel,'agy');
 });

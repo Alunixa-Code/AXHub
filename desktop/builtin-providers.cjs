@@ -78,8 +78,8 @@ class BuiltinProviders {
       this.request(id, '/api/user/self/groups'), this.models(id),
     ]);
     return { quota: account?.quota, used_quota: account?.used_quota, groups, models,
-      tokens: entries.map(({ id, name, status, group, model_limits, model_limits_enabled, remain_quota, expired_time, unlimited_quota }) =>
-        ({ id, name, status, group, model_limits, model_limits_enabled, remain_quota, expired_time, unlimited_quota })) };
+      tokens: entries.map(({ id, name, status, group, model_limits, model_limits_enabled, remain_quota, expired_time, unlimited_quota, allow_ips, cross_group_retry, allow_user_quota_query }) =>
+        ({ id, name, status, group, model_limits, model_limits_enabled, remain_quota, expired_time, unlimited_quota, allow_ips, cross_group_retry, allow_user_quota_query })) };
   }
   async editToken(id, input) {
     const tokenId = Number(input.id);
@@ -90,8 +90,13 @@ class BuiltinProviders {
       model_limits: String(input.model_limits || '') };
     if (input.id != null) { body.id = tokenId; body.status = Number(input.status ?? 1); }
     if (input.id == null) body.status = Number(input.status ?? 1);
+    for (const name of ['allow_ips','cross_group_retry','allow_user_quota_query'])
+      if (Object.hasOwn(input,name)) body[name] = input[name];
     if (![1,2].includes(body.status ?? 1) || !Number.isSafeInteger(body.remain_quota) || body.remain_quota < 0 || !Number.isSafeInteger(body.expired_time)) throw new Error('Invalid token parameters');
     await this.request(id, '/api/token/', input.id == null ? 'POST' : 'PUT', body);
+    // New API separates status updates from ordinary token edits.
+    if (input.id != null && Object.hasOwn(input,'status'))
+      await this.request(id, '/api/token/?status_only=true', 'PUT', { id: tokenId, status: body.status });
     return { saved: true };
   }
   async sync(id, { token_id, models }) {
