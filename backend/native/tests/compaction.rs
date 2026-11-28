@@ -463,7 +463,7 @@ async fn redirects_errors_sse_and_truncation_are_rejected_without_echoing_bodies
         (
             "401 Unauthorized",
             "application/json",
-            "echoed-route-credential",
+            "route-credential-not-transcript",
             "",
         ),
         ("200 OK", "text/event-stream", "echoed-route-credential", ""),
@@ -479,6 +479,27 @@ async fn redirects_errors_sse_and_truncation_are_rejected_without_echoing_bodies
         let (request, server) = http_fixture(status, content_type, body, extra).await;
         let error = compact(&request).await.unwrap_err().to_string();
         assert!(!error.contains("echoed-route-credential"), "{error}");
+        assert!(!error.contains("route-credential-not-transcript"), "{error}");
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn compact_relay_rejection_retains_redacted_details_and_selects_fallback() {
+    for (status, fallback) in [
+        ("400 Bad Request", true),
+        ("404 Not Found", true),
+        ("405 Method Not Allowed", true),
+        ("401 Unauthorized", false),
+        ("429 Too Many Requests", false),
+    ] {
+        let payload = r#"{"error":{"message":"compact unsupported: route-credential-not-transcript"}}"#;
+        let (request, server) = http_fixture(status, "application/json", payload, "").await;
+        let error = compact(&request).await.unwrap_err();
+        assert_eq!(axhub_native::compaction::should_fallback(&error), fallback);
+        let message = error.to_string();
+        assert!(message.contains("compact unsupported: [redacted]"), "{message}");
+        assert!(!message.contains("route-credential-not-transcript"), "{message}");
         server.await.unwrap();
     }
 }

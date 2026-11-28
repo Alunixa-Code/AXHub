@@ -1291,7 +1291,7 @@ fn sanitize_error_detail(detail: &str, secrets: &[String]) -> String {
     }
 }
 
-fn http_error_detail(bytes: &[u8], request: &NativeRequest) -> String {
+pub(crate) fn http_error_detail(bytes: &[u8], request: &NativeRequest) -> String {
     let raw = String::from_utf8_lossy(bytes);
     sanitize_error_detail(&raw, &error_secrets(request))
 }

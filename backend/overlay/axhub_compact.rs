@@ -13,7 +13,8 @@ use codex_protocol::items::{ContextCompactionItem, TurnItem};
 use codex_protocol::models::ResponseItem;
 
 /// Runs inside the existing compaction hook/error/analytics lifecycle.
-/// Returning None keeps the host's local summarizer for non-Responses routes.
+/// Returning None uses the host summarizer for non-Responses routes or relays
+/// which reject the Compact endpoint.
 pub(crate) async fn try_compact(
     sess: &Arc<Session>,
     turn_context: &Arc<TurnContext>,
@@ -51,11 +52,14 @@ pub(crate) async fn try_compact(
         tools: Vec::new(),
         service_tier: None,
     };
-    let item = TurnItem::ContextCompaction(ContextCompactionItem::new());
-    sess.emit_turn_item_started(turn_context, &item).await;
-    let response = axhub_native::compaction::compact(&request)
-        .await
-        .map_err(|e| CodexErr::Stream(e.to_string()))?;
+    let response = match axhub_native::compaction::compact(&request).await {
+        Ok(response) => response,
+        Err(error) if axhub_native::compaction::should_fallback(&error) => {
+            tracing::warn!(%error, "Compact request rejected; falling back to conversation summarization");
+            return Ok(None);
+        }
+        Err(error) => return Err(CodexErr::Stream(error.to_string())),
+    };
     let mut compacted = Vec::with_capacity(response.output.len());
     let mut normalized_output = Vec::with_capacity(response.output.len());
     for value in response.output {
@@ -81,6 +85,8 @@ pub(crate) async fn try_compact(
         &normalized_output,
     )
     .map_err(|e| CodexErr::Stream(e.to_string()))?;
+    let item = TurnItem::ContextCompaction(ContextCompactionItem::new());
+    sess.emit_turn_item_started(turn_context, &item).await;
     let (new_history, baseline) = build_compaction_replacement_history(
         sess,
         replacement_step_context,

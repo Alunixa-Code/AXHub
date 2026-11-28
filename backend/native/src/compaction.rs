@@ -1,12 +1,21 @@
 use crate::{
     NativeProtocol, NativeRequest,
-    protocols::{PreparedRequest, prepare, responses_input},
+    protocols::{PreparedRequest, ProviderHttpError, http_error_detail, prepare, responses_input},
 };
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::time::Duration;
 
 const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_ERROR_BYTES: usize = 8 * 1024;
+
+/// Relays may implement ordinary Responses streaming but reject Compact.
+/// Authentication, rate limits and malformed successful replies are not fallbacks.
+pub fn should_fallback(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<ProviderHttpError>()
+        .is_some_and(|http| matches!(http.status, 400 | 404 | 405))
+}
 
 #[derive(Debug)]
 pub struct CompactResponse {
@@ -92,8 +101,23 @@ pub async fn compact(request: &NativeRequest) -> Result<CompactResponse> {
         .await
         .map_err(|_| anyhow::anyhow!("Responses compaction transport failed"))?;
     if !response.status().is_success() {
-        // Never expose provider error bodies, which may echo credential headers.
-        bail!("Responses compaction HTTP {}", response.status());
+        let status = response.status().as_u16();
+        let mut body = Vec::new();
+        // Redirects are never followed and their bodies need not be surfaced.
+        if (400..=599).contains(&status) {
+            while body.len() < MAX_ERROR_BYTES {
+                let Ok(Some(chunk)) = response.chunk().await else {
+                    break;
+                };
+                body.extend_from_slice(&chunk[..chunk.len().min(MAX_ERROR_BYTES - body.len())]);
+            }
+        }
+        return Err(ProviderHttpError {
+            status,
+            endpoint: "/responses/compact".to_owned(),
+            detail: http_error_detail(&body, request),
+        }
+        .into());
     }
     let content_type = response
         .headers()
