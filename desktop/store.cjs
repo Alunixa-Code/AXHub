@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const { parse, stringify } = require('smol-toml');
 
 const PROTOCOLS = ['responses', 'chat_completions', 'anthropic_messages', 'gemini_native'];
-const KERNELS = ['codex', 'claude', 'dsh', 'custom'];
+const KERNELS = ['codex', 'claude', 'dsh', 'agy', 'custom'];
 const INSTRUCTION_SCOPES = ['global', ...KERNELS];
 const IMAGE_PROTOCOLS = ['openai_images', 'gemini_images', 'gateway_images'];
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.mov']);
@@ -19,7 +19,17 @@ const BACKGROUND_DEFAULTS = Object.freeze({
   enabled: false, source_path: '', source_type: '', overlay_color: '#000000',
   overlay_opacity: 42, background_opacity: 100, blur: 0,
   surface_overlay_color: 'auto', surface_overlay_opacity: 82,
+  muted: true, fit: 'cover', scale: 1, offsetX: 0, offsetY: 0,
 });
+const STARTUP_DEFAULTS = Object.freeze({ enabled: false, source_path: '', muted: true, fit: 'cover', scale: 1, offsetX: 0, offsetY: 0 });
+function framing(input) {
+  check(['cover','contain'].includes(input.fit), 'Invalid media fit');
+  for (const [key, min, max] of [['scale',1,3],['offsetX',-1,1],['offsetY',-1,1]]) {
+    input[key] = Number(input[key]);
+    check(Number.isFinite(input[key]) && input[key] >= min && input[key] <= max, 'Invalid media framing');
+  }
+  input.muted = input.muted !== false;
+}
 function check(condition, message) { if (!condition) throw new Error(message); }
 function text(value, name, max = 4096) {
   check(typeof value === 'string' && value.length <= max && !value.includes('\0'), `Invalid ${name}`);
@@ -116,6 +126,7 @@ class HubStore {
     this.data.image_generation.sizes = [...new Set((this.data.image_generation.sizes ?? []).filter(Boolean))];
     this.data.image_generation.extra_json ??= {};
     this.data.background = { ...BACKGROUND_DEFAULTS, ...(this.data.background ?? {}) };
+    this.data.startup_animation = { ...STARTUP_DEFAULTS, ...(this.data.startup_animation ?? {}) };
     this.draftThreads = new Set();
     for (const model of this.data.models) delete model.reasoning_effort;
     for (const provider of this.data.providers) provider.base_url = endpoint(provider.base_url, provider.protocol);
@@ -270,6 +281,7 @@ class HubStore {
       providers: this.data.providers.map(p => ({ ...p, has_key: Boolean(this.keys[p.id]) })),
       image_generation: imageGeneration,
       background,
+      startup_animation: { ...structuredClone(this.data.startup_animation), media_url: this.data.startup_animation.source_path && fs.existsSync(this.data.startup_animation.source_path) ? this.backgroundMediaUrl?.(this.data.startup_animation.source_path) ?? '' : '' },
       home: this.home,
       config_file: this.file,
       protocols: PROTOCOLS,
@@ -320,6 +332,7 @@ class HubStore {
     const values = { ...BACKGROUND_DEFAULTS, ...this.data.background, ...input };
     const next = Object.fromEntries(Object.keys(BACKGROUND_DEFAULTS).map(key => [key, values[key]]));
     next.enabled = Boolean(next.enabled);
+    framing(next);
     next.source_path = text(next.source_path ?? '', 'background path', 4096);
     const extension = path.extname(next.source_path).toLowerCase();
     check(!next.source_path || IMAGE_EXTENSIONS.has(extension), 'Unsupported background file type');
@@ -336,6 +349,17 @@ class HubStore {
     check(Number.isInteger(Number(next.surface_overlay_opacity)) && Number(next.surface_overlay_opacity) >= 0 && Number(next.surface_overlay_opacity) <= 100, 'Surface overlay opacity must be 0-100');
     next.surface_overlay_opacity = Number(next.surface_overlay_opacity);
     this.data.background = next;
+    this.save({ catalog: false });
+    return this.state();
+  }
+  saveStartupAnimation(input = {}) {
+    const values = { ...STARTUP_DEFAULTS, ...this.data.startup_animation, ...input };
+    const next = Object.fromEntries(Object.keys(STARTUP_DEFAULTS).map(key => [key, values[key]]));
+    next.enabled = Boolean(next.enabled);
+    next.source_path = text(next.source_path, 'startup media', 4096);
+    check(!next.source_path || /\.(mp4|webm|mov)$/i.test(next.source_path), 'Unsupported startup video');
+    framing(next);
+    this.data.startup_animation = next;
     this.save({ catalog: false });
     return this.state();
   }

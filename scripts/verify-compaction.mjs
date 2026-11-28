@@ -71,6 +71,10 @@ export async function verifyCompaction(binary,directory,Rpc,officialBinary=null)
       if(isCompact) {
         assert.deepEqual(Object.keys(body).sort(),['input','instructions','model']);
         assert(Array.isArray(body.input));
+        if ([400,404,405].includes(compactBehavior)) {
+          res.writeHead(compactBehavior,{'Content-Type':'application/json'}).end(JSON.stringify({error:{message:'Fixture relay does not implement Compact'}}));
+          return;
+        }
         if(compactBehavior==='invalid') {
           res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
             id:'invalid',object:'response.compaction',output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'not an opaque replacement'}]}],
@@ -139,8 +143,8 @@ export async function verifyCompaction(binary,directory,Rpc,officialBinary=null)
       await rpc.wait('turn/completed',p=>p.threadId===threadId&&p.turn?.id===started.turn.id,after);
       const events=rpc.events.slice(after).filter(e=>e.params?.threadId===threadId);
       const began=events.find(e=>e.method==='item/started'&&e.params.item?.type==='contextCompaction');
-      assert(began,'Compaction did not emit item/started');
-      const ended=events.find(e=>e.method==='item/completed'&&e.params.item?.id===began.params.item.id);
+      if (!expectError) assert(began,'Compaction did not emit item/started');
+      const ended=began&&events.find(e=>e.method==='item/completed'&&e.params.item?.id===began.params.item.id);
       if(expectError) {
         assert(events.some(e=>e.method==='error'),'Compaction failure was not reported');
         assert(!ended,'Failed compaction was announced as successfully installed');
@@ -172,7 +176,7 @@ export async function verifyCompaction(binary,directory,Rpc,officialBinary=null)
     result.otherResponsesProviderRecovery=true;
     select('r');
     await compact();
-    const cipherAfterSecond=latestCipher;
+    let cipherAfterSecond=latestCipher;
     assert(requests.filter(entry=>entry.compact).length===2);
     assert(requests.filter(entry=>entry.compact).at(-1).output.filter(item=>item.type==='compaction').length>1);
     result.repeatedCompaction=true;
@@ -186,6 +190,10 @@ export async function verifyCompaction(binary,directory,Rpc,officialBinary=null)
     assert.equal(occurrences(requests.at(-1).body,userText),2);
     result.restartRecovery=true;
     select('r');
+    // Shared history deliberately stores a portable transcript. Re-establish a
+    // native checkpoint after restart before testing failure rollback in memory.
+    await compact();
+    cipherAfterSecond=latestCipher;
     compactBehavior='invalid';
     await compact(thread.id,true);
     compactBehavior='valid';
@@ -238,6 +246,20 @@ export async function verifyCompaction(binary,directory,Rpc,officialBinary=null)
     result.tokenBudgetRouteDispatch=true;
     await compact(auto.id);
     result.manualTokenBudgetRouteDispatch=true;
+    for (const status of [400,404,405]) {
+      const {thread:fallback}=await rpc.call('thread/start',common);
+      select('r',fallback.id);
+      await turn(`relay fallback source ${status}`,fallback.id);
+      compactBehavior=status;
+      const count=requests.length;
+      await compact(fallback.id);
+      const calls=requests.slice(count);
+      assert(calls.some(entry=>entry.compact),`HTTP ${status} must attempt Compact`);
+      assert(calls.some(entry=>!entry.compact&&entry.protocol==='responses'),`HTTP ${status} must fall back to summarization`);
+      compactBehavior='valid';
+      await turn(`continue after fallback ${status}`,fallback.id);
+    }
+    result.relaySummaryFallback=[400,404,405];
     if(officialBinary) {
       await rpc.stop();
       const officialEnv={...env};

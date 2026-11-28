@@ -11,6 +11,7 @@ import {
   patchEffortPicker, patchWindowsPipe, patchWindowsTray, patchWindowsDatabase, localSettings,
   patchLocalPlugins, patchLocalPluginSwitch, patchLocalFeatureSwitches,
   patchNativeDraftBindings, patchBackgroundResponseHeaders,
+  patchLocalConfiguration,
 } from '../scripts/lib/desktop-integration-patches.mjs';
 
 const require = createRequire(import.meta.url);
@@ -207,6 +208,7 @@ test('pinned native bundles accept the integration patches and the adapter impor
     ['.vite/build/application-network-startup-', patchWindowsPipe],
     ['.vite/build/main-', patchWindowsTray],
     ['webview/assets/app-initial-', patchSettingsRegistry],
+    ['webview/assets/configuration-panel-', patchLocalConfiguration],
     ['webview/assets/app-shared-', patchNativeEdit],
     ['webview/assets/app-shared-', patchNativeDraftBindings],
     ['webview/assets/app-primary-', patchEffortPicker],
@@ -221,6 +223,18 @@ test('pinned native bundles accept the integration patches and the adapter impor
     assert.equal(transform(patched), patched, prefix);
   }
   const initial = read('webview/assets/app-initial-'), shared = read('webview/assets/app-shared-');
+  const permissions = patchSettingsRegistry(initial);
+  const start = permissions.indexOf('function Ymi('), end = permissions.indexOf('function Xmi(',start);
+  const source = permissions.slice(start,end);
+  const base = {isConfigDataPending:false,resolvedConfig:{},requirements:null,defaultWorkspaceWriteMode:'auto',showFullAccessInComposer:true};
+  const evaluate = bridge => vm.runInNewContext(`${source};Ymi(input)`, {
+    input:base,globalThis:{axhubBridge:bridge},iTe:()=>['auto','guardian-approvals','full-access','custom'],
+    owe:()=>true,en:()=> 'auto',qmi:()=> 'auto',zce:()=>false,G$e:()=> 'user',pa:()=>({approvalPolicy:'on-request',approvalsReviewer:'user'}),vge:()=> 'auto',
+  });
+  assert(!evaluate(null).availableAgentModes.includes('guardian-approvals'));
+  const local = evaluate({});
+  assert(local.isGuardianModeAvailable);
+  assert.deepEqual(Array.from(local.availableAgentModes).slice(0,3),['auto','guardian-approvals','full-access']);
   for (const alias of ['Bk', 'Hk', 'Ow', 'kw', 'Gpn', 'Kpn', 'qpn', 'VP', 'HP']) assert(new RegExp(` as ${alias}(?:,|})`).test(initial), alias);
   for (const alias of ['ggn', 'pnn', 'wD', 'ED', 'yb', 'Sb', 'db', 'fb', 'tw', 'rw', 'ohn', 'xQt']) assert(new RegExp(` as ${alias}(?:,|})`).test(shared), alias);
 });

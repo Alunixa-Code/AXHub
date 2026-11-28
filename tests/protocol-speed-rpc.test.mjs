@@ -80,7 +80,7 @@ test('actual app-server routes all four protocols and preserves the three speed 
   ];
   for (const [protocol, model] of cases) {
     store.saveProvider({ id: protocol, name: `Gateway ${protocol}`, base_url: `http://127.0.0.1:${server.address().port}/v1`, protocol });
-    for (const kernel of ['codex', 'claude', 'dsh'])
+    for (const kernel of ['codex', 'claude', 'dsh', 'agy'])
       store.saveModel({ id: `${protocol}-${kernel}`, name: model, model, provider_id: protocol, kernel });
   }
   control = await startControl(store);
@@ -91,7 +91,7 @@ test('actual app-server routes all four protocols and preserves the three speed 
   await rpc.init();
   const catalogue = await rpc.call('model/list', { limit: 100, includeHidden: true });
   const results = [];
-  for (const [protocol, model, endpoint] of cases) for (const kernel of ['codex', 'claude', 'dsh']) {
+  for (const [protocol, model, endpoint] of cases) for (const kernel of ['codex', 'claude', 'dsh', 'agy']) {
     const modelId = `${protocol}-${kernel}`;
     const entry = catalogue.data.find(entry => entry.id === modelId);
     assert.deepEqual(entry.serviceTiers.map(tier => tier.id), ['priority', 'ultrafast']);

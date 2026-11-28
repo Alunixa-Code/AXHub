@@ -8,6 +8,18 @@ use std::{
 
 static WORKSPACES: OnceLock<RwLock<BTreeMap<String, PathBuf>>> = OnceLock::new();
 static CONTROL_ROUTE: OnceLock<(String, String)> = OnceLock::new();
+static INTERNAL_ROUTES: OnceLock<RwLock<BTreeMap<String, String>>> = OnceLock::new();
+
+pub fn inherit_runtime_route(parent: &str, child: &str) {
+    INTERNAL_ROUTES.get_or_init(Default::default).write().unwrap_or_else(|error| error.into_inner())
+        .insert(child.to_owned(), parent.to_owned());
+    remember_workspace(child, workspace(parent));
+}
+
+pub fn forget_runtime_route(child: &str) {
+    if let Ok(mut routes) = INTERNAL_ROUTES.get_or_init(Default::default).write() { routes.remove(child); }
+    if let Ok(mut paths) = WORKSPACES.get_or_init(Default::default).write() { paths.remove(child); }
+}
 
 pub fn install_control_route(endpoint: String, token: String) -> Result<()> {
     validate_control_endpoint(&endpoint)?;
@@ -92,6 +104,7 @@ pub enum Kernel {
     Codex,
     Claude,
     Dsh,
+    Agy,
     Custom,
 }
 
@@ -360,6 +373,7 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
         Kernel::Codex => "codex",
         Kernel::Claude => "claude",
         Kernel::Dsh => "dsh",
+        Kernel::Agy => "agy",
         Kernel::Custom => "custom",
     };
     if let Ok(text) = std::fs::read_to_string(home().join(format!("axhub.{name}.instructions.md")))
@@ -376,6 +390,8 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
 }
 
 pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
+    let parent = INTERNAL_ROUTES.get_or_init(Default::default).read().unwrap_or_else(|error| error.into_inner()).get(thread).cloned();
+    let thread = parent.as_deref().unwrap_or(thread);
     let environment_route = || -> Result<(String, String)> {
         let endpoint = std::env::var("AXHUB_CONTROL_URL")
             .ok()

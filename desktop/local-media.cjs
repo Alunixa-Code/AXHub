@@ -26,7 +26,8 @@ function createBackgroundMedia(store) {
   return {
     route,
     async serve(request, response) {
-      const source = store.data.background?.source_path;
+      const source = [store.data.background?.source_path, store.data.startup_animation?.source_path]
+        .filter(Boolean).find(source => new URL(request.url, 'http://127.0.0.1').pathname === route(source));
       const type = source && MEDIA_TYPES[path.extname(source).toLowerCase()];
       const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
       if (!source || !type || pathname !== route(source)) {

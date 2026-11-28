@@ -3,6 +3,7 @@ import { navigateSettings } from './axhub-native-ui.js';
 import { translator, localeFor } from './i18n.js';
 import { mountBackground } from './axhub-background.js';
 import { mountImagegenResults } from './axhub-media.js';
+import { mountStartupAnimation } from './startup-animation.js';
 
 let mounted = false;
 function start() {
@@ -12,11 +13,13 @@ function start() {
   const disposeComposer = mountComposerRoute();
   const disposeBackground = mountBackground();
   const disposeMedia = mountImagegenResults();
+  const disposeStartup = mountStartupAnimation();
   const unsubscribe = window.axhubBridge.onOpenSettings(navigateSettings);
   window.addEventListener('pagehide', () => {
     disposeComposer();
     disposeBackground();
     disposeMedia();
+    disposeStartup();
     unsubscribe();
   }, { once: true });
   return true;

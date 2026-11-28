@@ -24,7 +24,7 @@ export function recommendRoute(model = '', provider = {}) {
   const signature = String(model).toLowerCase();
   if (/claude|anthropic/.test(signature)) return { protocol: 'anthropic_messages', kernel: 'claude' };
   if (/deepseek/.test(signature)) return { protocol: 'chat_completions', kernel: 'dsh' };
-  if (/gemini/.test(signature)) return { protocol: 'gemini_native', kernel: 'codex' };
+  if (/gemini/.test(signature)) return { protocol: 'gemini_native', kernel: 'agy' };
   if (/(?:^|[/:])(?:gpt(?:[-_.\d]|$)|o[134](?:[-_.\d]|$)|codex(?:[-_.\d]|$))/.test(signature))
     return { protocol: 'responses', kernel: 'codex' };
   return { protocol: normalizeProtocol(provider.protocol) || 'responses', kernel: 'codex' };
@@ -55,7 +55,7 @@ export function modelErrors(values, providers) {
   if (!values.name?.trim()) errors.name = 'requiredField';
   if (!values.model?.trim()) errors.model = 'requiredField';
   if (!providers.some(p => p.id === values.provider_id)) errors.provider_id = 'chooseProvider';
-  if (!['codex', 'claude', 'dsh', 'custom'].includes(values.kernel)) errors.kernel = 'invalidKernel';
+  if (!['codex', 'claude', 'dsh', 'agy', 'custom'].includes(values.kernel)) errors.kernel = 'invalidKernel';
   if (values.context_window !== undefined) {
     const context = Number(values.context_window);
     if (!Number.isSafeInteger(context) || context < 1) errors.context_window = 'invalidContextWindow';

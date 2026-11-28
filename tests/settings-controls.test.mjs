@@ -31,7 +31,7 @@ test('original native settings menus remain clickable above inputs and save vali
   ];
   for (const [model, protocol] of protocolCases)
     store.saveProvider({ ...p, id: model, name: `DeepSeek Gemini Anthropic Gateway ${model}`, protocol });
-  let browser, server, gatewayRunning = true;
+  let browser, server, gatewayRunning = true, builtinHasKey = false;
   t.after(async () => {
     if (browser) await browser.close();
     if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
@@ -57,6 +57,7 @@ html,body,#root{margin:0;min-height:100%;width:100%}
   const script = `import {ggn as react,pnn as initReact,$fn as client} from ${JSON.stringify(shared)};
 import {AxhubSettings} from '/assets/axhub-settings.js';
 import {BackgroundSettings} from '/assets/axhub-appearance.js';
+import {LocalRules} from '/assets/axhub-local-rules.js';
 import {mountComposerRoute} from '/assets/composer-route.js';
 const callbacks=new Set();
 window.axhubBridge={invoke:async(action,data={})=>{
@@ -67,6 +68,7 @@ window.axhubBridge={invoke:async(action,data={})=>{
 initReact();const React=react();const view=client().createRoot(document.getElementById('fixture-host'));
 window.showSettings=()=>view.render(React.createElement(AxhubSettings));
 window.showAppearance=()=>view.render(React.createElement(BackgroundSettings));
+window.showRules=()=>view.render(React.createElement(LocalRules));
 window.showSettings();window.disposeComposer=mountComposerRoute();`;
   const calls = [];
   server = http.createServer(async (request, response) => {
@@ -87,7 +89,13 @@ window.showSettings();window.disposeComposer=mountComposerRoute();`;
         if (action === 'select') store.select(data);
         if (action === 'stop-proxy') gatewayRunning = false;
         if (['fetch-models', 'test-provider'].includes(action)) result = { models: ['fetched-model'], latency_ms: 1 };
-        if (action === 'read-instructions') result = { content: '' };
+        if (action === 'read-instructions') result = store.instructions(data.scope);
+        if (action === 'save-instructions') result = store.instructions(data.scope, data.content);
+        if (action === 'builtin-save') builtinHasKey=true;
+        if (action === 'builtin-state' || action === 'builtin-measure' || action === 'builtin-save') result = { nodes: ['https://cdn.9527.codes','https://9527.codes'], node: 'https://9527.codes', probes: [{ node:'https://9527.codes',ok:true,ms:12 }], user_id:'42',has_key:builtinHasKey };
+        if (action === 'builtin-account') result = { quota:123,groups:{default:{},special:{}},tokens:[{id:1,name:'Fixture token',status:1,group:'default',remain_quota:100}],models:['gpt-fixture','gemini-fixture'] };
+        if (action === 'builtin-models') result = data.group==='special'?['gemini-fixture']:['gpt-fixture','gemini-fixture'];
+        if (action === 'builtin-sync') result = {configured:data.models.length};
         if (action === 'proxy-accounts') result = { files: [] };
         if (action === 'proxy-oauth-pending') result = [];
         if (action === 'proxy-routing-strategy') result = { strategy: 'round-robin' };
@@ -251,6 +259,31 @@ window.showSettings();window.disposeComposer=mountComposerRoute();`;
   await page.locator('.axhub-kernel').selectOption('dsh');
   await page.waitForFunction(() => !document.querySelector('.axhub-kernel').disabled);
   assert.equal(store.state().default_kernel, 'dsh');
+  await page.locator('.axhub-kernel').selectOption('agy');
+  await page.waitForFunction(() => !document.querySelector('.axhub-kernel').disabled);
+  assert.equal(store.state().default_kernel, 'agy');
+  await page.getByRole('button', { name: tr.instructions, exact: true }).click();
+  await page.locator('textarea[name=instructions]').fill('Local engineering fixture instructions');
+  await page.getByRole('button', { name: tr.save, exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('[aria-busy=true]'));
+  assert.equal(store.instructions('global').content,'Local engineering fixture instructions');
+  await page.getByRole('button', { name: tr.builtins, exact: true }).click();
+  await page.getByRole('button', { name: tr.measureNodes, exact: true }).waitFor();
+  assert(await page.getByRole('button', { name: tr.loadAccount, exact: true }).isDisabled());
+  await page.getByRole('button', { name: tr.save, exact: true }).click();
+  await page.getByRole('button', { name: tr.loadAccount, exact: true }).click();
+  await select(tr.apiToken, 'Fixture token · 1');
+  await select('default', 'special');
+  await page.getByText('gpt-fixture', {exact:true}).waitFor({state:'hidden'});
+  await page.getByRole('switch',{name:'gemini-fixture',exact:true}).click();
+  await page.getByRole('button', {name:tr.syncBuiltin,exact:true}).click();
+  await page.getByText(tr.syncedModels.replace('{count}','1'),{exact:true}).waitFor();
+  assert.deepEqual(calls.find(call=>call.action==='builtin-sync').data.models,['gemini-fixture']);
+  await page.evaluate(() => window.showRules());
+  await page.getByRole('textbox',{name:tr.markdown,exact:true}).fill('Native personalization local rule');
+  await page.getByRole('button',{name:tr.save,exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('textarea')?.disabled===false);
+  assert.equal(store.instructions('global').content,'Native personalization local rule');
   await page.evaluate(() => window.showAppearance());
   await page.getByRole('switch').first().waitFor();
   assert(await page.getByRole('switch').first().isEnabled());

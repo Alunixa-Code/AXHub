@@ -291,9 +291,17 @@ pub fn sanitize(home: &Path, value: &mut Value, identity: &SharedIdentity) -> Re
         }
         Some("compacted") => {
             if let Some(history) = value["payload"]["replacement_history"].as_array_mut() {
-                *history = crate::portable_history::for_shared_history(home, history)?;
-                for item in history {
+                let portable = crate::portable_history::for_shared_history(home, history)?;
+                let expanded = portable != *history;
+                *history = portable;
+                for item in history.iter_mut() {
                     sanitize_native_reasoning(item);
+                }
+                // Parallel envelope metadata describes the original encrypted
+                // window, not the expanded portable transcript. Omit it so the
+                // official reader creates fresh envelopes with matching length.
+                if expanded {
+                    value["payload"].as_object_mut().unwrap().remove("replacement_history_metadata");
                 }
             }
         }
@@ -509,9 +517,10 @@ mod tests {
         let output = vec![json!({"type":"compaction","encrypted_content":"local-opaque-window"})];
         crate::portable_history::save(home.path(), &route, &input, &output)?;
         let mut compacted =
-            json!({"type":"compacted","payload":{"message":"","replacement_history":output}});
+            json!({"type":"compacted","payload":{"message":"","replacement_history":output,"replacement_history_metadata":[{},{}]}});
         sanitize(home.path(), &mut compacted, &official_defaults(home.path()))?;
         assert_eq!(compacted["payload"]["replacement_history"], json!(input));
+        assert!(compacted["payload"].get("replacement_history_metadata").is_none());
         let mut imported = json!({"type":"compacted","payload":{"replacement_history":[{"type":"compaction","encrypted_content":"official-import"}]}});
         let before = imported.clone();
         sanitize(home.path(), &mut imported, &official_defaults(home.path()))?;

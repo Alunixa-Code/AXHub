@@ -813,6 +813,10 @@ fn sync_execute(name: &str, args: &Value, cwd: &Path) -> Result<Value> {
 }
 
 pub async fn execute(name: &str, args: &Value, cwd: &Path) -> Result<Value> {
+    let name = match name {
+        "view_file" => "Read", "write_to_file" => "Write", "replace_file_content" => "Edit",
+        "list_directory" => "LS", "grep_search" => "Grep", "run_command" => "Bash", other => other,
+    };
     if name == "imagegen" {
         return imagegen_execute(args, cwd, config::image_generation().await?).await;
     }

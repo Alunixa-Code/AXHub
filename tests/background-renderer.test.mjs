@@ -84,6 +84,7 @@ main{grid-column:2;grid-row:2;display:flex;flex-direction:column;background:var(
 import {ggn as react,pnn as initReact,$fn as client} from ${JSON.stringify(shared)};
 import {BackgroundSettings} from '/assets/axhub-appearance.js';
 import {mountBackground} from '/assets/axhub-background.js';
+import {mountStartupAnimation} from '/assets/startup-animation.js';
 import {Button} from '/assets/axhub-native-ui.js';
 import {Zzn as SubmitButton,Qzn as initSubmitButton} from ${JSON.stringify(initial)};
 const callbacks=new Set();window.fixtureMedia='image';window.savedBackgrounds=[];
@@ -105,7 +106,7 @@ client().createRoot(document.getElementById('submit-controls')).render(React.cre
  React.createElement(SubmitButton,{ariaLabel:'Send disabled',disabled:true,Icon:icon})));
 client().createRoot(document.getElementById('edit-submit')).render(React.createElement(Button,{type:'submit',color:'primary',size:'toolbar'},'Send edit'));
 window.settingsRoot=client().createRoot(document.getElementById('settings'));
-window.settingsRoot.render(React.createElement(BackgroundSettings));`;
+window.settingsRoot.render(React.createElement(BackgroundSettings));window.mountStartup=mountStartupAnimation;window.mountBackground=mountBackground;`;
   const saves = [];
   server = http.createServer(async (request, response) => {
     try {
@@ -155,16 +156,35 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));`;
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (/Content Security Policy|Not allowed to load local resource/i.test(message.text())) errors.push(message.text()); });
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'Choose media', exact: true }).waitFor({ timeout: 5000 }).catch(error => {
+  await page.getByRole('button', { name: 'Choose media', exact: true }).first().waitFor({ timeout: 5000 }).catch(error => {
     throw new Error(`${error.message}\n${errors.join('\n')}\n${page.url()}`);
   });
   const surfaces = () => page.evaluate(() => Object.fromEntries(
     ['html', 'body', '#root', '[data-region=titlebar]', '[data-region=sidebar]', '[data-region=chat]', '[data-region=composer]', '[data-region=diff]', '[data-region=settings]']
       .map(selector => { const style = getComputedStyle(document.querySelector(selector)); return [selector, { background: style.backgroundColor, image: style.backgroundImage }]; })));
   const original = await surfaces();
+  await page.evaluate(() => { window.disposeBackground(); window.disposeBackground=window.mountBackground(); });
   assert.equal(await page.locator('#axhub-background-layer').isVisible(), false);
-  await page.getByRole('button', { name: 'Choose media', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose media', exact: true }).first().click();
+  await page.getByRole('dialog', { name: 'Crop & zoom' }).waitFor();
+  const framingDialog = page.getByRole('dialog', { name: 'Crop & zoom' });
+  await framingDialog.getByRole('slider', { name:'Zoom',exact:true }).fill('200');
+  const previewRect = await framingDialog.locator('.axhub-framing-preview').boundingBox();
+  await page.mouse.move(previewRect.x+previewRect.width/2,previewRect.y+previewRect.height/2);
+  await page.mouse.down(); await page.mouse.move(previewRect.x+previewRect.width/2+80,previewRect.y+previewRect.height/2+35); await page.mouse.up();
+  await page.getByRole('dialog', { name: 'Crop & zoom' }).getByRole('button', { name: 'Save changes' }).click();
+  await page.waitForFunction(() => window.savedBackgrounds.at(-1)?.scale === 2);
+  assert.equal(store.data.background.scale,2);
+  assert(store.data.background.offsetX > 0);
+  await page.getByRole('button', {name:'Crop & zoom',exact:true}).first().click();
+  await framingDialog.getByRole('button',{name:'Center & reset'}).click();
+  await framingDialog.getByRole('button',{name:'Save changes'}).click();
   await page.waitForFunction(() => document.querySelector('#axhub-background-layer img')?.naturalWidth > 0);
+  // Cold-mount the persisted media, then simulate host class/layer replacement.
+  await page.evaluate(() => { window.disposeBackground(); window.disposeBackground=window.mountBackground(); });
+  await page.waitForFunction(() => document.querySelector('#axhub-background-layer img')?.naturalWidth > 0);
+  await page.evaluate(() => { document.documentElement.classList.remove('axhub-custom-background'); document.querySelector('#axhub-background-layer').remove(); });
+  await page.waitForFunction(() => document.documentElement.classList.contains('axhub-custom-background') && document.querySelector('#axhub-background-layer')?.isConnected);
   assert(!await page.locator('#axhub-background-layer img').getAttribute('src').then(value => value.startsWith('file:')));
   const layer = await page.locator('#axhub-background-layer').evaluate(element => {
     const rect = element.getBoundingClientRect(), style = getComputedStyle(element);
@@ -214,7 +234,8 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));`;
   });
   await page.waitForFunction(() => window.savedBackgrounds.at(-1)?.blur === 12 && window.savedBackgrounds.at(-1)?.background_opacity === 70);
   await page.evaluate(() => { window.fixtureMedia = 'video'; });
-  await page.getByRole('button', { name: 'Choose media', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose media', exact: true }).first().click();
+  await page.getByRole('dialog', { name: 'Crop & zoom' }).getByRole('button', { name: 'Save changes' }).click();
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.waitForFunction(() => { const video = document.querySelector('#axhub-background-layer video'); return video?.readyState >= 2 && video.currentTime > 0; });
   const videoAttributes = await page.locator('#axhub-background-layer video').evaluate(video => ({ loop: video.loop, muted: video.muted, playsInline: video.playsInline }));
@@ -227,7 +248,7 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));`;
   const videoScreenshot = await page.screenshot({ path: path.join(screenshots, 'native-video.png') });
   const videoPixels = await sampleScreenshot(videoScreenshot);
   assert(videoPixels.every(([r, g, b]) => b > r * 1.5 && b > g * 1.4), `Decoded video must be visible through every region: ${JSON.stringify(videoPixels)}`);
-  await page.getByRole('button', { name: /Clear|Restore default/ }).click();
+  await page.getByRole('button', { name: /Clear|Restore default/ }).first().click();
   await page.waitForFunction(() => !document.documentElement.classList.contains('axhub-custom-background'));
   assert.deepEqual(await surfaces(), original);
   assert.equal(await page.locator('#axhub-background-layer').isVisible(), false);
@@ -236,7 +257,8 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));`;
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   const originalLight = await surfaces();
   await page.evaluate(() => { window.fixtureMedia = 'image'; });
-  await page.getByRole('button', { name: 'Choose media', exact: true }).click();
+  await page.getByRole('button', { name: 'Choose media', exact: true }).first().click();
+  await page.getByRole('dialog', { name: 'Crop & zoom' }).getByRole('button', { name: 'Save changes' }).click();
   await page.waitForFunction(() => document.querySelector('#axhub-background-layer img')?.naturalWidth > 0);
   const enabled = page.getByRole('switch').first();
   await enabled.click();
@@ -274,7 +296,8 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));`;
   for (const theme of ['dark', 'light']) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
     const beforePanels = await inspectIndependent(), beforeButtons = await inspectButtons();
-    await page.getByRole('button', { name: 'Choose media', exact: true }).click();
+    await page.getByRole('button', { name: 'Choose media', exact: true }).first().click();
+    await page.getByRole('dialog', { name: 'Crop & zoom' }).getByRole('button', { name: 'Save changes' }).click();
     await page.waitForFunction(() => document.querySelector('#axhub-background-layer img')?.naturalWidth > 0);
     const panelSlider = page.locator('input[type=range]').nth(3);
     await panelSlider.evaluate(input => {
@@ -348,6 +371,16 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));`;
     assert.deepEqual(await inspectButtons(), beforeButtons, `${theme}: submit styles must restore exactly`);
     assert.equal(await page.evaluate(() => /--axhub-(?:background|surface)-/.test(document.documentElement.style.cssText)), false);
   }
+  // Startup uses the same scoped Range media; skip must immediately pause and remove it.
+  store.saveStartupAnimation({enabled:true,source_path:videoFile,muted:true});
+  await page.evaluate(() => { window.disposeStartup=window.mountStartup(); });
+  await page.locator('.axhub-startup-animation video').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.axhub-startup-animation').waitFor({state:'detached'});
+  store.saveStartupAnimation({enabled:true,source_path:path.join(directory,'missing.mp4')});
+  await page.evaluate(async () => { window.disposeStartup(); window.disposeStartup=window.mountStartup(); await new Promise(resolve=>setTimeout(resolve,100)); });
+  assert.equal(await page.locator('.axhub-startup-animation').count(),0);
+  await page.evaluate(() => window.disposeStartup());
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(screenshots, 'verification.json'), JSON.stringify({
     archive, boundary: 'Original native controls and CSS in a headless browser shell fixture; production loopback media/store and source renderer modules; no Electron launch.',

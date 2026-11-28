@@ -18,7 +18,7 @@ export function mountComposerRoute() {
     if (!state || disposed) return;
     const selected = state.sessions?.[thread()];
     kernel.replaceChildren();
-    for (const [id, title] of [['', tr('modelDefault')], ['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH']]) {
+    for (const [id, title] of [['', tr('modelDefault')], ['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['agy', 'AGY (Antigravity)']]) {
       const option = document.createElement('option'); option.value = id; option.textContent = title; kernel.appendChild(option);
     }
     kernel.value = selected?.kernel ?? (!thread() ? state.default_kernel : '') ?? '';

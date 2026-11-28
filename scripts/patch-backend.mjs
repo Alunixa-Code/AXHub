@@ -40,6 +40,36 @@ function copyChanged(source, destination) {
   }
 }
 copyChanged(path.join(root,'backend/native'),path.join(base,'axhub-native'));
+patch('core/src/guardian/reviewer_config.rs', s => once(s,
+  '    let turn = context.turn();\n    // Check before resolving:',
+  `    let turn = context.turn();
+    if std::env::var_os("AXHUB_MODE").is_some() {
+        return (codex_guardian_reviewer::ReviewModel {
+            model: context.model_info.slug.clone(), reasoning_effort: context.reasoning_effort.clone(),
+            default_review_model_id: context.model_info.slug.clone(), catalog_contains_auto_review: true,
+            model_overridden: false, model_override: None,
+        }, Arc::clone(&context.model_info));
+    }
+    // Check before resolving:`));
+patch('core/src/guardian/review_session_setup.rs', s => once(s,
+  '        let session = Arc::clone(&thread.session);',
+  `        let session = Arc::clone(&thread.session);
+        if std::env::var_os("AXHUB_MODE").is_some() {
+            axhub_native::config::inherit_runtime_route(
+                &self.parent.thread_id().to_string(), &session.thread_id.to_string(),
+            );
+        }`));
+patch('core/src/guardian/review_session.rs', s => once(s,
+  'fn had_prior_review_context(prompt_mode: &GuardianPromptMode) -> bool {',
+  `impl Drop for GuardianReviewSession {
+    fn drop(&mut self) {
+        if std::env::var_os("AXHUB_MODE").is_some() {
+            axhub_native::config::forget_runtime_route(&self.session.thread_id.to_string());
+        }
+    }
+}
+
+fn had_prior_review_context(prompt_mode: &GuardianPromptMode) -> bool {`));
 patchSharedHistory({patch,once,writeChanged,root,base,fs,path});
 patch('Cargo.toml',s=>{
   s=once(s,'[workspace]','[workspace]\nexclude = ["axhub-native"]');

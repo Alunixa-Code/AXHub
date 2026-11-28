@@ -762,3 +762,30 @@ const historyRepairLabels = {
 };
 for (const [locale, labels] of Object.entries(historyRepairLabels))
   historyRepairKeys.forEach((key, index) => { dictionaries[locale][key] = labels[index]; });
+
+const integrationKeys = ['agy','builtins','framingTitle','framingHint','framingCover','framingContain','framingZoom','framingReset','mediaMuted','startupTitle','startupHint','startupEnabled','nodeOffline','providerNode','measureNodes','providerUserId','providerAccessToken','loadAccount','accountBalance','apiToken','providerGroup','tokenQuota','tokenUnlimited','tokenEnabled','createToken','saveToken','syncBuiltin','syncedModels'];
+const integrationLabels = {
+  en: ['AGY (Antigravity)','Built-in providers','Crop & zoom','Drag to reposition; scroll to zoom. The original file is unchanged.','Cover','Contain','Zoom','Center & reset','Mute video','Startup animation','Click or press Escape to skip. Unavailable videos are skipped automatically.','Enable startup animation','Unavailable','Connection node','Measure again','User ID','System access token','Load account','Balance','API token','Group','Token quota','Unlimited quota','Token enabled','Create token','Save token','Configure AXHub','Configured {count} models'],
+  'zh-CN': ['AGY（Antigravity）','内置供应商','裁剪与缩放','拖动定位，滚轮缩放；不会修改原文件。','填充裁切','完整适应','缩放','居中并重置','视频静音','启动动画','点击或按 Esc 跳过；视频不可用时自动进入主界面。','启用启动动画','不可用','连接节点','重新测速','用户 ID','系统访问令牌','读取账号','余额','API 密钥','分组','令牌额度','不限额度','启用令牌','创建令牌','保存令牌','一键配置到 AXHub','已配置 {count} 个模型'],
+  'zh-TW': ['AGY（Antigravity）','內建供應商','裁切與縮放','拖曳定位，滾輪縮放；不會修改原始檔。','填滿裁切','完整適應','縮放','置中並重設','影片靜音','啟動動畫','點擊或按 Esc 跳過；影片無法使用時自動進入主畫面。','啟用啟動動畫','無法使用','連線節點','重新測速','使用者 ID','系統存取權杖','讀取帳號','餘額','API 金鑰','群組','權杖額度','不限額度','啟用權杖','建立權杖','儲存權杖','自動設定 AXHub','已設定 {count} 個模型'],
+  ja: ['AGY (Antigravity)','組み込みプロバイダー','切り抜きとズーム','ドラッグで移動、ホイールで拡大。元のファイルは変更しません。','塗りつぶし','全体を表示','ズーム','中央にリセット','動画をミュート','起動アニメーション','クリックまたは Esc でスキップ。再生できない動画は自動でスキップします。','起動アニメーションを有効化','利用不可','接続ノード','再測定','ユーザー ID','システムアクセストークン','アカウントを取得','残高','API トークン','グループ','トークン割当量','割当量無制限','トークンを有効化','トークンを作成','トークンを保存','AXHub を設定','{count} モデルを設定しました'],
+  ko: ['AGY (Antigravity)','기본 제공 공급자','자르기 및 확대','드래그하여 이동하고 휠로 확대합니다. 원본 파일은 유지됩니다.','채우기','전체 맞춤','확대','중앙으로 초기화','동영상 음소거','시작 애니메이션','클릭하거나 Esc로 건너뜁니다. 재생 불가 영상은 자동으로 건너뜁니다.','시작 애니메이션 사용','사용 불가','연결 노드','다시 측정','사용자 ID','시스템 액세스 토큰','계정 조회','잔액','API 토큰','그룹','토큰 할당량','무제한 할당량','토큰 사용','토큰 생성','토큰 저장','AXHub 설정','모델 {count}개 설정됨'],
+  es: ['AGY (Antigravity)','Proveedores integrados','Recortar y ampliar','Arrastra para mover; usa la rueda para ampliar. El archivo original no cambia.','Cubrir','Ajustar','Zoom','Centrar y restablecer','Silenciar vídeo','Animación de inicio','Haz clic o pulsa Esc para omitir. Los vídeos no disponibles se omiten.','Activar animación de inicio','No disponible','Nodo de conexión','Medir de nuevo','ID de usuario','Token de acceso del sistema','Cargar cuenta','Saldo','Token API','Grupo','Cuota del token','Cuota ilimitada','Token activo','Crear token','Guardar token','Configurar AXHub','{count} modelos configurados'],
+  fr: ['AGY (Antigravity)','Fournisseurs intégrés','Recadrer et zoomer','Glissez pour déplacer, molette pour zoomer. Le fichier original est préservé.','Remplir','Ajuster','Zoom','Centrer et réinitialiser','Couper le son','Animation au démarrage','Cliquez ou appuyez sur Échap pour passer. Les vidéos indisponibles sont ignorées.','Activer l’animation','Indisponible','Nœud de connexion','Mesurer à nouveau','ID utilisateur','Jeton d’accès système','Charger le compte','Solde','Jeton API','Groupe','Quota du jeton','Quota illimité','Jeton activé','Créer un jeton','Enregistrer le jeton','Configurer AXHub','{count} modèles configurés'],
+  de: ['AGY (Antigravity)','Integrierte Anbieter','Zuschneiden und zoomen','Ziehen zum Verschieben, Mausrad zum Zoomen. Die Originaldatei bleibt erhalten.','Ausfüllen','Einpassen','Zoom','Zentrieren und zurücksetzen','Video stummschalten','Startanimation','Klicken oder Esc zum Überspringen. Nicht verfügbare Videos werden übersprungen.','Startanimation aktivieren','Nicht verfügbar','Verbindungsknoten','Erneut messen','Benutzer-ID','Systemzugriffstoken','Konto laden','Guthaben','API-Token','Gruppe','Token-Kontingent','Unbegrenztes Kontingent','Token aktiviert','Token erstellen','Token speichern','AXHub konfigurieren','{count} Modelle konfiguriert'],
+};
+for (const [locale, labels] of Object.entries(integrationLabels)) {
+  if (labels.length !== integrationKeys.length) throw new Error(`Incomplete integration locale: ${locale}`);
+  integrationKeys.forEach((key, index) => { dictionaries[locale][key] = labels[index]; });
+}
+for (const [locale, label] of Object.entries({ en: 'Preview', 'zh-CN': '预览', 'zh-TW': '預覽', ja: 'プレビュー', ko: '미리 보기', es: 'Vista previa', fr: 'Aperçu', de: 'Vorschau' })) dictionaries[locale].mediaPreview = label;
+for (const [locale, label] of Object.entries({
+  en: 'Request failed. Check the connection, user ID, access token and its permissions, then retry.',
+  'zh-CN': '请求失败，请检查连接、用户 ID、访问令牌及其权限后重试。',
+  'zh-TW': '請求失敗，請檢查連線、使用者 ID、存取權杖及權限後重試。',
+  ja: '接続、ユーザー ID、アクセストークンと権限を確認して再試行してください。',
+  ko: '연결, 사용자 ID, 액세스 토큰과 권한을 확인한 후 다시 시도하세요.',
+  es: 'Comprueba la conexión, el ID de usuario, el token y sus permisos e inténtalo de nuevo.',
+  fr: 'Vérifiez la connexion, l’ID utilisateur, le jeton et ses autorisations, puis réessayez.',
+  de: 'Verbindung, Benutzer-ID, Zugriffstoken und Berechtigungen prüfen und erneut versuchen.',
+})) dictionaries[locale].builtinRequestFailed = label;

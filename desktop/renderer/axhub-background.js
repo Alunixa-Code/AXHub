@@ -1,4 +1,5 @@
 import { BACKGROUND_PREVIEW_EVENT } from './background-state.js';
+import { applyFraming } from './media-framing.js';
 
 const LAYER_ID = 'axhub-background-layer';
 const BACKGROUND_PROPERTIES = [
@@ -32,6 +33,14 @@ export function mountBackground() {
   let currentImage = null;
   let focused = document.hasFocus();
   let revision = 0, previewPending = false, disposed = false;
+  let lastState, retryTimer, stateTimer, stateRetries = 0, retryCount = 0;
+  const reframe = () => { if (currentVideo || currentImage) applyFraming(currentVideo || currentImage, media, lastState?.background); };
+  const retry = () => {
+    if (disposed || document.hidden || retryCount++ >= 3) return;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { if (disposed) return; if (currentImage) currentImage.src = lastState.background.media_url;
+      if (currentVideo) { currentVideo.load(); if (!document.hidden && focused) currentVideo.play().catch(() => {}); } }, 200 * retryCount);
+  };
   const clearMedia = () => {
     if (currentVideo) {
       currentVideo.pause();
@@ -43,6 +52,8 @@ export function mountBackground() {
     currentImage = null;
   };
   const apply = state => {
+    lastState = state;
+    if (!layer.isConnected) document.body.prepend(layer);
     const background = state?.background ?? {};
     const active = Boolean(background.enabled && background.media_url);
     document.documentElement.classList.toggle('axhub-custom-background', active);
@@ -79,15 +90,19 @@ export function mountBackground() {
         video.src = background.media_url;
         video.autoplay = true;
         video.loop = true;
-        video.muted = true;
+        video.muted = background.muted !== false;
         video.playsInline = true;
         video.setAttribute('aria-hidden', 'true');
         media.replaceChildren(video);
         currentVideo = video;
+        retryCount = 0;
+        video.addEventListener('loadedmetadata', reframe);
+        video.addEventListener('error', retry);
       }
       currentImage = null;
+      currentVideo.muted = background.muted !== false;
       if (document.hidden || !focused) currentVideo.pause();
-      else currentVideo.play().catch(() => {});
+      else currentVideo.play().catch(retry);
     } else {
       if (!(currentImage instanceof HTMLImageElement) || currentImage.src !== background.media_url) {
         clearMedia();
@@ -98,14 +113,19 @@ export function mountBackground() {
         image.setAttribute('aria-hidden', 'true');
         media.replaceChildren(image);
         currentImage = image;
+        retryCount = 0;
+        image.addEventListener('load', reframe);
+        image.addEventListener('error', retry);
       }
     }
+    reframe();
   };
   const refresh = () => {
     const requestedRevision = revision;
     return window.axhubBridge.invoke('state').then(state => {
+      stateRetries = 0;
       if (!disposed && !previewPending && requestedRevision === revision) apply(state);
-    }).catch(() => {});
+    }).catch(() => { if (!disposed && stateRetries++ < 4) { clearTimeout(stateTimer); stateTimer = setTimeout(refresh, 200 * stateRetries); } });
   };
   const onPreview = event => {
     revision++;
@@ -114,6 +134,7 @@ export function mountBackground() {
   };
   const unsubscribe = window.axhubBridge.subscribe(() => refresh());
   const onVisibility = () => {
+    if (!document.hidden && !previewPending) void refresh();
     if (currentVideo) {
       if (document.hidden || !focused) currentVideo.pause();
       else currentVideo.play().catch(() => {});
@@ -125,9 +146,22 @@ export function mountBackground() {
   window.addEventListener('focus', onFocus);
   window.addEventListener('blur', onBlur);
   window.addEventListener(BACKGROUND_PREVIEW_EVENT, onPreview);
+  const guard = new MutationObserver(() => {
+    const active = Boolean(lastState?.background?.enabled && lastState?.background?.media_url);
+    if (!layer.isConnected) document.body.prepend(layer);
+    if (document.documentElement.classList.contains('axhub-custom-background') !== active)
+      document.documentElement.classList.toggle('axhub-custom-background', active);
+  });
+  guard.observe(document.documentElement, { attributes: true, attributeFilter: ['class'], childList: true });
+  guard.observe(document.body, { childList: true });
+  const resize = new ResizeObserver(reframe);
+  resize.observe(media);
+  document.addEventListener('DOMContentLoaded', refresh);
   refresh();
   return () => {
     disposed = true;
+    clearTimeout(retryTimer); clearTimeout(stateTimer); guard.disconnect(); resize.disconnect();
+    document.removeEventListener('DOMContentLoaded', refresh);
     unsubscribe();
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('focus', onFocus);

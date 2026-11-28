@@ -51,6 +51,7 @@ pub(crate) async fn try_compact(
         input,
         tools: Vec::new(),
         service_tier: None,
+        output_schema: None,
     };
     let response = match axhub_native::compaction::compact(&request).await {
         Ok(response) => response,

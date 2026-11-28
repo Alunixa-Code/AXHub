@@ -176,7 +176,7 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
     ['anthropic_messages', 'claude-sonnet-4-6'], ['gemini_native', 'gemini-3-pro']];
   for (const [protocol, model] of cases) {
     store.saveProvider({ id: protocol, name: protocol, protocol, base_url: base });
-    for (const kernel of ['codex', 'claude', 'dsh'])
+    for (const kernel of ['codex', 'claude', 'dsh', 'agy'])
       store.saveModel({ id: `${protocol}-${kernel}`, name: model, model, provider_id: protocol, kernel });
   }
   const axhubConfig = fs.readFileSync(store.file, 'utf8');
@@ -208,7 +208,7 @@ test('shared JSONL and SQLite retain official identity across all kernels, migra
   await rpc.call('thread/resume', { threadId: original.id, cwd: workspace, model: 'responses-codex' });
   const expected = [[original.id, 'original']];
   const matrix = [];
-  for (const [protocol, model] of cases) for (const kernel of ['codex', 'claude', 'dsh']) {
+  for (const [protocol, model] of cases) for (const kernel of ['codex', 'claude', 'dsh', 'agy']) {
     store.select({ thread_id: original.id, model_id: `${protocol}-${kernel}`, kernel });
     await turn(original.id, `Continue with ${protocol}/${kernel}.`, `${protocol}-${kernel}`, { effort: 'ultra', serviceTier: 'ultrafast' });
     assert.equal(captured.at(-1).model, model);

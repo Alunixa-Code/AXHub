@@ -16,6 +16,7 @@ pub struct NativeRequest {
     pub input: Vec<Value>,
     pub tools: Vec<Value>,
     pub service_tier: Option<String>,
+    pub output_schema: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -90,6 +91,18 @@ fn tool_names(tools: &[Value]) -> (Vec<Value>, BTreeMap<String, ToolName>) {
         }
     }
     (flat, names)
+}
+
+fn gemini_schema(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(map.iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "additionalProperties" | "$schema" | "$id" | "strict" | "default"))
+            .map(|(key, value)| (key.clone(), if matches!(key.as_str(), "properties" | "$defs" | "definitions") {
+                value.as_object().map(|properties| Value::Object(properties.iter().map(|(name, schema)| (name.clone(), gemini_schema(schema))).collect())).unwrap_or_else(|| value.clone())
+            } else { gemini_schema(value) })).collect()),
+        Value::Array(values) => Value::Array(values.iter().map(gemini_schema).collect()),
+        _ => value.clone(),
+    }
 }
 
 fn text_content(content: &Value) -> String {
@@ -600,7 +613,7 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
             if !route.api_key.is_empty() {
                 headers.insert("x-goog-api-key".into(), route.api_key.clone());
             }
-            let tools=tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"parameters":t["parameters"]})).collect::<Vec<_>>();
+            let tools=tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"parameters":gemini_schema(&t["parameters"])})).collect::<Vec<_>>();
             let mut body = json!({"systemInstruction":{"parts":[{"text":system_instructions(request)}]},"contents":gemini_contents(request)?,"generationConfig":{"maxOutputTokens":max}});
             if !tools.is_empty() {
                 body["tools"] = json!([{"functionDeclarations":tools}]);
@@ -640,6 +653,14 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
             (url.to_string(), body)
         }
     };
+    if let Some(schema) = &request.output_schema {
+        match route.provider.protocol {
+            NativeProtocol::Responses => body["text"] = json!({"format":{"type":"json_schema","name":"axhub_result","schema":schema,"strict":false}}),
+            NativeProtocol::ChatCompletions => body["response_format"] = json!({"type":"json_schema","json_schema":{"name":"axhub_result","schema":schema,"strict":false}}),
+            NativeProtocol::AnthropicMessages => body["output_config"]["format"] = json!({"type":"json_schema","schema":schema}),
+            NativeProtocol::GeminiNative => { body["generationConfig"]["responseMimeType"] = json!("application/json"); body["generationConfig"]["responseJsonSchema"] = schema.clone(); }
+        }
+    }
     match request.service_tier.as_deref() {
         Some(tier @ ("priority" | "fast" | "ultrafast" | "flex"))
             if matches!(
@@ -1402,6 +1423,7 @@ mod tests {
             ],
             tools: crate::kernels::schemas(Kernel::Claude),
             service_tier: None,
+            output_schema: None,
         }
     }
     #[test]
@@ -1430,6 +1452,26 @@ mod tests {
                 NativeProtocol::GeminiNative => {
                     assert!(prepared.url.contains(":streamGenerateContent?alt=sse"))
                 }
+            }
+        }
+    }
+    #[test]
+    fn guardian_structured_assessment_is_preserved_in_all_protocols() {
+        let schema = json!({"type":"object","properties":{"decision":{"type":"string","enum":["allow","deny"]}},"required":["decision"],"additionalProperties":false});
+        for protocol in [NativeProtocol::Responses,NativeProtocol::ChatCompletions,NativeProtocol::AnthropicMessages,NativeProtocol::GeminiNative] {
+            let mut req = request(protocol); req.output_schema = Some(schema.clone());
+            req.route.model.kernel = Kernel::Agy; req.tools = crate::kernels::schemas(Kernel::Agy);
+            let prepared = prepare(&req).unwrap();
+            let result = match protocol {
+                NativeProtocol::Responses => &prepared.body["text"]["format"]["schema"],
+                NativeProtocol::ChatCompletions => &prepared.body["response_format"]["json_schema"]["schema"],
+                NativeProtocol::AnthropicMessages => &prepared.body["output_config"]["format"]["schema"],
+                NativeProtocol::GeminiNative => &prepared.body["generationConfig"]["responseJsonSchema"],
+            };
+            assert_eq!(result, &schema);
+            if protocol == NativeProtocol::GeminiNative {
+                assert!(!prepared.body["tools"].to_string().contains("additionalProperties"));
+                assert!(prepared.body["tools"].to_string().contains("view_file"));
             }
         }
     }

@@ -20,16 +20,20 @@ pub(crate) async fn stream(
     // The native composer owns this setting, including clearing a legacy override.
     route.model.reasoning_effort = effort.map(|value| value.to_string());
     let cwd = axhub_native::config::workspace(thread_id);
-    let instructions = axhub_native::kernels::prompt(&route, &prompt.base_instructions.text, &cwd);
+    // Guardian supplies its own policy and structured assessment instructions.
+    // Never replace those with a model's conversational harness.
+    let structured = prompt.output_schema.is_some();
+    let instructions = if structured { prompt.base_instructions.text.clone() }
+        else { axhub_native::kernels::prompt(&route, &prompt.base_instructions.text, &cwd) };
     let mut tools = codex_tools::create_tools_json_for_responses_api(&prompt.tools)?;
-    if !matches!(route.model.kernel, axhub_native::Kernel::Codex | axhub_native::Kernel::Custom) {
+    if !structured && !matches!(route.model.kernel, axhub_native::Kernel::Codex | axhub_native::Kernel::Custom) {
         let native = axhub_native::kernels::schemas(route.model.kernel);
         // Preserve user-installed MCP tools while changing only the built-in harness.
         tools.retain(|tool| tool["name"].as_str().is_some_and(|n| n.starts_with("mcp")));
         tools.extend(native);
     }
     let input = prompt.input.iter().map(serde_json::to_value).collect::<std::result::Result<Vec<_>,_>>()?;
-    let request = NativeRequest {route,instructions,input,tools,service_tier};
+    let request = NativeRequest {route,instructions,input,tools,service_tier,output_schema:prompt.output_schema.clone()};
     let (tx_native,mut rx_native) = mpsc::channel(64);
     let (tx,rx_event) = mpsc::channel(64);
     let consumer_dropped = CancellationToken::new();

@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { HubStore } = require('./store.cjs');
+const { BuiltinProviders } = require('./builtin-providers.cjs');
 const { repairSharedHistory } = require('./shared-history.cjs');
 const { startControl } = require('./control.cjs');
 const { EmbeddedGateway } = require('./services.cjs');
@@ -33,6 +34,7 @@ if (process.platform === 'win32' && !app.requestSingleInstanceLock({ product: 'A
 for (const name of ['enable-gpu-rasterization', 'enable-zero-copy', 'ignore-gpu-blocklist']) app.commandLine.appendSwitch(name);
 app.commandLine.appendSwitch('disable-breakpad');
 app.commandLine.appendSwitch('disable-component-update');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 process.env.AXHUB_MODE = '1';
 process.env.CODEX_HOME = home;
 process.env.AXHUB_CONFIG = path.join(home, 'axhub.config.toml');
@@ -43,7 +45,7 @@ process.env.OTEL_SDK_DISABLED = 'true';
 process.env.DO_NOT_TRACK = '1';
 // All environment changes above are confined to AXHub and its own descendants.
 
-let store, control, gateway, updater, windowsIntegration, historyRepair, historyRepairJob, quitting = false;
+let store, control, gateway, updater, builtins, windowsIntegration, historyRepair, historyRepairJob, quitting = false;
 function repairHistory() {
   if (historyRepairJob) return historyRepairJob;
   historyRepairJob = repairSharedHistory(process.env.CODEX_CLI_PATH, home)
@@ -81,7 +83,7 @@ const notify = () => {
     if (!window.isDestroyed()) window.webContents.send('axhub:changed');
   }
 };
-const state = () => ({ ...store.state(), history_repair: historyRepair, available_models: availableModels, gateway: gateway.state(), gpu: app.getGPUFeatureStatus(), version: productVersion, backend: { path: process.env.CODEX_CLI_PATH, pids: [...backends].map(child => child.pid).filter(Boolean) }, kernels:['codex','claude','dsh','custom'] });
+const state = () => ({ ...store.state(), history_repair: historyRepair, available_models: availableModels, gateway: gateway.state(), gpu: app.getGPUFeatureStatus(), version: productVersion, backend: { path: process.env.CODEX_CLI_PATH, pids: [...backends].map(child => child.pid).filter(Boolean) }, kernels:['codex','claude','dsh','agy','custom'] });
 
 function authorized(event) {
   if (event.sender.isDestroyed() || !event.senderFrame || event.senderFrame.parent) return false;
@@ -96,6 +98,13 @@ function installIPC() {
       if (!request || typeof request !== 'object') throw new Error('Invalid request');
       let value;
       switch (request.action) {
+        case 'builtin-state': value = (builtins ??= new BuiltinProviders(store)).state(request.data.id); break;
+        case 'builtin-save': value = (builtins ??= new BuiltinProviders(store)).save(request.data.id, request.data); notify(); break;
+        case 'builtin-measure': value = await (builtins ??= new BuiltinProviders(store)).measure(request.data.id); notify(); break;
+        case 'builtin-account': value = await (builtins ??= new BuiltinProviders(store)).account(request.data.id); break;
+        case 'builtin-models': value = await (builtins ??= new BuiltinProviders(store)).models(request.data.id, request.data.group); break;
+        case 'builtin-token': value = await (builtins ??= new BuiltinProviders(store)).editToken(request.data.id, request.data.token); break;
+        case 'builtin-sync': value = await (builtins ??= new BuiltinProviders(store)).sync(request.data.id, request.data); notify(); break;
         case 'state': value = state(); break;
         case 'repair-shared-history': value = await repairHistory(); break;
         case 'about-info': value = { version: productVersion, repository: REPO_URL, discord: DISCORD_URL, qq: '1093394496', update: updater.state() }; break;
@@ -146,6 +155,7 @@ function installIPC() {
         case 'save-image-generation': store.saveImageGeneration(request.data); value = state(); notify(); break;
         case 'clear-image-generation': store.clearImageGeneration(); value = state(); notify(); break;
         case 'save-background': store.saveBackground(request.data); value = state(); notify(); break;
+        case 'save-startup-animation': store.saveStartupAnimation(request.data); value = state(); notify(); break;
         case 'select': store.select(request.data); value = state(); notify(); break;
         case 'register-draft': store.rememberDraft(request.data); value = null; break;
         case 'claim-draft': store.claimDraft(request.data); value = null; break;
@@ -200,6 +210,7 @@ function installIPC() {
             properties: ['openFile'],
             filters: request.data.kind === 'background'
               ? [{ name: 'Background media', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm', 'mov'] }]
+              : request.data.kind === 'startup' ? [{ name: 'Video', extensions: ['mp4', 'webm', 'mov'] }]
               : [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
           });
           value = result.canceled ? null : result.filePaths[0]; break;
@@ -251,6 +262,8 @@ async function start() {
   gateway = new EmbeddedGateway(store, bin, notify);
   updater = new GitHubUpdater({ version: productVersion, directory: path.join(app.getPath('downloads'), 'AXHub'), changed: notify });
   control = await startControl(store);
+  builtins = new BuiltinProviders(store);
+  if (store.data.builtin_providers?.['9527code']) void builtins.measure('9527code').then(notify).catch(() => {});
   globalThis[Symbol.for('org.axhub.desktop.media-headers')] = headers => mediaResponseHeaders(headers, control.url);
   app.whenReady().then(() => installMediaCsp(electron, control.url));
   app.whenReady().then(disableTelemetryTraffic);

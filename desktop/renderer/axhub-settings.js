@@ -3,11 +3,12 @@ import { localeFor, translator } from './i18n.js';
 import { normalizeBaseUrl, providerErrors, modelErrors, recommendRoute, protocolMismatch, modelId, compactTokenLimit } from './form-logic.js';
 import { bindAfterHours } from './after-hours.js';
 import { About } from './axhub-about.js';
+import { BuiltinProviderSettings } from './builtin-providers.js';
 
 const { useState, useEffect, useRef, useCallback } = React;
 const invoke = (action, data = {}) => window.axhubBridge.invoke(action, data);
-const categories = ['providers', 'models', 'imageGeneration', 'instructions', 'accounts', 'runtime', 'about'];
-const kernels = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['custom', 'Custom']];
+const categories = ['providers', 'builtins', 'models', 'imageGeneration', 'instructions', 'accounts', 'runtime', 'about'];
+const kernels = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['agy', 'AGY (Antigravity)'], ['custom', 'Custom']];
 const protocols = [['responses', 'OpenAI Responses'], ['chat_completions', 'Chat Completions'], ['anthropic_messages', 'Anthropic Messages'], ['gemini_native', 'Gemini Native']];
 const oauthProviders = [['codex', 'providerCodex'], ['claude', 'providerClaude'], ['antigravity', 'providerAntigravity'], ['kimi', 'providerKimi'], ['kimi-ai', 'providerKimiAi'], ['xai', 'providerXai'], ['devin', 'providerDevin'], ['meta', 'providerMeta']];
 const actions = (...children) => h('div', { className: 'flex flex-wrap items-center gap-2' }, ...children);
@@ -352,6 +353,7 @@ export function AxhubSettings() {
     h('div', { key: page, 'aria-busy': pending }, state == null ? note(tr('starting')) :
       page === 'providers' || page === 'models' ? h(Records, { kind: page, state, tr, run, navigate: setPage }) :
       page === 'imageGeneration' ? h(ImageGeneration, { state, tr, run }) :
+      page === 'builtins' ? h(BuiltinProviderSettings, { tr }) :
       page === 'about' ? h(About, { state, tr }) :
         page === 'instructions' ? h(Instructions, { tr, run }) : page === 'accounts' ? h(Accounts, { state, tr, run }) : h(Runtime, { state, tr, run })),
     h('div', { key: 'version', className: 'flex items-center gap-1 text-xs text-secondary' },

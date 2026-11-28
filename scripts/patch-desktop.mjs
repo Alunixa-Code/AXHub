@@ -14,6 +14,7 @@ import {
   patchEffortLocale,
   patchNativeDraftBindings,
   patchNativeFloatingLayers,
+  patchLocalConfiguration,
 } from './lib/desktop-integration-patches.mjs';
 const require=createRequire(import.meta.url);
 const acorn=require('acorn');
@@ -171,6 +172,7 @@ for (const [directory, prefix, id, transform] of [
   [assets, 'use-visible-settings-sections-', 'local-settings-capabilities', patchLocalSettings],
   [assets, 'settings-page-', 'native-settings-navigation', patchSettingsNavigation],
   [assets, 'appearance-settings-', 'native-appearance-background', patchAppearanceSettings],
+  [assets, 'configuration-panel-', 'native-local-configuration-fields', patchLocalConfiguration],
   [assets, 'app-primary-', 'native-effort-picker', patchEffortPicker],
   [assets, 'plugins-settings-5b', 'native-local-plugin-management', patchLocalPlugins],
   [assets, 'plugins-settings-row-', 'native-local-plugin-switch', patchLocalPluginSwitch],
@@ -221,7 +223,7 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
 }
 for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(assets,entry.name));
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
-for(const file of ['bootstrap.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','shared-history.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+for(const file of ['bootstrap.cjs','builtin-providers.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','shared-history.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
 fs.cpSync(path.join(root,'desktop/assets/sponsor'),path.join(assets,'axhub-sponsor'),{recursive:true});
 fs.cpSync(path.join(root,'desktop/assets'),path.join(unpacked,'desktop/assets'),{recursive:true});
 // Keep the application dependencies separate from upstream node_modules.

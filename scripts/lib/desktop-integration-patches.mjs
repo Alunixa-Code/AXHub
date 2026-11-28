@@ -53,10 +53,17 @@ export function patchNativeDraftBindings(source) {
 }
 
 export function patchSettingsRegistry(source) {
+  source = replace(source, 'P=e&&owe(N??void 0)!==!1&&(y===void 0||b)',
+    'P=e&&owe(N??void 0)!==!1&&(y===void 0||b)&&!(globalThis.axhubBridge&&r===`local`)');
+  source = replace(source, 'I=y?.guardian_approval===!0,L;',
+    'I=y?.guardian_approval===!0||Boolean(globalThis.axhubBridge&&r===`local`),L;');
+  source = replace(source, 'u=owe(n??void 0)??!0,d=a||r||o,f=l.filter',
+    'u=owe(n??void 0)??!0,d=a||r||o||Boolean(globalThis.axhubBridge),f=l.filter');
   source = replace(source, 'cMa=`general-settings.notifications.', 'cMa=`general-settings.axhub.notifications.');
   source = replace(source, 'fMa=[{slug:`general-settings`}', 'fMa=[{slug:`axhub`},{slug:`general-settings`}');
   source = replace(source, 'fBa={billing:gz(ECi),',
     'fBa={axhub:gz(async()=>(await import(`./axhub-settings.js`)).AxhubSettings),billing:gz(ECi),');
+  source = replace(source, 'personalization:gz(', 'personalization:globalThis.axhubBridge?gz(async()=>(await import(`./axhub-local-rules.js`)).LocalRules):gz(');
   source = replace(source, 'function M6(e,t=!1,n=!1){',
     'function M6(e,t=!1,n=!1){if(e===`axhub`)return{id:`settings.section.axhub`,defaultMessage:`AXHub`};');
   source = replace(source, 'case`general-settings`:{let e;return t[17]',
@@ -69,6 +76,14 @@ export function patchSettingsRegistry(source) {
     'modelLabel:xsi(i.displayName||(globalThis.axhubBridge?i.model:i.displayName),{stripGptPrefix:n})');
   source = replace(source, 'd=a&&!u&&c!=null&&c?.requirements?.featureRequirements?.fast_mode!==!1',
     'd=Boolean(globalThis.axhubBridge&&r===`local`)||a&&!u&&c!=null&&c?.requirements?.featureRequirements?.fast_mode!==!1');
+  return source;
+}
+
+export function patchLocalConfiguration(source) {
+  source = replace(source, 'let ae=S==null?null:`${S}/config.toml`,oe=ne==null?ae:Qe(ne.name)',
+    'let ae=S==null?null:`${S}/${globalThis.axhubBridge?`axhub.config.toml`:`config.toml`}`,oe=ne==null?ae:Qe(ne.name)');
+  source = replace(source, 'o=B(x),s=m(Cn),c=m(`2106641128`),u=m(`3693343337`),d;',
+    'o=B(x)||Boolean(globalThis.axhubBridge&&r===`local`),s=m(Cn)||Boolean(globalThis.axhubBridge&&r===`local`),c=m(`2106641128`)||Boolean(globalThis.axhubBridge&&r===`local`),u=m(`3693343337`)||Boolean(globalThis.axhubBridge&&r===`local`),d;');
   return source;
 }
 

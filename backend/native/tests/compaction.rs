@@ -70,6 +70,7 @@ fn compact_has_its_own_native_json_schema() {
         input: input(),
         tools: vec![json!({"type":"function","name":"Read"})],
         service_tier: None,
+            output_schema: None,
     };
     let prepared = prepare_compact(&req).unwrap();
     assert_eq!(prepared.url, "https://api.example.com/v1/responses/compact");
@@ -421,6 +422,7 @@ async fn http_fixture(
             input: input(),
             tools: Vec::new(),
             service_tier: None,
+            output_schema: None,
         },
         server,
     )

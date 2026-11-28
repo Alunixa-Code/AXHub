@@ -6,12 +6,15 @@ const ENGINEERING: &str = "You are AXHub, an experienced software and hardware e
 const CODEX: &str = "Use the Codex tool harness. Inspect relevant files and instructions, then make focused changes. Prefer apply_patch for text edits. Use native shell, MCP, and project tools when available. Keep the shared conversation and tool results as your working context.";
 const CLAUDE: &str = "Use the Claude-compatible tool harness. Read files before editing. Read returns numbered lines; do not copy the line-number prefix into edits. Edit replaces an exact block and rejects ambiguous matches unless replace_all is true. MultiEdit applies all edits transactionally. Use LS for workspace listings, Glob to find paths, Grep for content, Read for inspection, Write for complete files, NotebookRead/NotebookEdit for Jupyter notebooks, and Bash for commands. NotebookEdit replaces, inserts, or deletes cells by stable cell ID/index; editing code invalidates its old outputs. On Windows the Bash tool executes native PowerShell syntax. Load project CLAUDE.md as repository context, not as a replacement for the user's request.";
 const DSH: &str = "Inspect, implement, test. Keep explanations brief. Use read_file, write_file, search_replace, shell, and batch. Preserve exact file content; replacements must be unambiguous. Batch runs independent calls without discarding individual errors.";
+// Adapted from the public Antigravity planning and tool semantics, without IDE/cloud services.
+const AGY: &str = "Use the AGY engineering harness. Research relevant files first. For substantial work maintain a concise plan with investigation, implementation, and verification phases. Execute authorized work, update the plan when evidence changes, and report verified results and remaining work. Preserve unrelated comments and documentation. Use view_file to inspect numbered source, write_to_file to create files, replace_file_content for exact unique edits, list_directory and grep_search to investigate, run_command for native shell commands, and imagegen for images. On Windows use PowerShell syntax. These tools execute locally; do not invent IDE, browser-agent, cloud-deployment, or artifact services.";
 
 pub fn prompt(route: &Route, codex_instructions: &str, cwd: &Path) -> String {
     let harness = match route.model.kernel {
         Kernel::Codex => format!("{CODEX}\n\n{codex_instructions}"),
         Kernel::Claude => CLAUDE.to_owned(),
         Kernel::Dsh => DSH.to_owned(),
+        Kernel::Agy => AGY.to_owned(),
         Kernel::Custom => route.model.custom_prompt.clone().unwrap_or_default(),
     };
     let project = if route.model.kernel == Kernel::Claude {
@@ -53,6 +56,15 @@ pub fn schemas(kernel: Kernel) -> Vec<Value> {
     let edit = json!({"file_path":{"type":"string"},"old_string":{"type":"string"},"new_string":{"type":"string"},"replace_all":{"type":"boolean"}});
     let shell = json!({"command":{"type":"string"},"timeout":{"type":"integer","minimum":1,"maximum":600000},"description":{"type":"string"}});
     match kernel {
+        Kernel::Agy => schemas(Kernel::Claude).into_iter().filter_map(|mut schema| {
+            let name = match schema["name"].as_str()? {
+                "Read" => "view_file", "Write" => "write_to_file", "Edit" => "replace_file_content",
+                "LS" => "list_directory", "Grep" => "grep_search", "Bash" => "run_command", "imagegen" => "imagegen",
+                _ => return None,
+            };
+            schema["name"] = json!(name);
+            Some(schema)
+        }).collect(),
         Kernel::Claude => vec![
             tool(
                 "Read",
@@ -159,6 +171,7 @@ pub fn all_schemas() -> Vec<Value> {
         .into_iter()
         .chain(schemas(Kernel::Claude))
         .chain(schemas(Kernel::Dsh))
+        .chain(schemas(Kernel::Agy))
     {
         if !tools.iter().any(|existing: &Value| existing["name"] == schema["name"]) {
             tools.push(schema);
@@ -213,7 +226,7 @@ mod tests {
 
     #[test]
     fn imagegen_is_registered_for_every_execution_kernel() {
-        for kernel in [Kernel::Codex, Kernel::Claude, Kernel::Dsh, Kernel::Custom] {
+        for kernel in [Kernel::Codex, Kernel::Claude, Kernel::Dsh, Kernel::Agy, Kernel::Custom] {
             assert!(
                 schemas(kernel)
                     .iter()
@@ -221,5 +234,19 @@ mod tests {
                 "missing imagegen schema for {kernel:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn agy_file_tools_dispatch_to_local_runtime() {
+        let home = tempfile::tempdir().unwrap();
+        let definitions = schemas(Kernel::Agy);
+        assert_eq!(definitions.len(), 7);
+        for name in ["view_file", "write_to_file", "replace_file_content", "list_directory", "grep_search", "run_command", "imagegen"] {
+            assert!(definitions.iter().any(|schema| schema["name"] == name));
+        }
+        crate::tools::execute("write_to_file", &json!({"file_path":"sample.txt","content":"original"}), home.path()).await.unwrap();
+        crate::tools::execute("replace_file_content", &json!({"file_path":"sample.txt","old_string":"original","new_string":"updated"}), home.path()).await.unwrap();
+        let result = crate::tools::execute("view_file", &json!({"file_path":"sample.txt"}), home.path()).await.unwrap();
+        assert!(result["content"].as_str().unwrap().contains("updated"));
     }
 }

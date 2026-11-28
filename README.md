@@ -14,11 +14,11 @@ AXHub：全协议、多内核同进程融合的 All-in-One 独立桌面编程客
 
 多 Agent 编排外壳：本质是在外面套一层壳，分别拉起多个独立的外部 CLI 进程，既依赖各家私有二进制，又无法在同一段对话里无缝切换引擎，配置散落一地。
 
-AXHub 走了一条目前市面上独一无二的第三条路——不做通用妥协，也不做外部进程缝合，而是把顶级原厂桌面端的交互体验、四大原生协议、三套执行内核与本地代理网关，全部融进了同一个 All-in-One 独立客户端里。
+AXHub 把原生桌面端的交互体验、四大原生协议、四套执行内核与本地代理网关融合进同一个独立客户端喵~
 
 为什么它是独一份的？
-同进程“三内核”热切换，零外部 CLI 桥接
-不依赖本机安装任何第三方私有 CLI，直接在自编译的单一 Rust 核心（codex-rs）内部原生实现了 Codex 内核、Claude 兼容内核、DSH 精简内核三套执行体系。每个模型可绑定最适合它的提示词模板与专属工具集，更支持在同一段对话中途随时切换模型与执行内核，上下文 100% 无损延续。
+同进程四内核热切换，零外部 CLI 桥接
+不依赖本机安装第三方私有 CLI，在自编译的 Rust 核心（codex-rs）内部实现 Codex、Claude 兼容、DSH 精简与 AGY 四套执行体系，每个模型可绑定提示词与工具集，并在同一会话切换模型与内核喵~
 
 四大原生协议直连，拒绝有损转换
 内置 OpenAI Responses（含原生 /responses/compact 服务端压缩与跨协议上下文恢复）、Chat Completions、Anthropic Messages（高思考档位自动映射自适应思维 Adaptive Thinking）、Google Gemini Native 四大原生协议适配器，同时将 CLIProxyAPI 本地代理与 OAuth 账号池直接内嵌进安装包，按需一键托管。
@@ -49,7 +49,10 @@ Base URL 填 API 根路径，例如 `https://api.example.com/v1`；不要附加 
 ## 主要功能
 
 - 原生协议：OpenAI Responses、Chat Completions、Anthropic Messages、Gemini Native，保留流式文本、推理与工具调用喵~
-- 三个执行内核：Codex、独立实现的 Claude-compatible 与 DSH Minimal，支持会话路由、失败后的消息编辑重发与原生历史记录喵~
+- 四个执行内核：Codex、独立实现的 Claude-compatible、DSH Minimal 与 AGY，支持会话路由、失败后的消息编辑重发与原生历史记录喵~
+- 本地「替我批准」保留原生 Guardian 审查策略并使用当前第三方路由；配置与按内核指令继续隔离保存喵~
+- 内置 9527Code 双节点测速与 New API 账号／令牌／模型配置；系统访问令牌与模型 API Key 分离加密保存喵~
+- 窗口背景与启动视频支持独立静音、非破坏性裁剪缩放；启动视频可点击或按 Esc 跳过喵~
 - 原生思考等级从最低档到 Max、Ultra，高档位按上游协议映射，兼容 Claude Adaptive Thinking 与只接受 low／medium／high 的接口喵~
 - 服务商连接测试、模型发现、全局及按内核指令、系统凭据库或本机 AES-GCM 加密、共享会话与独立配置喵~
 - 内置 CLIProxyAPI OAuth 账号池，支持账号连接、刷新、启停、权重和路由策略；管理接口与授权回调仅监听本机回环地址喵~

@@ -212,6 +212,8 @@ test('branding replaces display strings while retaining identifiers, URLs and ke
   const result=patchBrandStrings(source);
   assert(result.includes('与 AXHub 协作'));assert(result.includes('defaultMessage:`AXHub`'));
   assert(result.includes('"Codex Kernel"'));assert(result.includes('`codex`'));assert(result.includes('https://codex.example'));
+  assert.equal(patchBrandStrings('const title=`应如何批准 ChatGPT 操作？`;'),'const title=`应如何批准 AXHub 操作？`;');
+  assert.equal(patchBrandStrings('const title=`How should ChatGPT actions be approved?`;'),'const title=`How should AXHub actions be approved?`;');
 });
 test('desktop source modules parse without launching the application',()=>{
   for(const directory of ['desktop','desktop/renderer']){
