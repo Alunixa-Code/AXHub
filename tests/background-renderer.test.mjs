@@ -7,7 +7,7 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import * as asar from '@electron/asar';
-import { patchBackgroundCsp } from '../scripts/lib/desktop-integration-patches.mjs';
+import { patchBackgroundCsp, patchNativeFloatingLayers } from '../scripts/lib/desktop-integration-patches.mjs';
 
 const require = createRequire(import.meta.url);
 const { HubStore } = require('../desktop/store.cjs');
@@ -42,7 +42,7 @@ test('native Appearance controls show full-window local image/video and restore 
   const read = name => asar.extractFile(archive, name.split('/').join(path.sep));
   const shared = names.find(name => name.startsWith('webview/assets/app-shared-') && name.endsWith('.js')).replace('webview', '');
   const initial = names.find(name => /^webview\/assets\/app-initial-.*\.js$/.test(name)).replace('webview', '');
-  const initialSource = read(`webview${initial}`).toString();
+  const initialSource = patchNativeFloatingLayers(read(`webview${initial}`).toString());
   assert(initialSource.includes('MIt as Zzn') && initialSource.includes('IIt as Qzn'), 'Use the pinned original submit component');
   const userMessage = read(names.find(name => /^webview\/assets\/user-message-[a-f0-9]+\.js$/.test(name))).toString();
   assert(userMessage.includes('relative flex w-full flex-col rounded-3xl bg-text/5 dark:bg-primary-soft'));
@@ -132,6 +132,7 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));window.mount
       }
       if (pathname === '/fixture.js') { response.setHeader('Content-Type', 'application/javascript'); response.end(fixtureJs); return; }
       if (pathname === '/fixture.css') { response.setHeader('Content-Type', 'text/css'); response.end(fixtureCss); return; }
+      if (pathname === initial) { response.setHeader('Content-Type','application/javascript'); response.end(initialSource); return; }
       const asset = pathname.startsWith('/assets/') ? path.basename(pathname) : '';
       const source = path.join(root, 'desktop/renderer', asset);
       if (asset && fs.existsSync(source) && !process.env.AXHUB_TEST_ASAR) {
@@ -168,6 +169,10 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));window.mount
   await page.getByRole('button', { name: 'Choose media', exact: true }).first().click();
   await page.getByRole('dialog', { name: 'Crop & zoom' }).waitFor();
   const framingDialog = page.getByRole('dialog', { name: 'Crop & zoom' });
+  await framingDialog.getByRole('button',{name:'Cover',exact:true}).click();
+  await page.getByRole('menuitemradio',{name:'Contain',exact:true}).click();
+  await framingDialog.getByRole('button',{name:'Contain',exact:true}).click();
+  await page.getByRole('menuitemradio',{name:'Cover',exact:true}).click();
   await framingDialog.getByRole('slider', { name:'Zoom',exact:true }).fill('200');
   const previewRect = await framingDialog.locator('.axhub-framing-preview').boundingBox();
   await page.mouse.move(previewRect.x+previewRect.width/2,previewRect.y+previewRect.height/2);
