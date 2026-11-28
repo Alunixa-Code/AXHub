@@ -144,7 +144,7 @@ export class Rpc {
     return result;
   }
   async stop(){
-    if(this.child.exitCode!==null)return;
+    if(this.child.exitCode!==null||this.child.signalCode!==null)return;
     const exited=new Promise(resolve=>this.child.once('exit',resolve));
     this.child.stdin.end();
     await Promise.race([exited,delay(2500)]);

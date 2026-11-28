@@ -79,6 +79,11 @@ test('native Guardian reviews third-party commands with the active route and enf
     assert.equal(completed.turn.status,'completed',JSON.stringify(completed.turn.error));
     diagnostics.push({kernel,deny,reviews:active.reviews});
     assert(active.reviews>0,`${kernel}: no Guardian inference; ${JSON.stringify(rpc.events.slice(after))}`);
+    if (!deny) {
+      const deadline=Date.now()+10000;
+      while(!fs.existsSync(path.join(workspace,active.file))&&Date.now()<deadline)
+        await new Promise(resolve=>setTimeout(resolve,50));
+    }
     assert.equal(fs.existsSync(path.join(workspace,active.file)),!deny,`${kernel}: incorrect review enforcement`);
   }
   assert.equal(diagnostics.length,8);
