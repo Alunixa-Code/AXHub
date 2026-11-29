@@ -49,7 +49,7 @@ const executable=process.platform==='darwin'
   :['chatgpt','ChatGPT','codex','electron'].map(name=>path.join(source,name)).find(file=>fs.existsSync(file));
 if(!executable)throw Error('Official shell executable missing');
 const officialMetadata=JSON.parse(asar.extractFile(path.join(source,process.platform==='darwin'?'Contents/Resources/app.asar':'resources/app.asar'),'package.json'));
-console.log(JSON.stringify({officialMetadata,resources:fs.readdirSync(path.join(source,process.platform==='darwin'?'Contents/Resources':'resources'))}));
+console.log(JSON.stringify({hostVersion,main:officialMetadata.main}));
 // Production Owl packages omit development dependency/framework metadata.
 // Use the pinned desktop ABI and verify real addon loading in the staged shell.
 const electronVersion=officialMetadata.devDependencies?.electron?.match(/\d+\.\d+\.\d+/)?.[0]??lock.desktop.electron;
@@ -86,10 +86,14 @@ function removeBuildCommands(directory){
     const file=path.join(directory,entry.name);
     if(entry.name==='.bin'&&entry.isDirectory())fs.rmSync(file,{recursive:true,force:true});
     else if(entry.isDirectory())removeBuildCommands(file);
+    else if(/\.(?:exe|dll)$/i.test(entry.name))fs.unlinkSync(file);
   }
 }
 removeBuildCommands(path.join(unpacked,'node_modules'));
 const resources=path.join(source,process.platform==='darwin'?'Contents/Resources':'resources');
+// Build provenance is not runtime configuration; omit upstream workstation paths.
+const hostMetadata=path.join(resources,'owl-electron-app.json');
+if(fs.existsSync(hostMetadata))fs.writeFileSync(hostMetadata,JSON.stringify({runtimeName:'owl',hostVersion}));
 fs.rmSync(path.join(resources,'app.asar.unpacked'),{recursive:true,force:true});
 await asar.createPackageWithOptions(unpacked,path.join(resources,'app.asar'),{unpack:'**/*.{node,dylib,so,dll,exe}',unpackDir:'**/build/Release'});
 const hash=await sha256(path.join(resources,'app.asar'));

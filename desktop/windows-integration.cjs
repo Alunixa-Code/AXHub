@@ -12,7 +12,8 @@ function installWindowsTray(electron, iconFile, isQuitting) {
   const { app, Tray, Menu, nativeImage, BrowserWindow } = electron;
   const icon = nativeImage.createFromPath(iconFile);
   if (icon.isEmpty()) throw new Error('AXHub application icon is missing');
-  const tray = new Tray(icon, TRAY_GUID);
+  if(process.platform==='darwin')icon.setTemplateImage(true);
+  const tray = process.platform==='win32' ? new Tray(icon, TRAY_GUID) : new Tray(icon.resize({width:process.platform==='darwin'?22:24,height:process.platform==='darwin'?22:24}));
   tray.setToolTip('AXHub');
   let mainWindow;
   const disposers = [];
@@ -40,7 +41,7 @@ function installWindowsTray(electron, iconFile, isQuitting) {
     ]));
   }
   const onWindow = (_event, window) => {
-    window.setIcon(icon);
+    if(process.platform!=='darwin')window.setIcon(icon);
     const loaded = () => {
       if (!mainWindow && window.webContents.getURL().startsWith('app://')) mainWindow = window;
       menu();

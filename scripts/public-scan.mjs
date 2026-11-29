@@ -1,0 +1,46 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+
+const root=path.resolve(import.meta.dirname,'..');
+const protectedValues=[Buffer.from([64,83,49,148].join('.'))];
+for(const [name,value]of Object.entries(process.env))
+  if(/(?:TOKEN|PASSWORD|SECRET|API_KEY|ACCESS_KEY)$/.test(name)&&value.length>=16)protectedValues.push(Buffer.from(value));
+const forbiddenName=name=>/^(?:xj|yhyq)\.md$|^(?:auth|credentials)\.json$|^axhub\.(?:config\.toml|threads\.json|credentials)/i.test(name);
+const issues=[];
+async function scan(file,label){
+  if(forbiddenName(path.basename(file)))issues.push({file:label,kind:'private-file'});
+  let tail=Buffer.alloc(0);
+  for await(const chunk of fs.createReadStream(file,{highWaterMark:1024*1024})){
+    const data=Buffer.concat([tail,chunk]);
+    if(protectedValues.some(value=>data.includes(value))){issues.push({file:label,kind:'protected-value'});break;}
+    const text=data.toString('utf8');
+    if(/(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|cf(?:at|ut)_[A-Za-z0-9]{24,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----)/.test(text)){
+      issues.push({file:label,kind:'credential'});break;
+    }
+    if(/(?:[A-Z]:[\\/]+Users[\\/]+(?:Administrator|[^/\\\s]+)[\\/]|[A-Z]:[\\/]+This_human_|\/Users\/Administrator\/)/i.test(text)){
+      issues.push({file:label,kind:'personal-path'});break;
+    }
+    tail=data.subarray(-4096);
+  }
+}
+let files=0;
+if(process.argv.includes('--stage')){
+  const stage=JSON.parse(fs.readFileSync(path.join(root,'.artifacts/stage-manifest.json')));
+  async function visit(dir){
+    for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+      const file=path.join(dir,entry.name);
+      if(entry.isDirectory())await visit(file);
+      else if(entry.isFile()){files++;await scan(file,path.relative(stage.stage,file));}
+    }
+  }
+  await visit(stage.stage);
+}else{
+  const names=execFileSync('git',['ls-files','-z'],{cwd:root}).toString().split('\0').filter(Boolean);
+  for(const name of names){
+    const file=path.join(root,name);
+    if(fs.existsSync(file)){files++;await scan(file,name);}
+  }
+}
+console.log(JSON.stringify({files,findings:issues}));
+if(issues.length)process.exitCode=1;

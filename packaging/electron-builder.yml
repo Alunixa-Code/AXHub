@@ -23,11 +23,17 @@ nsis:
 portable:
   artifactName: AXHub-${version}-portable-${arch}.${ext}
 mac:
+  icon: desktop/assets/axhub.icns
+  identity: null
   target:
     - dmg
     - zip
   category: public.app-category.developer-tools
 linux:
+  icon: desktop/assets/axhub.png
+  desktop:
+    entry:
+      StartupWMClass: AXHub
   target:
     - AppImage
     - deb

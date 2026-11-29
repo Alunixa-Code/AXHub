@@ -2,7 +2,7 @@
   "version": "0.1.9",
   "verifiedAt": "2026-11-23T13:52:13.699Z",
   "sourceRevision": "a2fa26496e16ea113f7a52890a09728f0f7922e5",
-  "stage": "H:\\This_human_is_putting_pressure_on_themselves_again\\.artifacts\\stage\\win32-x64-z8bmQB",
+  "stage": ".artifacts/stage/win32-x64-z8bmQB",
   "patchedArchiveSha256": "9cb2a7ac4edd77d2ab47f3cd014c3ab398743f908d303924df066eb6e7c6467d",
   "backendSha256": "9365585320e783a667564cabde4c282d38e250f656eb63c000e0a3433a07136b",
   "backendSourceChanged": false,

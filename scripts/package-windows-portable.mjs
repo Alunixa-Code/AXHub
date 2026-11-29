@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import * as asar from '@electron/asar';
+import {writePublicManifest} from './lib/release-assets.mjs';
 
 if(process.platform!=='win32')throw new Error('This delivery command packages Windows only');
 const root=path.resolve(import.meta.dirname,'..');
@@ -41,4 +42,5 @@ if(installerZip){
 const report={version:metadata.version,acceptance:'User requested manual desktop acceptance; npm/cargo tests only.',...manifest,
   targets:installerZip?['nsis','portable','zip']:['portable'],zipIntegrityVerified:installerZip,artifacts:files};
 fs.writeFileSync(path.join(root,installerZip?'.artifacts/windows-release-manifest.json':'.artifacts/portable-manifest.json'),JSON.stringify(report,null,2)+'\n');
+await writePublicManifest(root,manifest,files.map(item=>item.file));
 console.log(JSON.stringify(report,null,2));

@@ -168,14 +168,14 @@ test('Windows IPC and tray identities are separate and tray actions only operate
   window.show = () => calls.push('show'); window.focus = () => calls.push('focus');
   let tray, menu, quitting = false;
   class Tray extends EventEmitter {
-    constructor(_image, guid) { super(); assert.equal(guid, TRAY_GUID); tray = this; }
+    constructor(_image, guid) { super(); assert.equal(guid, process.platform==='win32'?TRAY_GUID:undefined); tray = this; }
     setToolTip(value) { assert.equal(value, 'AXHub'); }
     setContextMenu(value) { menu = value; }
     destroy() { calls.push('destroy'); }
   }
   const integration = installWindowsTray({
     app, Tray, Menu: { buildFromTemplate: items => items },
-    nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
+    nativeImage: { createFromPath: () => ({ isEmpty: () => false, setTemplateImage:()=>{}, resize(){return this;} }) },
     BrowserWindow: { getAllWindows: () => [window] },
   }, 'axhub.ico', () => quitting);
   contents.emit('did-finish-load');

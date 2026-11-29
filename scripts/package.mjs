@@ -62,6 +62,7 @@ function changeMacMetadata(bundle) {
     CFBundleDisplayName: 'AXHub',
     CFBundleShortVersionString: meta.version,
     CFBundleVersion: meta.version,
+    CFBundleIconFile: 'axhub.icns',
   })) {
     execFileSync('/usr/bin/plutil', ['-replace', key, '-string', value, plist]);
   }
@@ -150,6 +151,9 @@ async function stageApp() {
   }
 
   let executable;
+  const hostMetadata=path.join(resources,'owl-electron-app.json');
+  if(fs.existsSync(hostMetadata))fs.writeFileSync(hostMetadata,JSON.stringify({runtimeName:'owl'}));
+  if(platform==='darwin')fs.copyFileSync(path.join(root,'desktop/assets/axhub.icns'),path.join(resources,'axhub.icns'));
   let fuseCandidates;
   if (platform === 'darwin') {
     executable = changeMacMetadata(bundle);

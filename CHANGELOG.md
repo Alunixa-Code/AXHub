@@ -1,3 +1,15 @@
+# AXHub 0.1.16
+
+2026-11-29 · Native Windows x64 / macOS arm64 / Linux x64
+
+- 统一三端 GitHub 原生 Runner 构建与正式发布，保留固定前端输入和后端源码指纹校验，统一生成 SHA256SUMS 与不含本地路径的发行 manifest 喵~
+- macOS 使用独立 Bundle ID、ICNS 与 Template 托盘；Linux 使用独立桌面身份与 PNG；三端独立隔离实例锁、IPC、桌面数据库和用户数据喵~
+- Unix 原生重建 Electron 插件、移除 Windows 二进制、保留后端执行权限并实际运行验证；macOS 补丁后执行 Ad-hoc 签名和严格签名校验喵~
+- 发布门禁覆盖全新 HOME 的占位模型初始化、无密钥环凭据保存、内嵌网关及真实桌面启动，三端全部验证通过后才发布完整安装包喵~
+- 补充三端安装指引、在线更新资产匹配回归与公开发行安全扫描，移除历史验证记录中的个人路径喵~
+
+---
+
 # AXHub 0.1.15
 
 2026-11-29 · Windows x64 热修喵~

@@ -1,0 +1,192 @@
+name: AXHub native three-platform release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      mac_backend_run:
+        description: Verified macOS backend artifact run, or empty to compile
+        default: '46273332206'
+      linux_backend_run:
+        description: Verified Linux backend artifact run, or empty to compile
+        default: ''
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: axhub-native-release
+  cancel-in-progress: false
+jobs:
+  build:
+    name: Native ${{ matrix.platform }} ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: win32
+            arch: x64
+          - os: ubuntu-latest
+            platform: linux
+            arch: x64
+          - os: macos-latest
+            platform: darwin
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AXHUB_BUILD_JOBS: '2'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      AXHUB_DISABLE_USAGE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Public source and native host gates
+        env:
+          EXPECTED_PLATFORM: ${{ matrix.platform }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          node scripts/public-scan.mjs
+          node -e 'if(process.platform!==process.env.EXPECTED_PLATFORM||process.arch!==process.env.EXPECTED_ARCH)throw Error("Native runner architecture mismatch")'
+      - name: Linux memory and runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo fallocate -l 12G /mnt/axhub-build.swap
+          sudo chmod 600 /mnt/axhub-build.swap
+          sudo mkswap /mnt/axhub-build.swap
+          sudo swapon /mnt/axhub-build.swap
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev libudev-dev libusb-1.0-0-dev libgtk-3-0 libnss3 libasound2t64 libgbm1 libfuse2t64 libtss2-esys-3.0.2-0t64 libtss2-mu-4.0.1-0t64 libtss2-tcti-device0 xvfb patchelf
+          df -h .
+          free -h
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend/native
+          cache-on-failure: true
+      - name: Restore immutable desktop baseline
+        run: node scripts/restore-desktop-baseline.mjs
+      - name: Prepare pinned Unix source
+        if: runner.os != 'Windows'
+        run: node scripts/prepare-sources.mjs
+      - uses: actions/setup-go@v5
+        if: runner.os != 'Windows'
+        with:
+          go-version: '1.26.10'
+          cache: true
+          cache-dependency-path: .references/proxy/go.sum
+      - name: Select exact backend cache
+        id: backend
+        env:
+          MAC_RUN: ${{ inputs.mac_backend_run }}
+          LINUX_RUN: ${{ inputs.linux_backend_run }}
+        run: |
+          node --input-type=module -e 'import fs from "node:fs";import {backendFingerprint}from"./scripts/lib/build-inputs.mjs";const run=process.platform==="darwin"?(process.env.MAC_RUN||"46273332206"):process.platform==="linux"?(process.env.LINUX_RUN||""):"";fs.appendFileSync(process.env.GITHUB_OUTPUT,`fingerprint=${backendFingerprint(process.cwd())}\nrun=${run}\n`)'
+      - uses: actions/cache@v4
+        if: runner.os != 'Windows' && steps.backend.outputs.run == ''
+        id: binaries
+        with:
+          path: .build/bin
+          key: native-bin-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.backend.outputs.fingerprint }}
+      - name: Restore verified native backend artifact
+        if: runner.os != 'Windows' && steps.backend.outputs.run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-${{ matrix.platform }}-${{ matrix.arch }}
+          path: .build/bin
+          run-id: ${{ steps.backend.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Compile native Rust and Go backend
+        if: runner.os != 'Windows' && steps.backend.outputs.run == '' && steps.binaries.outputs.cache-hit != 'true'
+        run: node scripts/build-native.mjs
+      - name: Preserve native executable permissions and verify execution
+        if: runner.os != 'Windows'
+        run: |
+          chmod 0755 .build/bin/codex .build/bin/CLIProxyAPI
+          .build/bin/codex --version
+          .build/bin/CLIProxyAPI --help >/dev/null 2>&1
+      - uses: actions/upload-artifact@v4
+        if: runner.os != 'Windows'
+        with:
+          name: backend-${{ matrix.platform }}-${{ matrix.arch }}
+          path: .build/bin/*
+          retention-days: 1
+          compression-level: 0
+      - name: Release only managed compiler intermediates
+        if: runner.os != 'Windows'
+        run: |
+          node -e 'const fs=require("fs"),path=require("path");for(const name of [".build/cargo-target",".build/v8"]){const p=path.resolve(name);if(path.dirname(p)!==path.resolve(".build"))throw Error("Unsafe cleanup");fs.rmSync(p,{recursive:true,force:true})}'
+      - name: Rebuild target-native Owl runtime and addons
+        if: runner.os != 'Windows'
+        run: node scripts/prepare-unix-runtime.mjs
+      - name: Rust unit tests
+        run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml -j 4
+      - name: Build exact desktop stage
+        run: |
+          node scripts/patch-desktop.mjs > .build/desktop-patch-log.json
+          if [ "$RUNNER_OS" = Windows ]; then node scripts/package-windows-stage.mjs; else node scripts/package.mjs --stage-only; fi
+      - name: Public staged payload and architecture gates
+        run: |
+          node scripts/public-scan.mjs --stage
+          node scripts/verify-platform-payload.mjs
+      - run: npx playwright install chromium
+      - name: Node tests against exact staged ASAR and native backend
+        run: |
+          export AXHUB_TEST_ASAR="$(node -p 'require("./.artifacts/stage-manifest.json").resources')/app.asar"
+          export AXHUB_TEST_BACKEND="$(node -p 'require("./.artifacts/stage-manifest.json").resources')/bin/codex$(if [ "$RUNNER_OS" = Windows ]; then echo .exe; fi)"
+          npm test
+      - name: Empty HOME real startup, local vault and gateway smoke
+        timeout-minutes: 5
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node scripts/verify-unix-desktop.mjs; else node scripts/verify-unix-desktop.mjs; fi
+      - name: Native installer packages
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then node scripts/package-windows-portable.mjs --installer-zip; else node scripts/package-unix-release.mjs; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}-${{ matrix.arch }}
+          path: .artifacts/releases/*
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Preserve bounded startup diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-${{ matrix.platform }}-${{ matrix.arch }}
+          path: .artifacts/unix-startup.json
+          retention-days: 1
+          if-no-files-found: ignore
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify all three source revisions and publish one complete Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-release.mjs release-assets

@@ -1,7 +1,7 @@
 # AXHub
 
 [![AXHub Users](https://axhub-stats.alunixa.art/badge.svg)](https://axhub-stats.alunixa.art/)
-[![Windows release](https://github.com/Alunixa-Code/AXHub/actions/workflows/main.yml/badge.svg)](https://github.com/Alunixa-Code/AXHub/actions/workflows/main.yml)
+[![Native release](https://github.com/Alunixa-Code/AXHub/actions/workflows/release.yml/badge.svg)](https://github.com/Alunixa-Code/AXHub/actions/workflows/release.yml)
 
 AXHub 是基于固定版本 Codex Desktop 构建的第三方多服务商桌面工作区，集成 Electron 前端、Rust 后端、CLIProxyAPI 网关与 Windows 凭据助手，无需另装 CLI 喵~
 
@@ -39,7 +39,33 @@ AXHub 把原生桌面端的交互体验、四大原生协议、四套执行内�
 
 从 [GitHub Releases](https://github.com/Alunixa-Code/AXHub/releases/latest) 下载 Windows x64 安装版、便携 EXE 或解压即用 ZIP；各版本附带 SHA256 校验文件喵~
 
-macOS arm64 与 Linux x64 发行包由独立的 `macOS and Linux release` 手动工作流构建，分别生成 DMG／ZIP 和 AppImage／DEB，并附各平台 manifest 与 SHA256 校验文件喵~
+版本标签触发 `windows-latest`、`macos-latest`（Apple Silicon arm64）与 `ubuntu-latest`（x64）并发原生构建；三端验证全部通过后才向同一正式 Release 发布 Windows 安装版／便携版／ZIP、macOS DMG／ZIP 和 Linux AppImage／DEB，附统一 `SHA256SUMS.txt` 与各平台 manifest 喵~
+
+### Windows x64
+
+运行 `AXHub-<版本>-Setup-x64.exe` 安装，或使用便携 EXE；ZIP 完整解压后运行其中的 `AXHub.exe` 喵~
+
+### macOS Apple Silicon（arm64）
+
+打开 `AXHub-<版本>-mac-arm64.dmg`，将 `AXHub.app` 拖入 `/Applications`；目前使用 Ad-hoc 签名，并非 Apple Developer ID 公证包喵~
+首次打开若被下载隔离属性拦截，确认下载来源与 SHA256 后执行，再从「应用程序」打开 AXHub 喵~
+
+```sh
+xattr -cr /Applications/AXHub.app
+```
+
+### Linux x64
+
+AppImage 赋予可执行权限后直接运行，发行版需具备 FUSE 2 兼容库；也可使用 DEB 安装喵~
+
+```sh
+chmod +x AXHub-<版本>-linux-x64.AppImage
+./AXHub-<版本>-linux-x64.AppImage
+# Debian / Ubuntu
+sudo apt install ./AXHub-<版本>-linux-x64.deb
+```
+
+macOS 用户数据位于 `~/Library/Application Support/AXHub`，Linux 位于 `~/.config/AXHub`；会话继续共享 `~/.codex/sessions`，AXHub 配置及路由与官方客户端隔离喵~
 
 1. 安装版运行 `AXHub-<版本>-Setup-x64.exe`，ZIP 版解压后运行 `AXHub.exe` 喵~
 2. 打开原生「设置 → AXHub → 服务商」，填写 Base URL、API Key 与接口协议，可先测试连接喵~

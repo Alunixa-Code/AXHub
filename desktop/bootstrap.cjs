@@ -4,6 +4,13 @@ const { app, ipcMain, BrowserWindow, session, dialog, shell, clipboard, nativeIm
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const smokeReport = process.argv.includes('--axhub-unix-smoke') && process.env.AXHUB_HOME
+  && process.env.AXHUB_USER_DATA && process.env.AXHUB_UNIX_SMOKE_REPORT;
+function traceStartup(phase) {
+  if (smokeReport) fs.appendFileSync(`${smokeReport}.phases`, `${phase}\n`);
+}
+traceStartup('bootstrap');
+app.whenReady().then(() => traceStartup('electron-ready'));
 const { HubStore } = require('./store.cjs');
 const { BuiltinProviders } = require('./builtin-providers.cjs');
 const { repairSharedHistory } = require('./shared-history.cjs');
@@ -30,7 +37,7 @@ app.setPath('userData', runtimeHome);
 app.setPath('sessionData', path.join(runtimeHome, 'Chromium'));
 if (process.platform === 'win32') app.setAppUserModelId('org.axhub.desktop');
 process.env.AXHUB_IPC_NAMESPACE = instanceNamespace(runtimeHome);
-if (process.platform === 'win32' && !app.requestSingleInstanceLock({ product: 'AXHub' })) app.exit(0);
+if (!app.requestSingleInstanceLock({ product: 'AXHub' })) app.exit(0);
 for (const name of ['enable-gpu-rasterization', 'enable-zero-copy', 'ignore-gpu-blocklist']) app.commandLine.appendSwitch(name);
 app.commandLine.appendSwitch('disable-breakpad');
 app.commandLine.appendSwitch('disable-component-update');
@@ -253,22 +260,27 @@ function disableTelemetryTraffic() {
 }
 
 async function start() {
+  traceStartup('configuration');
   fs.mkdirSync(home, { recursive: true });
   importProjects(home);
   if (process.platform !== 'win32') await app.whenReady();
+  traceStartup('store');
   store = new HubStore(home, selectEncryption(electron,bin));
   // Complete migration before the native host can resume and append any shared thread.
   await repairHistory().catch(() => { historyRepair = { failed: true }; });
+  traceStartup('history');
   gateway = new EmbeddedGateway(store, bin, notify);
   updater = new GitHubUpdater({ version: productVersion, directory: path.join(app.getPath('downloads'), 'AXHub'), changed: notify });
   control = await startControl(store);
+  traceStartup('control');
   builtins = new BuiltinProviders(store);
   if (store.data.builtin_providers?.['9527code']) void builtins.measure('9527code').then(notify).catch(() => {});
   globalThis[Symbol.for('org.axhub.desktop.media-headers')] = headers => mediaResponseHeaders(headers, control.url);
   app.whenReady().then(() => installMediaCsp(electron, control.url));
   app.whenReady().then(disableTelemetryTraffic);
-  if (process.platform === 'win32') app.whenReady().then(() => {
-    windowsIntegration = installWindowsTray(electron, path.join(__dirname, 'assets', 'axhub.ico'), () => quitting);
+  app.whenReady().then(() => {
+    const icon=process.platform==='win32'?'axhub.ico':process.platform==='darwin'?'trayTemplate.png':'axhub.png';
+    windowsIntegration = installWindowsTray(electron, path.join(__dirname, 'assets', icon), () => quitting);
   }).catch(startupError);
   installIPC();
   app.whenReady().then(() => schedulePing({ directory: runtimeHome, version: productVersion })).catch(() => {});
@@ -286,6 +298,7 @@ async function start() {
     });
   });
   app.on('browser-window-created', (_event, window) => {
+    traceStartup('window-created');
     window.on('page-title-updated', event => { event.preventDefault(); if (!window.isDestroyed()) window.setTitle('AXHub'); });
   });
   if (store.data.proxy.enabled) gateway.start().catch(() => notify());
@@ -521,7 +534,9 @@ async function smokeDesktop(reportFile) {
 }
 function startupError(error) {
   // A concise local error dialog, never an upstream telemetry report.
-  if (process.argv.includes('--axhub-smoke-test') && process.env.AXHUB_SMOKE_REPORT) {
+  if (smokeReport) {
+    fs.writeFileSync(smokeReport, JSON.stringify({ok:false,error:error.stack ?? error.message}));
+  } else if (process.argv.includes('--axhub-smoke-test') && process.env.AXHUB_SMOKE_REPORT) {
     fs.writeFileSync(process.env.AXHUB_SMOKE_REPORT,JSON.stringify({ok:false,error:error.message}));
   } else {
     dialog.showErrorBox('AXHub startup', error.message || 'Startup failed');
@@ -533,10 +548,12 @@ globalThis[Symbol.for('org.axhub.desktop.startup')] = startup;
 try {
   // The copied preload must register its local schemes synchronously, before ready.
   require(`../${require('../package.json').axhubUpstreamMain}`);
+  traceStartup('host-required');
   startup.then(async () => {
-    if(process.platform!=='win32'&&process.argv.includes('--axhub-unix-smoke')&&process.env.AXHUB_UNIX_SMOKE_REPORT&&process.env.AXHUB_HOME&&process.env.AXHUB_USER_DATA){
+    traceStartup('startup-complete');
+    if(process.argv.includes('--axhub-unix-smoke')&&process.env.AXHUB_UNIX_SMOKE_REPORT&&process.env.AXHUB_HOME&&process.env.AXHUB_USER_DATA){
       await app.whenReady();
-      await require('./unix-smoke.cjs').verifyDesktop(electron,process.env.AXHUB_UNIX_SMOKE_REPORT);
+      await require('./unix-smoke.cjs').verifyDesktop(electron,process.env.AXHUB_UNIX_SMOKE_REPORT,{store,gateway});
       return;
     }
     const benchmark = process.argv.includes('--axhub-diff-benchmark') && process.env.AXHUB_DIFF_BENCHMARK_REPORT

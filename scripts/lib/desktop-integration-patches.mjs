@@ -198,19 +198,25 @@ export function patchEffortLocale(source, locale) {
 }
 
 export function patchWindowsPipe(source) {
-  return replace(source, 'return c.join(`\\\\\\\\.\\\\pipe`,`codex-ipc`)',
+  source=replace(source, 'return c.join(`\\\\\\\\.\\\\pipe`,`codex-ipc`)',
     'return c.join(`\\\\\\\\.\\\\pipe`,process.env.AXHUB_IPC_NAMESPACE||`axhub-desktop-ipc`)');
+  source=replace(source,'let e=c.join(br(),`ipc`);','let e=c.join(process.env.AXHUB_MODE?process.env.CODEX_ELECTRON_USER_DATA_PATH||br():br(),process.env.AXHUB_MODE?`axhub-ipc`:`ipc`);');
+  return replace(source,'return c.join(m.tmpdir(),`codex-ipc`,e?`ipc-${e}.sock`:`ipc.sock`)',
+    'return c.join(m.tmpdir(),process.env.AXHUB_IPC_NAMESPACE||`codex-ipc`,e?`ipc-${e}.sock`:`ipc.sock`)');
 }
 
 export function patchWindowsDatabase(source) {
+  source=source.replace('if(process.platform===`win32`&&process.env.AXHUB_MODE)return `axhub-desktop.db`;','if(process.env.AXHUB_MODE)return `axhub-desktop.db`;');
+  if(source.includes('if(process.env.AXHUB_MODE)return `axhub-desktop.db`;'))return source;
   return replace(source, 'function sc(){let e=process.env.BUILD_FLAVOR;',
-    'function sc(){if(process.platform===`win32`&&process.env.AXHUB_MODE)return `axhub-desktop.db`;let e=process.env.BUILD_FLAVOR;');
+    'function sc(){if(process.env.AXHUB_MODE)return `axhub-desktop.db`;let e=process.env.BUILD_FLAVOR;');
 }
 
 export function patchWindowsTray(source) {
-  // AXHub owns a persistent Windows tray even when upstream account gates disable it.
+  source=source.replace('if(process.platform===`win32`&&process.env.AXHUB_MODE)return null;','if(process.env.AXHUB_MODE)return null;');
+  if(source.includes('async function P$e(e){if(process.env.AXHUB_MODE)return null;'))return source;
   return replace(source, 'async function P$e(e){return ',
-    'async function P$e(e){if(process.platform===`win32`&&process.env.AXHUB_MODE)return null;return ');
+    'async function P$e(e){if(process.env.AXHUB_MODE)return null;return ');
 }
 
 export function patchLocalPlugins(source) {

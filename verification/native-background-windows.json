@@ -1,8 +1,8 @@
 {
   "sourceRevision": "943606b886a92d50ca1356435ebeb08c5860d805",
   "version": "0.1.7",
-  "stage": "H:\\This_human_is_putting_pressure_on_themselves_again\\.artifacts\\stage\\win32-x64-RYrWen",
-  "executable": "H:\\This_human_is_putting_pressure_on_themselves_again\\.artifacts\\stage\\win32-x64-RYrWen\\AXHub.exe",
+  "stage": ".artifacts/stage/win32-x64-RYrWen",
+  "executable": ".artifacts/stage/win32-x64-RYrWen/AXHub.exe",
   "patchedArchiveSha256": "59788b96e0e5b1fd472640947e898c8bb55fb4695b695bfe1f40c3e09da0d9ed",
   "backendSha256": "9365585320e783a667564cabde4c282d38e250f656eb63c000e0a3433a07136b",
   "tests": {
@@ -33,7 +33,7 @@
     "metaAndProtocolResponseCsp": true
   },
   "browser": {
-    "archive": "H:\\This_human_is_putting_pressure_on_themselves_again\\.artifacts\\stage\\win32-x64-RYrWen\\resources\\app.asar",
+    "archive": ".artifacts/stage/win32-x64-RYrWen/resources/app.asar",
     "boundary": "Original native controls and CSS in a headless browser shell fixture; production loopback media/store and source renderer modules; no Electron launch.",
     "fullWindowLayer": {
       "firstBodyChild": true,

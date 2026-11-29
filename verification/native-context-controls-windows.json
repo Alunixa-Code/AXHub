@@ -3,7 +3,7 @@
   "sourceRevision": "5e195f82004f28b8000f8689148449e269dcf919",
   "version": "0.1.10",
   "platform": "win32-x64",
-  "executable": "H:\\This_human_is_putting_pressure_on_themselves_again\\.artifacts\\stage\\win32-x64-Er5kdl\\AXHub.exe",
+  "executable": ".artifacts/stage/win32-x64-Er5kdl/AXHub.exe",
   "backendSha256": "88affd88cdf22e8764feed28101e4532359df9165db8e0f791a55575dad186d1",
   "patchedArchiveSha256": "8673b208ed4fa6080f0ce5c485c118878a9e1bec230e22e7b891501af1298e45",
   "tests": {
