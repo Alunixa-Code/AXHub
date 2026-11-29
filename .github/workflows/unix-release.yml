@@ -11,6 +11,11 @@ on:
         description: Immutable desktop source baseline
         default: windows-build-inputs-0.1.14
         required: true
+      platform:
+        description: Platform to build (both, macos or linux)
+        type: choice
+        options: [both, macos, linux]
+        default: both
 
 permissions:
   contents: write
@@ -24,14 +29,7 @@ jobs:
     name: Package (${{ matrix.os }})
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            platform: darwin
-            arch: arm64
-          - os: ubuntu-24.04
-            platform: linux
-            arch: x64
+      matrix: ${{ fromJSON(inputs.platform == 'macos' && '{"include":[{"os":"macos-15","platform":"darwin","arch":"arm64"}]}' || inputs.platform == 'linux' && '{"include":[{"os":"ubuntu-24.04","platform":"linux","arch":"x64"}]}' || '{"include":[{"os":"macos-15","platform":"darwin","arch":"arm64"},{"os":"ubuntu-24.04","platform":"linux","arch":"x64"}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
@@ -91,6 +89,7 @@ jobs:
       - name: Prepare pinned backend sources
         run: node scripts/prepare-sources.mjs
       - uses: actions/cache@v4
+        id: native-cache
         with:
           path: |
             .build/cargo-target
@@ -135,6 +134,16 @@ jobs:
             .artifacts/stage-manifest.json
             .build/desktop-patches.json
           if-no-files-found: ignore
+      - name: Preserve compiled cache after downstream failure
+        if: ${{ failure() && steps.native-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .build/cargo-target
+            .build/v8
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
 
   publish:
     needs: build
@@ -154,7 +163,7 @@ jobs:
           import hashlib,json,pathlib
           root=pathlib.Path('release-assets')
           manifests=list(root.glob('*-manifest.json'))
-          assert len(manifests)==2
+          assert manifests
           for file in manifests:
               manifest=json.loads(file.read_text())
               for item in manifest['artifacts']:

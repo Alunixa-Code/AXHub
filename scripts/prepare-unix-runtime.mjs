@@ -13,7 +13,7 @@ const input=JSON.parse(fs.readFileSync(path.join(build,'input-manifest.json')));
 const baseline=path.join(build,'upstream/runtime/resources/app.asar');
 if (await sha256(baseline)!==input.hashes['upstream/runtime/resources/app.asar']) throw Error('Desktop baseline checksum mismatch');
 const native=path.join(build,'unix-native'); fs.mkdirSync(native,{recursive:true});
-const packages={'better-sqlite3':'12.11.1','node-pty':'1.1.0','node-hid':'3.4.0','@serialport/bindings-cpp':'12.0.1','@electron/rebuild':'4.2.1'};
+const packages={'better-sqlite3':'12.11.1','node-pty':'1.1.0','node-hid':'3.4.0','@serialport/bindings-cpp':'12.0.1','node-gyp-build':'4.8.4','@electron/rebuild':'4.2.1'};
 if(process.platform==='darwin') packages['objc-js']='1.5.0';
 fs.writeFileSync(path.join(native,'package.json'),JSON.stringify({name:'axhub-native-build-inputs',version:'1.0.0',private:true,dependencies:packages}));
 execFileSync('npm',['install','--ignore-scripts','--no-audit','--no-fund'],{cwd:native,stdio:'inherit'});
@@ -24,7 +24,7 @@ await rebuild({buildPath:native,electronVersion:lock.desktop.electron,arch:proce
 
 const unpacked=path.join(build,'unix-desktop-source'); fs.mkdirSync(unpacked,{recursive:true});
 asar.extractAll(baseline,unpacked);
-for(const name of ['bindings','file-uri-to-path','node-addon-api','@serialport/bindings-interface','@serialport/parser-readline','@serialport/parser-delimiter']){
+for(const name of ['bindings','file-uri-to-path','node-addon-api','node-gyp-build','@serialport/bindings-interface','@serialport/parser-readline','@serialport/parser-delimiter']){
   const from=path.join(native,'node_modules',name),to=path.join(unpacked,'node_modules',name);
   if(fs.existsSync(from)&&!fs.existsSync(to))fs.cpSync(from,to,{recursive:true});
 }
@@ -39,6 +39,14 @@ for(const [name,target] of [
   fs.rmSync(destination,{recursive:true,force:true});
   fs.cpSync(path.join(native,'node_modules',name),destination,{recursive:true});
 }
+function removeBuildCommands(directory){
+  for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
+    const file=path.join(directory,entry.name);
+    if(entry.name==='.bin'&&entry.isDirectory())fs.rmSync(file,{recursive:true,force:true});
+    else if(entry.isDirectory())removeBuildCommands(file);
+  }
+}
+removeBuildCommands(path.join(unpacked,'node_modules'));
 const downloads=path.join(build,'electron-runtime'); fs.mkdirSync(downloads,{recursive:true});
 const filename=`electron-v${lock.desktop.electron}-${process.platform}-${process.arch}.zip`;
 execFileSync('gh',['release','download',`v${lock.desktop.electron}`,'--repo','electron/electron','--pattern',filename,'--pattern','SHASUMS256.txt','--dir',downloads],{stdio:'inherit'});
