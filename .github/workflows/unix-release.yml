@@ -21,6 +21,7 @@ on:
         default: ''
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -94,6 +95,7 @@ jobs:
       - name: Prepare pinned backend sources
         run: node scripts/prepare-sources.mjs
       - uses: actions/cache/restore@v4
+        if: inputs.backend_run == ''
         id: native-cache
         with:
           path: |
