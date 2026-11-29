@@ -12,13 +12,46 @@ const lock=JSON.parse(fs.readFileSync(path.join(root,'upstream.lock.json')));
 const input=JSON.parse(fs.readFileSync(path.join(build,'input-manifest.json')));
 const baseline=path.join(build,'upstream/runtime/resources/app.asar');
 if (await sha256(baseline)!==input.hashes['upstream/runtime/resources/app.asar']) throw Error('Desktop baseline checksum mismatch');
+// The host requires OpenAI's Owl shell APIs, which stock Electron does not ship.
+const downloads=path.join(build,'electron-runtime'); fs.mkdirSync(downloads,{recursive:true});
+const runtime=path.join(build,'unix-electron'); fs.mkdirSync(runtime,{recursive:true});
+const hostVersion='26.1120.50957';
+let source, runtimeDigest;
+if(process.platform==='darwin'){
+  const archive=path.join(downloads,'official-macos.zip');
+  execFileSync('curl',['-fL','--retry','3','-o',archive,`https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-arm64-${hostVersion}.zip`],{stdio:'inherit'});
+  if(fs.statSync(archive).size!==662370089)throw Error('Official macOS archive size changed');
+  execFileSync('ditto',['-x','-k',archive,runtime],{stdio:'inherit'});
+  source=path.join(runtime,fs.readdirSync(runtime).find(name=>name.endsWith('.app'))??'missing.app');
+  execFileSync('codesign',['--verify','--deep','--strict',source],{stdio:'inherit'});
+  // codesign prints identity on stderr; inspect it without weakening validation.
+  const identity=execFileSync('sh',['-c','codesign -d --verbose=4 "$1" 2>&1','sh',source],{encoding:'utf8'});
+  if(!/Authority=Developer ID Application: OpenAI/.test(identity))throw Error('Unexpected official macOS signer');
+  runtimeDigest=await sha256(archive);
+}else{
+  const archive=path.join(downloads,'official-linux.deb');
+  execFileSync('curl',['-fL','--retry','3','-o',archive,`https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_${hostVersion}_amd64.deb`],{stdio:'inherit'});
+  runtimeDigest=await sha256(archive);
+  if(runtimeDigest!=='e8ab38df96d6070fd5d4582a606490637728243bb529e9edae19b3f0a6e664d2')throw Error('Official Linux package checksum mismatch');
+  execFileSync('dpkg-deb',['-x',archive,runtime],{stdio:'inherit'});
+  const opt=path.join(runtime,'opt');
+  source=fs.readdirSync(opt).map(name=>path.join(opt,name)).find(dir=>fs.existsSync(path.join(dir,'resources/app.asar')));
+  if(!source)throw Error('Official Linux application layout changed');
+}
+const executable=process.platform==='darwin'
+  ?path.join(source,'Contents/MacOS',execFileSync('plutil',['-extract','CFBundleExecutable','raw','-o','-',path.join(source,'Contents/Info.plist')],{encoding:'utf8'}).trim())
+  :['chatgpt','ChatGPT','codex','electron'].map(name=>path.join(source,name)).find(file=>fs.existsSync(file));
+if(!executable)throw Error('Official shell executable missing');
+const officialMetadata=JSON.parse(asar.extractFile(path.join(source,process.platform==='darwin'?'Contents/Resources/app.asar':'resources/app.asar'),'package.json'));
+const electronVersion=officialMetadata.devDependencies?.electron;
+if(!/^\d+\.\d+\.\d+$/.test(electronVersion))throw Error('Official shell Electron version unavailable');
 const native=path.join(build,'unix-native'); fs.mkdirSync(native,{recursive:true});
 const packages={'better-sqlite3':'12.11.1','node-pty':'1.1.0','node-hid':'3.4.0','@serialport/bindings-cpp':'12.0.1','node-gyp-build':'4.8.4','@electron/rebuild':'4.2.1'};
 if(process.platform==='darwin') packages['objc-js']='1.5.0';
 fs.writeFileSync(path.join(native,'package.json'),JSON.stringify({name:'axhub-native-build-inputs',version:'1.0.0',private:true,dependencies:packages}));
 execFileSync('npm',['install','--ignore-scripts','--no-audit','--no-fund'],{cwd:native,stdio:'inherit'});
 const { rebuild }=await import(pathToFileURL(createRequire(path.join(native,'package.json')).resolve('@electron/rebuild')));
-await rebuild({buildPath:native,electronVersion:lock.desktop.electron,arch:process.arch,force:true,onlyModules:Object.keys(packages).filter(name=>name!=='@electron/rebuild')});
+await rebuild({buildPath:native,electronVersion,arch:process.arch,force:true,onlyModules:Object.keys(packages).filter(name=>name!=='@electron/rebuild')});
 // Carry support packages used by rebuilt addons (bindings/file-uri-to-path and
 // the serialport base interfaces), without replacing bundled app dependencies.
 
@@ -47,23 +80,14 @@ function removeBuildCommands(directory){
   }
 }
 removeBuildCommands(path.join(unpacked,'node_modules'));
-const downloads=path.join(build,'electron-runtime'); fs.mkdirSync(downloads,{recursive:true});
-const filename=`electron-v${lock.desktop.electron}-${process.platform}-${process.arch}.zip`;
-execFileSync('gh',['release','download',`v${lock.desktop.electron}`,'--repo','electron/electron','--pattern',filename,'--pattern','SHASUMS256.txt','--dir',downloads],{stdio:'inherit'});
-const checksums=fs.readFileSync(path.join(downloads,'SHASUMS256.txt'),'utf8');
-const expected=checksums.split(/\r?\n/).map(line=>line.trim().split(/\s+/)).find(([,name])=>name?.replace(/^\*/, '')===filename)?.[0];
-if(!expected||await sha256(path.join(downloads,filename))!==expected)throw Error('Electron runtime checksum mismatch');
-const runtime=path.join(build,'unix-electron'); fs.mkdirSync(runtime,{recursive:true});
-if(process.platform==='darwin')execFileSync('ditto',['-x','-k',path.join(downloads,filename),runtime],{stdio:'inherit'});
-else execFileSync('unzip',['-q',path.join(downloads,filename),'-d',runtime],{stdio:'inherit'});
-const source=process.platform==='darwin'?path.join(runtime,'Electron.app'):runtime;
 const resources=path.join(source,process.platform==='darwin'?'Contents/Resources':'resources');
+fs.rmSync(path.join(resources,'app.asar.unpacked'),{recursive:true,force:true});
 await asar.createPackageWithOptions(unpacked,path.join(resources,'app.asar'),{unpack:'**/*.{node,dylib,so,dll,exe}',unpackDir:'**/build/Release'});
 const hash=await sha256(path.join(resources,'app.asar'));
-fs.writeFileSync(path.join(build,'upstream/provenance.json'),JSON.stringify({platform:process.platform,arch:process.arch,version:lock.desktop.version,source,archive:path.join(resources,'app.asar'),archiveSha256:hash,patchedBaseline:true,electronVersion:lock.desktop.electron,electronSha256:expected},null,2));
+fs.writeFileSync(path.join(build,'upstream/provenance.json'),JSON.stringify({platform:process.platform,arch:process.arch,version:lock.desktop.version,source,archive:path.join(resources,'app.asar'),archiveSha256:hash,patchedBaseline:true,electronVersion,electronSha256:runtimeDigest,hostVersion},null,2));
 // The downloaded Windows directory is never a fallback runtime on Unix.
 // Its immutable ASAR remains available for source-oriented regression fixtures.
-const report={source,archiveSha256:hash,electronSha256:expected,modules:packages};
+const report={source,archiveSha256:hash,electronSha256:runtimeDigest,electronVersion,hostVersion,modules:packages};
 fs.writeFileSync(path.join(build,'unix-runtime.json'),JSON.stringify(report,null,2));
 for(const directory of [unpacked,native,downloads]){
   if(path.dirname(directory)!==build)throw Error('Unexpected temporary directory');

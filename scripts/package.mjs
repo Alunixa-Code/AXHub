@@ -155,7 +155,7 @@ async function stageApp() {
     executable = changeMacMetadata(bundle);
     fuseCandidates = [bundle];
   } else {
-    const names = platform === 'win32' ? ['ChatGPT.exe', 'electron.exe', 'AXHub.exe'] : ['ChatGPT', 'chatgpt', 'codex-desktop', 'electron'];
+    const names = platform === 'win32' ? ['ChatGPT.exe', 'electron.exe', 'AXHub.exe'] : ['ChatGPT', 'chatgpt', 'codex-desktop', 'codex', 'electron'];
     const sourceName = names.find(name => fs.existsSync(path.join(stage, name)));
     if (!sourceName) throw new Error(`No supported Electron executable in ${source}`);
     executable = path.join(stage, `AXHub${suffix}`);
