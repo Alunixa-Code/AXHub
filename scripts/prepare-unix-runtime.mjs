@@ -43,7 +43,14 @@ const executable=process.platform==='darwin'
   :['chatgpt','ChatGPT','codex','electron'].map(name=>path.join(source,name)).find(file=>fs.existsSync(file));
 if(!executable)throw Error('Official shell executable missing');
 const officialMetadata=JSON.parse(asar.extractFile(path.join(source,process.platform==='darwin'?'Contents/Resources/app.asar':'resources/app.asar'),'package.json'));
-const electronVersion=officialMetadata.devDependencies?.electron;
+let electronVersion=officialMetadata.devDependencies?.electron?.match(/\d+\.\d+\.\d+/)?.[0];
+if(!electronVersion){
+  const probe=path.join(downloads,'electron-version.cjs');
+  const result=path.join(downloads,'electron-version.txt');
+  fs.writeFileSync(probe,'const {app}=require("electron");require("fs").writeFileSync(process.env.AXHUB_VERSION_REPORT,process.versions.electron);app.exit(0);');
+  execFileSync(executable,['--no-sandbox',probe],{env:{...process.env,AXHUB_VERSION_REPORT:result},timeout:30000,stdio:'inherit'});
+  electronVersion=fs.readFileSync(result,'utf8').trim();
+}
 if(!/^\d+\.\d+\.\d+$/.test(electronVersion))throw Error('Official shell Electron version unavailable');
 const native=path.join(build,'unix-native'); fs.mkdirSync(native,{recursive:true});
 const packages={'better-sqlite3':'12.11.1','node-pty':'1.1.0','node-hid':'3.4.0','@serialport/bindings-cpp':'12.0.1','node-gyp-build':'4.8.4','@electron/rebuild':'4.2.1'};
