@@ -34,6 +34,12 @@ async function verifyDesktop({app,BrowserWindow},report,{store,gateway}){
         const ready=await window.webContents.executeJavaScript('Boolean(document.getElementById("root")?.textContent.trim()&&document.querySelector(\'[contenteditable="true"],textarea\')&&window.axhubBridge)').catch(()=>false);
         if(!ready)continue;
         result.workspace=true;
+        if(process.platform==='linux'){
+          const id=window.getNativeWindowHandle().readUInt32LE().toString(16);
+          const value=require('node:child_process').execFileSync('xprop',['-id',`0x${id}`,'WM_CLASS'],{encoding:'utf8'});
+          result.windowClass=/axhub/i.test(value);
+          if(!result.windowClass)throw Error('Linux window class is not isolated');
+        }
         fs.writeFileSync(path.join(path.dirname(report),'desktop.png'),(await window.capturePage()).toPNG());
         result.ok=result.sqlite===42&&result.pty&&result.emptyInstall&&result.localVault&&result.gateway;
         return;

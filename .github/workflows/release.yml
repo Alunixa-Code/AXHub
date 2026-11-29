@@ -62,7 +62,7 @@ jobs:
           sudo mkswap /mnt/axhub-build.swap
           sudo swapon /mnt/axhub-build.swap
           sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config libssl-dev libudev-dev libusb-1.0-0-dev libgtk-3-0 libnss3 libasound2t64 libgbm1 libfuse2t64 libtss2-esys-3.0.2-0t64 libtss2-mu-4.0.1-0t64 libtss2-tcti-device0 xvfb patchelf
+          sudo apt-get install -y build-essential pkg-config libssl-dev libudev-dev libusb-1.0-0-dev libgtk-3-0 libnss3 libasound2t64 libgbm1 libfuse2t64 libtss2-esys-3.0.2-0t64 libtss2-mu-4.0.1-0t64 libtss2-tcti-device0 xvfb x11-utils patchelf
           df -h .
           free -h
       - uses: dtolnay/rust-toolchain@stable

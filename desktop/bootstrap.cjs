@@ -36,6 +36,10 @@ app.setName('AXHub');
 app.setPath('userData', runtimeHome);
 app.setPath('sessionData', path.join(runtimeHome, 'Chromium'));
 if (process.platform === 'win32') app.setAppUserModelId('org.axhub.desktop');
+if(process.platform==='linux'){
+  app.setDesktopName('AXHub.desktop');
+  app.commandLine.appendSwitch('class','AXHub');
+}
 process.env.AXHUB_IPC_NAMESPACE = instanceNamespace(runtimeHome);
 if (!app.requestSingleInstanceLock({ product: 'AXHub' })) app.exit(0);
 for (const name of ['enable-gpu-rasterization', 'enable-zero-copy', 'ignore-gpu-blocklist']) app.commandLine.appendSwitch(name);
