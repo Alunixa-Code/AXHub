@@ -11,6 +11,7 @@ try {
   app=await electron.launch({executablePath:stage.executable,args:process.platform==='linux'?['--no-sandbox']:[],
     env:{...process.env,AXHUB_HOME:path.join(directory,'home'),CODEX_HOME:path.join(directory,'home'),AXHUB_USER_DATA:path.join(directory,'userdata')},timeout:90000});
   app.process().stderr?.on('data',data=>{stderr=(stderr+data.toString()).slice(-24000);});
+  app.on('console',message=>console.log('Electron:',message.text()));
   const modules=await app.evaluate(({app})=>{
     const {createRequire}=process.getBuiltinModule('module');
     const nativeRequire=createRequire(app.getAppPath()+'/package.json');
@@ -23,8 +24,8 @@ try {
   console.log(JSON.stringify({nativeModules:modules}));
   const startup=await app.evaluate(async ({app,BrowserWindow,dialog})=>{
     const messages=[];
-    dialog.showErrorBox=(title,content)=>{messages.push({title,content});};
-    dialog.showMessageBox=async options=>{messages.push(options);return {response:options.cancelId??0};};
+    dialog.showErrorBox=(title,content)=>{messages.push({title,content});console.error('Startup dialog',title,content);};
+    dialog.showMessageBox=async options=>{messages.push(options);console.error('Startup dialog',JSON.stringify(options));return {response:options.cancelId??0};};
     const state=await Promise.race([
       Promise.resolve(globalThis[Symbol.for('org.axhub.desktop.startup')]).then(()=> 'ready',error=>error.message),
       new Promise(resolve=>setTimeout(()=>resolve('pending'),30000))]);
