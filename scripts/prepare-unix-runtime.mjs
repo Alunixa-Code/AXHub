@@ -34,8 +34,14 @@ if(process.platform==='darwin'){
   runtimeDigest=await sha256(archive);
   if(runtimeDigest!=='e8ab38df96d6070fd5d4582a606490637728243bb529e9edae19b3f0a6e664d2')throw Error('Official Linux package checksum mismatch');
   execFileSync('dpkg-deb',['-x',archive,runtime],{stdio:'inherit'});
-  const opt=path.join(runtime,'opt');
-  source=fs.readdirSync(opt).map(name=>path.join(opt,name)).find(dir=>fs.existsSync(path.join(dir,'resources/app.asar')));
+  function findApplication(directory,depth=0){
+    if(depth>5)return;
+    if(fs.existsSync(path.join(directory,'resources/app.asar')))return directory;
+    for(const entry of fs.readdirSync(directory,{withFileTypes:true}))if(entry.isDirectory()){
+      const found=findApplication(path.join(directory,entry.name),depth+1);if(found)return found;
+    }
+  }
+  source=findApplication(runtime);
   if(!source)throw Error('Official Linux application layout changed');
 }
 const executable=process.platform==='darwin'

@@ -534,6 +534,11 @@ try {
   // The copied preload must register its local schemes synchronously, before ready.
   require(`../${require('../package.json').axhubUpstreamMain}`);
   startup.then(async () => {
+    if(process.platform!=='win32'&&process.argv.includes('--axhub-unix-smoke')&&process.env.AXHUB_UNIX_SMOKE_REPORT&&process.env.AXHUB_HOME&&process.env.AXHUB_USER_DATA){
+      await app.whenReady();
+      await require('./unix-smoke.cjs').verifyDesktop(electron,process.env.AXHUB_UNIX_SMOKE_REPORT);
+      return;
+    }
     const benchmark = process.argv.includes('--axhub-diff-benchmark') && process.env.AXHUB_DIFF_BENCHMARK_REPORT
       && process.env.AXHUB_DIFF_BENCHMARK_FIXTURES && process.env.AXHUB_HOME && process.env.AXHUB_USER_DATA;
     if (benchmark) {
