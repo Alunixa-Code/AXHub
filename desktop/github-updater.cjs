@@ -44,6 +44,8 @@ class GitHubUpdater {
         headers: { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': `AXHub/${this.version}` },
         redirect: 'error', signal: AbortSignal.timeout(5000),
       });
+      if (response.status===403 && response.headers.get('x-ratelimit-remaining')==='0')
+        return this.update({status:'unavailable'});
       if ([401, 403, 404].includes(response.status)) return this.update({ status: 'private' });
       if (!response.ok) throw new Error('GitHub unavailable');
       const raw = await response.text();

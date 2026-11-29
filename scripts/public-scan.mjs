@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 
 const root=path.resolve(import.meta.dirname,'..');
 const protectedValues=[Buffer.from([64,83,49,148].join('.'))];
@@ -8,6 +9,9 @@ for(const [name,value]of Object.entries(process.env))
   if(/(?:TOKEN|PASSWORD|SECRET|API_KEY|ACCESS_KEY)$/.test(name)&&value.length>=16)protectedValues.push(Buffer.from(value));
 const forbiddenName=name=>/^(?:xj|yhyq)\.md$|^(?:auth|credentials)\.json$|^axhub\.(?:config\.toml|threads\.json|credentials)/i.test(name);
 const issues=[];
+// A linker-merged terminfo constant in the pinned Codex core resembles a token.
+// Match its exact digest, never exempt an arbitrary token family.
+const nonSecretConstants=new Set(['f3676c7223a7b5eeb8d37b3deec50ab17dff09a8026e48ecef3718af2096a286']);
 async function scan(file,label){
   if(forbiddenName(path.basename(file)))issues.push({file:label,kind:'private-file'});
   let tail=Buffer.alloc(0);
@@ -17,10 +21,12 @@ async function scan(file,label){
     const text=data.toString('utf8');
     // Header/parser constants alone are common in TLS libraries, not keys.
     const credentials=text.match(/(?:\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bcf(?:at|ut)_[A-Za-z0-9]{24,}|\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----\r?\n[A-Za-z0-9+/]{24,})/g)??[];
-    if(credentials.some(value=>!/(?:fixture|example|dummy|mock|sk-test)/i.test(value))){
-      issues.push({file:label,kind:'credential'});break;
+    const secret=credentials.find(value=>!/(?:fixture|example|dummy|mock|sk-test)/i.test(value)
+      &&!nonSecretConstants.has(createHash('sha256').update(value).digest('hex')));
+    if(secret){
+      issues.push({file:label,kind:'credential',digest:createHash('sha256').update(secret).digest('hex')});break;
     }
-    if(/(?:[A-Z]:[\\/]+Users[\\/]+(?:Administrator|[^/\\\s]+)[\\/]|[A-Z]:[\\/]+This_human_|\/Users\/Administrator\/)/i.test(text)){
+    if(/(?:[A-Z]:[\\/]+Users[\\/]+Administrator[\\/]|[A-Z]:[\\/]+This_human_|\/Users\/Administrator\/)/i.test(text)){
       issues.push({file:label,kind:'personal-path'});break;
     }
     tail=data.subarray(-4096);

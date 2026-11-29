@@ -5,6 +5,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const root=path.resolve(import.meta.dirname,'..');
 const stage=JSON.parse(fs.readFileSync(path.join(root,'.artifacts/stage-manifest.json')));
+const executableIndex=process.argv.indexOf('--executable');
+const executable=executableIndex<0?stage.executable:path.resolve(process.argv[executableIndex+1]);
 const directory=fs.mkdtempSync(path.join(root,'.artifacts/unix-startup-'));
 const report=path.join(directory,'report.json');
 const home=path.join(directory,'home');
@@ -13,7 +15,7 @@ const env={...process.env,HOME:home,USERPROFILE:home,XDG_CONFIG_HOME:path.join(h
   XDG_CACHE_HOME:path.join(home,'.cache'),AXHUB_HOME:path.join(home,'.codex'),CODEX_HOME:path.join(home,'.codex'),
   AXHUB_DISABLE_USAGE:'1',AXHUB_USER_DATA:path.join(home,'AXHub'),AXHUB_UNIX_SMOKE_REPORT:report};
 for(const key of ['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','OPENAI_API_KEY','CODEX_API_KEY','AXHUB_CONTROL_TOKEN','AXHUB_CONTROL_URL'])delete env[key];
-const child=spawn(stage.executable,['--axhub-unix-smoke','--enable-logging=stderr',
+const child=spawn(executable,['--axhub-unix-smoke','--enable-logging=stderr',
   ...(process.platform==='linux'?['--no-sandbox','--password-store=basic']:[])],{env,stdio:['ignore','pipe','pipe']});
 let stderr='',failure;
 child.stderr.on('data',data=>{stderr=(stderr+data.toString()).slice(-24000);});

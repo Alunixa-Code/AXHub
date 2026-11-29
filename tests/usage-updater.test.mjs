@@ -43,6 +43,9 @@ const asset = {
   digest: `sha256:${crypto.createHash('sha256').update(content).digest('hex')}`,
 };
 test('GitHub updater handles private repositories and unavailable networks without credentials', async t => {
+  const limited=new GitHubUpdater({version:'0.1.10',directory:directory(t),
+    fetchImpl:async()=>new Response('{}',{status:403,headers:{'x-ratelimit-remaining':'0'}})});
+  assert.equal((await limited.check()).status,'unavailable');
   for (const status of [401, 403, 404, 500]) {
     const updater = new GitHubUpdater({ version: '0.1.10', directory: directory(t),
       fetchImpl: async (_url, options) => {

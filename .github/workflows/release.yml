@@ -75,10 +75,8 @@ jobs:
       - name: Restore immutable desktop baseline
         run: node scripts/restore-desktop-baseline.mjs
       - name: Prepare pinned Unix source
-        if: runner.os != 'Windows'
         run: node scripts/prepare-sources.mjs
       - uses: actions/setup-go@v5
-        if: runner.os != 'Windows'
         with:
           go-version: '1.26.10'
           cache: true
@@ -91,11 +89,11 @@ jobs:
         run: |
           node --input-type=module -e 'import fs from "node:fs";import {backendFingerprint}from"./scripts/lib/build-inputs.mjs";const run=process.platform==="darwin"?(process.env.MAC_RUN||"46273332206"):process.platform==="linux"?(process.env.LINUX_RUN||""):"";fs.appendFileSync(process.env.GITHUB_OUTPUT,`fingerprint=${backendFingerprint(process.cwd())}\nrun=${run}\n`)'
       - uses: actions/cache@v4
-        if: runner.os != 'Windows' && steps.backend.outputs.run == ''
+        if: steps.backend.outputs.run == ''
         id: binaries
         with:
           path: .build/bin
-          key: native-bin-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.backend.outputs.fingerprint }}
+          key: native-bin-public-v1-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.backend.outputs.fingerprint }}
       - name: Restore verified native backend artifact
         if: runner.os != 'Windows' && steps.backend.outputs.run != ''
         uses: actions/download-artifact@v4
@@ -107,22 +105,34 @@ jobs:
       - name: Compile native Rust and Go backend
         if: runner.os != 'Windows' && steps.backend.outputs.run == '' && steps.binaries.outputs.cache-hit != 'true'
         run: node scripts/build-native.mjs
+      - name: Compile path-neutral Windows backend on hosted runner
+        if: runner.os == 'Windows' && steps.binaries.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $env:CARGO_ENCODED_RUSTFLAGS = @('-C','link-arg=/STACK:8388608','-C','target-feature=+crt-static',"--remap-path-prefix=$env:USERPROFILE=/axhub/toolchain","--remap-path-prefix=$env:GITHUB_WORKSPACE=/axhub/source") -join [char]31
+          & ./scripts/build-vault.ps1
+          & ./scripts/build-proxy.ps1
+          & ./scripts/build-backend.ps1 -Jobs 4
+          if ($LASTEXITCODE -ne 0) { throw 'Native Windows backend build failed' }
       - name: Preserve native executable permissions and verify execution
-        if: runner.os != 'Windows'
         env:
           BACKEND_RUN: ${{ steps.backend.outputs.run }}
         run: |
           node scripts/verify-native-inputs.mjs
-          chmod 0755 .build/bin/codex .build/bin/CLIProxyAPI
-          .build/bin/codex --version
-          .build/bin/CLIProxyAPI --help >/dev/null 2>&1
+          if [ "$RUNNER_OS" = Windows ]; then
+            .build/bin/codex.exe --version
+            .build/bin/CLIProxyAPI.exe --help >/dev/null 2>&1
+          else
+            chmod 0755 .build/bin/codex .build/bin/CLIProxyAPI
+            .build/bin/codex --version
+            .build/bin/CLIProxyAPI --help >/dev/null 2>&1
+          fi
       - uses: actions/cache/save@v4
-        if: runner.os != 'Windows' && steps.backend.outputs.run == '' && steps.binaries.outputs.cache-hit != 'true'
+        if: steps.backend.outputs.run == '' && steps.binaries.outputs.cache-hit != 'true'
         with:
           path: .build/bin
-          key: native-bin-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.backend.outputs.fingerprint }}
+          key: native-bin-public-v1-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.backend.outputs.fingerprint }}
       - uses: actions/upload-artifact@v4
-        if: runner.os != 'Windows'
         with:
           name: backend-${{ matrix.platform }}-${{ matrix.arch }}
           path: .build/bin/*
@@ -158,6 +168,10 @@ jobs:
       - name: Native installer packages
         run: |
           if [ "$RUNNER_OS" = Windows ]; then node scripts/package-windows-portable.mjs --installer-zip; else node scripts/package-unix-release.mjs; fi
+      - name: Verify final DMG and Linux installer payloads
+        if: runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node scripts/verify-installers.mjs; else node scripts/verify-installers.mjs; fi
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.platform }}-${{ matrix.arch }}
