@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 180
     env:
       GH_TOKEN: ${{ github.token }}
-      AXHUB_BUILD_JOBS: ${{ runner.os == 'Linux' && '2' || '3' }}
+      AXHUB_BUILD_JOBS: ${{ matrix.platform == 'linux' && '2' || '3' }}
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
