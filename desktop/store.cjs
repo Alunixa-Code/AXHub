@@ -233,15 +233,16 @@ class HubStore {
   writeCatalog(){
     // The native startup config reader requires a nonempty catalog before the
     // settings UI exists. Keep this bootstrap entry out of configured routes.
-    const models=this.data.models.length ? this.data.models : [
+    const empty=this.data.models.length===0;
+    const models=!empty ? this.data.models : [
       {id:'axhub-setup',name:'AXHub',model:'axhub-setup',provider_id:'AXHub',kernel:'codex'},
     ];
     const catalog={models:models.map((configured,index)=>{
       const model=structuredClone(this.modelTemplate);
       model.slug=configured.id;
       const provider=this.data.providers.find(p=>p.id===configured.provider_id);
-      model.display_name=`${configured.name} · ${provider?.name??configured.provider_id} · ${configured.kernel === 'codex' ? 'Codex' : configured.kernel === 'claude' ? 'Claude' : configured.kernel.toUpperCase()}`;
-      model.description=`${configured.model} · ${provider?.name??configured.provider_id} · ${configured.kernel}`;
+      model.display_name=empty ? 'No model configured (open Settings)' : `${configured.name} · ${provider?.name??configured.provider_id} · ${configured.kernel === 'codex' ? 'Codex' : configured.kernel === 'claude' ? 'Claude' : configured.kernel.toUpperCase()}`;
+      model.description=empty ? 'Add a provider and model in Settings → AXHub before sending a message.' : `${configured.model} · ${provider?.name??configured.provider_id} · ${configured.kernel}`;
       model.tool_mode='direct';
       model.use_responses_lite=false;
       model.multi_agent_version=null;

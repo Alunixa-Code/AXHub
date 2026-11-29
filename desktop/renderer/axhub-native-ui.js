@@ -1,5 +1,5 @@
 import {
-  ggn as react, pnn as initReact, wD as Button, ED as initButton,
+  ggn as react, pnn as initReact, $fn as reactClient, wD as Button, ED as initButton,
   yb as Row, Sb as initRow, db as Block, fb as initBlock,
   tw as Switch, rw as initSwitch, ohn as hostMessages, xQt as initMessages,
   zun as Dialog, Vun as DialogContent, Wun as DialogPortal, Gun as DialogTitle, Hun as DialogDescription, Bun as DialogClose, qun as initDialog,
@@ -14,6 +14,7 @@ initSection(); initGroup(); initInputs(); initSelect(); initMessages();
 initDialog();
 const React = react();
 const h = React.createElement;
+export const createRoot = element => reactClient().createRoot(element);
 function navigateSettings() {
   hostMessages.dispatchHostMessage({ type: 'navigate-to-route', path: '/settings/axhub' });
 }

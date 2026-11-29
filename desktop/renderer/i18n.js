@@ -789,3 +789,15 @@ for (const [locale, label] of Object.entries({
   fr: 'Vérifiez la connexion, l’ID utilisateur, le jeton et ses autorisations, puis réessayez.',
   de: 'Verbindung, Benutzer-ID, Zugriffstoken und Berechtigungen prüfen und erneut versuchen.',
 })) dictionaries[locale].builtinRequestFailed = label;
+const setupLabels = {
+  en: ['No model configured (open Settings)', 'Set up a model', 'Please add a provider and model in Settings → AXHub before sending a message.', 'Open AXHub settings'],
+  'zh-CN': ['未配置模型（请前往设置添加）', '请先配置模型', '请先在【设置 → AXHub】中添加服务商与模型。', '打开 AXHub 设置'],
+  'zh-TW': ['尚未設定模型（請前往設定新增）', '請先設定模型', '請先在【設定 → AXHub】中新增服務商與模型。', '開啟 AXHub 設定'],
+  ja: ['モデル未設定（設定から追加）', 'モデルを設定してください', '送信する前に「設定 → AXHub」でプロバイダーとモデルを追加してください。', 'AXHub 設定を開く'],
+  ko: ['모델 미설정 (설정에서 추가)', '모델을 설정하세요', '메시지를 보내기 전에 설정 → AXHub에서 공급자와 모델을 추가하세요.', 'AXHub 설정 열기'],
+  es: ['Sin modelo configurado (abre Ajustes)', 'Configura un modelo', 'Añade un proveedor y un modelo en Ajustes → AXHub antes de enviar un mensaje.', 'Abrir ajustes de AXHub'],
+  fr: ['Aucun modèle configuré (ouvrir les paramètres)', 'Configurer un modèle', 'Ajoutez un fournisseur et un modèle dans Paramètres → AXHub avant d’envoyer un message.', 'Ouvrir les paramètres AXHub'],
+  de: ['Kein Modell konfiguriert (Einstellungen öffnen)', 'Modell einrichten', 'Vor dem Senden unter Einstellungen → AXHub einen Anbieter und ein Modell hinzufügen.', 'AXHub-Einstellungen öffnen'],
+};
+for (const [locale, values] of Object.entries(setupLabels))
+  ['setupPlaceholder', 'setupRequiredTitle', 'setupRequiredMessage', 'setupOpenSettings'].forEach((key, index) => { dictionaries[locale][key] = values[index]; });

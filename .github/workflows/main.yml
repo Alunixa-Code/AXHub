@@ -14,3 +14,5 @@ jobs:
     with:
       # Restore verifies the backend source fingerprint before Windows packaging.
       build_inputs_tag: windows-build-inputs-0.1.14
+      # This Node/Electron hotfix validates the existing source-matched binary.
+      run_rust_tests: false

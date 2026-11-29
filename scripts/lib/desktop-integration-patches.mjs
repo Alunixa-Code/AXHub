@@ -43,9 +43,17 @@ export function patchNativeEdit(source) {
 }
 
 export function patchNativeDraftBindings(source) {
-  source = replace(source,
+  if (!source.includes('await globalThis.__axhubEnsureModel?.()')) source = replace(source,
     'async sendRequest(e,t,n){if(this.dispatchMessage==null)throw Error(`AppServerRequestClient is missing a message dispatcher`);return e===`config/read`?this.sendConfigReadRequest(t,n):this.enqueueRequest(e,t,e===`plugin/list`&&n?.timeoutMs==null?{...n,timeoutMs:Afn}:n)}',
     'async sendRequest(e,t,n){if(this.dispatchMessage==null)throw Error(`AppServerRequestClient is missing a message dispatcher`);if(globalThis.axhubBridge&&this.hostId===`local`&&e===`turn/start`)await globalThis.axhubBridge.invoke(`claim-draft`,{thread_id:t.threadId,model_id:t.model??t.collaborationMode?.settings?.model});let r=await(e===`config/read`?this.sendConfigReadRequest(t,n):this.enqueueRequest(e,t,e===`plugin/list`&&n?.timeoutMs==null?{...n,timeoutMs:Afn}:n));if(globalThis.axhubBridge&&this.hostId===`local`&&e===`thread/start`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:r.thread.id});return r}',
+  );
+  source = replace(source,
+    'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`turn/start`)await globalThis.axhubBridge.invoke(`claim-draft`,{thread_id:t.threadId,model_id:t.model??t.collaborationMode?.settings?.model});',
+    'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`turn/start`){if(await globalThis.__axhubEnsureModel?.()===!1)throw Error(globalThis.__axhubSetupMessage?.()??`Add a provider and model in Settings → AXHub before sending a message.`);await globalThis.axhubBridge.invoke(`claim-draft`,{thread_id:t.threadId,model_id:t.model??t.collaborationMode?.settings?.model});}',
+  );
+  source = replace(source,
+    'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`thread/start`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:r.thread.id});return r}',
+    'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`model/list`){let label=globalThis.__axhubSetupLabel?.();if(label)for(let model of r.data??[])if(model.id===`axhub-setup`)model.displayName=label}if(globalThis.axhubBridge&&this.hostId===`local`&&e===`thread/start`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:r.thread.id});return r}',
   );
   return replace(source,
     'return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)',

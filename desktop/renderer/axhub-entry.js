@@ -4,12 +4,14 @@ import { translator, localeFor } from './i18n.js';
 import { mountBackground } from './axhub-background.js';
 import { mountImagegenResults } from './axhub-media.js';
 import { mountStartupAnimation } from './startup-animation.js';
+import { mountModelSetup } from './model-setup.js';
 
 let mounted = false;
 function start() {
   if (mounted || !window.axhubBridge || !document.getElementById('root')) return false;
   mounted = true;
   globalThis.__axhubCloudUnavailable = () => translator(localeFor(document.documentElement.lang || navigator.language))('cloudUnavailable');
+  const disposeSetup = mountModelSetup();
   const disposeComposer = mountComposerRoute();
   const disposeBackground = mountBackground();
   const disposeMedia = mountImagegenResults();
@@ -17,6 +19,7 @@ function start() {
   const unsubscribe = window.axhubBridge.onOpenSettings(navigateSettings);
   window.addEventListener('pagehide', () => {
     disposeComposer();
+    disposeSetup();
     disposeBackground();
     disposeMedia();
     disposeStartup();

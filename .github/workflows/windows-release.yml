@@ -7,12 +7,19 @@ on:
         type: string
         required: false
         default: ''
+      run_rust_tests:
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       build_inputs_tag:
         description: Immutable release containing Windows runtime and source-matched compiled backend
         required: true
         default: windows-build-inputs-0.1.14
+      run_rust_tests:
+        description: Run native Rust unit tests (disable for Node-only hotfixes)
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -36,12 +43,15 @@ jobs:
       - name: Statistics service regression tests
         run: python -B services/stats/test_server.py
       - uses: dtolnay/rust-toolchain@stable
+        if: inputs.run_rust_tests
         with:
           toolchain: 1.95.0
       - uses: Swatinem/rust-cache@v2
+        if: inputs.run_rust_tests
         with:
           workspaces: backend/native
       - name: Rust regression tests
+        if: inputs.run_rust_tests
         run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml
       - name: Restore immutable Windows build inputs
         env:

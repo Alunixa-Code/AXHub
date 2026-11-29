@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { createRequire } from 'node:module';
+import { Rpc } from '../scripts/verify-backend.mjs';
 const require = createRequire(import.meta.url);
 const { HubStore, parseGatewayConfig } = require('../desktop/store.cjs');
 const { startControl } = require('../desktop/control.cjs');
@@ -13,7 +14,7 @@ function setup() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-store-'));
   const encryption = { isEncryptionAvailable: () => true, encryptString: value => Buffer.from(`encrypted-fixture:${value}`), decryptString: value => value.toString().replace('encrypted-fixture:', '') };
   const store = new HubStore(directory, encryption);
-  return { store, directory, cleanup: () => fs.rmSync(directory, { recursive: true, force: true }) };
+  return { store, directory, cleanup: () => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) };
 }
 test('fresh installations and removal of the last model keep the native startup catalog valid',()=>{
   const {store,directory,cleanup}=setup();
@@ -22,10 +23,16 @@ test('fresh installations and removal of the last model keep the native startup 
     assert.equal(catalog().length,1);
     assert.equal(catalog()[0].slug,'axhub-setup');
     assert.equal(catalog()[0].is_default,true);
+    assert.equal(typeof catalog()[0].context_window,'number');
+    assert(catalog()[0].context_window>0);
+    assert.equal(catalog()[0].display_name,'No model configured (open Settings)');
     assert.equal(store.state().models.length,0);
+    assert.equal(store.state().providers.length,0);
+    assert(!fs.existsSync(path.join(directory,'config.toml')));
     store.saveProvider({id:'p',name:'Local',base_url:'http://127.0.0.1:8317/v1',protocol:'responses'});
     store.saveModel({id:'m',name:'Model',provider_id:'p',model:'real-model',kernel:'codex'});
     assert.deepEqual(catalog().map(model=>model.slug),['m']);
+    assert(!catalog().some(model=>model.slug==='axhub-setup'));
     store.removeModel('m');
     assert.equal(catalog()[0].slug,'axhub-setup');
     assert.equal(store.state().models.length,0);
@@ -33,6 +40,41 @@ test('fresh installations and removal of the last model keep the native startup 
     assert.equal(restarted.state().models.length,0);
     assert.equal(catalog()[0].slug,'axhub-setup');
   } finally {cleanup();}
+});
+const nativeBinary=process.env.AXHUB_TEST_BACKEND||path.resolve('.build/bin',process.platform==='win32'?'codex.exe':'codex');
+test('fresh and cleared configurations boot the unchanged native app-server and hot-replace the setup model',{
+  skip:!fs.existsSync(nativeBinary),timeout:60000,
+},async()=>{
+  const {store,directory,cleanup}=setup();
+  let rpc;
+  const stop=async()=>{
+    if(!rpc)return;
+    await rpc.stop();
+    if(rpc.child.exitCode===null)await new Promise(resolve=>rpc.child.once('close',resolve));
+    if(!rpc.log.closed)await new Promise(resolve=>rpc.log.once('close',resolve));
+    rpc=null;
+  };
+  try{
+    const env={...process.env,CODEX_HOME:directory,AXHUB_MODE:'1',AXHUB_CONFIG:store.file};
+    for(const key of ['AXHUB_CONTROL_URL','AXHUB_CONTROL_TOKEN','OPENAI_API_KEY','CODEX_API_KEY'])delete env[key];
+    const start=async()=>{
+      rpc=new Rpc(nativeBinary,env,directory,path.join(directory,`backend-${Date.now()}.log`));
+      await rpc.init();
+      await rpc.call('config/read',{includeLayers:false});
+      return rpc.call('model/list',{limit:100,includeHidden:true});
+    };
+    assert((await start()).data.some(model=>model.id==='axhub-setup'));
+    store.saveProvider({id:'p',name:'Local',base_url:'http://127.0.0.1:8317/v1',protocol:'responses'});
+    store.saveModel({id:'first',name:'First',model:'upstream-first',provider_id:'p',kernel:'codex'});
+    let models=(await rpc.call('model/list',{limit:100,includeHidden:true})).data;
+    assert(models.some(model=>model.id==='first'));
+    assert(!models.some(model=>model.id==='axhub-setup'));
+    store.removeModel('first');
+    models=(await rpc.call('model/list',{limit:100,includeHidden:true})).data;
+    assert(models.some(model=>model.id==='axhub-setup'));
+    await stop();
+    assert((await start()).data.some(model=>model.id==='axhub-setup'));
+  }finally{await stop();cleanup();}
 });
 test('configuration is isolated and API keys never enter TOML or GUI state', () => {
   const {store,directory,cleanup}=setup();
