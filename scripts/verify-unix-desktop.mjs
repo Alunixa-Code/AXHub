@@ -24,6 +24,22 @@ try {
   console.log(JSON.stringify({nativeModules:modules}));
   const startup=await app.evaluate(async ({app,BrowserWindow,dialog})=>{
     const messages=[];
+    const originalExit=app.exit.bind(app);
+    app.exit=code=>{
+      const fs=process.getBuiltinModule('fs'),path=process.getBuiltinModule('path');
+      const files=[];
+      function scan(directory,depth=0){
+        if(depth>5||!fs.existsSync(directory))return;
+        for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
+          const file=path.join(directory,entry.name);
+          if(entry.isDirectory())scan(file,depth+1);
+          else if(/\.log$/.test(entry.name)&&files.length<10)files.push({file,text:fs.readFileSync(file).subarray(-16000).toString()});
+        }
+      }
+      scan(app.getPath('logs'));scan(app.getPath('userData'));
+      process.stderr.write(JSON.stringify({exit:code,stack:new Error().stack,files})+'\n');
+      originalExit(code);
+    };
     dialog.showErrorBox=(title,content)=>{messages.push({title,content});console.error('Startup dialog',title,content);};
     dialog.showMessageBox=async options=>{messages.push(options);console.error('Startup dialog',JSON.stringify(options));return {response:options.cancelId??0};};
     const state=await Promise.race([
