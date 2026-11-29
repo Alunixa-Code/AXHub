@@ -18,9 +18,12 @@ export function resolveDesktopBaseline(root, windowsApps = 'C:\\Program Files\\W
   const cache = path.join(root, '.build/upstream');
   const provenanceFile = path.join(cache, 'provenance.json');
   const previous = fs.existsSync(provenanceFile) ? json(provenanceFile) : {};
+  if (process.platform !== 'win32' && previous.platform === process.platform && previous.archive && fs.existsSync(previous.archive) && previous.source && fs.existsSync(previous.source)) return previous;
   const runtime = path.join(cache, 'runtime');
-  if (fs.existsSync(path.join(runtime, 'resources/app.asar'))) {
-    return { ...previous, source: runtime, archive: path.join(runtime, 'resources/app.asar'), cached: true };
+  const cachedSource = process.platform === 'darwin' ? path.join(runtime, 'Electron.app') : runtime;
+  const cachedArchive = path.join(cachedSource, process.platform === 'darwin' ? 'Contents/Resources/app.asar' : 'resources/app.asar');
+  if (fs.existsSync(cachedArchive) && (process.platform === 'win32' || previous.platform === process.platform)) {
+    return { ...previous, source: cachedSource, archive: cachedArchive, cached: true };
   }
   // Earlier AXHub builds cached the unpacked ASAR and managed stage separately.
   // Recover that exact pinned runtime without depending on an expired Store path.

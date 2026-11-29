@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   windows:
+    if: ${{ !contains(github.event.head_commit.message, '[unix-release]') }}
     uses: ./.github/workflows/windows-release.yml
     with:
       # Restore verifies the backend source fingerprint before Windows packaging.

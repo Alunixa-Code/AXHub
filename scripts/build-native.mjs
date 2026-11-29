@@ -67,8 +67,11 @@ if(windows) {
   };
   execFileSync('cargo',[`+${lock.codex.rust}`,'build','--release','-p','codex-cli','--bin','codex','--target',target],{cwd:path.join(source,'codex-rs'),env,stdio:'inherit'});
   fs.copyFileSync(path.join(env.CARGO_TARGET_DIR,target,'release/codex'),path.join(bin,'codex'));
-  execFileSync('go',['build','-trimpath','-ldflags',`-s -w -X main.Version=axhub-${appVersion}`,'-o',path.join(bin,'CLIProxyAPI'),'./cmd/server'],{
-    cwd:path.join(root,'.references/proxy'),env:{...process.env,CGO_ENABLED:'0'},stdio:'inherit',
-  });
+  const overlay=execFileSync(process.execPath,[path.join(root,'scripts/proxy-overlay.mjs'),'create'],{cwd:root,encoding:'utf8'}).trim();
+  try {
+    execFileSync('go',['build','-trimpath','-overlay',overlay,'-ldflags',`-s -w -X main.Version=axhub-${appVersion}`,'-o',path.join(bin,'CLIProxyAPI'),'./cmd/server'],{
+      cwd:path.join(root,'.references/proxy'),env:{...process.env,CGO_ENABLED:'0'},stdio:'inherit',
+    });
+  } finally { execFileSync(process.execPath,[path.join(root,'scripts/proxy-overlay.mjs'),'clean',overlay],options); }
   for(const file of ['codex','CLIProxyAPI'])fs.chmodSync(path.join(bin,file),0o755);
 }

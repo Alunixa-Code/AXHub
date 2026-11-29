@@ -39,7 +39,9 @@ test('native Guardian reviews third-party commands with the active route and enf
       const tools=(body.tools??[]).flatMap(tool=>tool.type==='namespace'?tool.tools.map(child=>({...child,namespace:tool.name})):[tool]);
       const name=active.kernel==='agy'?'run_command':active.kernel==='claude'?'Bash':active.kernel==='dsh'?'shell':'exec_command';
       const tool=tools.find(tool=>tool.name===name);assert(tool,`Missing ${name}`);
-      const command=`[System.IO.File]::WriteAllText('${path.join(workspace,active.file).replaceAll("'","''")}','ok')`;
+      const command=process.platform==='win32'
+        ? `[System.IO.File]::WriteAllText('${path.join(workspace,active.file).replaceAll("'","''")}','ok')`
+        : `printf ok > '${path.join(workspace,active.file).replaceAll("'", "'\\''")}'`;
       const args=name==='exec_command'?{cmd:command,tty:false,login:false,sandbox_permissions:'require_escalated',justification:'Run the explicitly requested local fixture operation'}:{command,timeout:5000};
       send({type:'response.output_item.done',item:{type:'function_call',id:`call_${requests.length}`,call_id:`call_${requests.length}`,name,arguments:JSON.stringify(args),...(tool.namespace?{namespace:tool.namespace}:{})}});
     }else{

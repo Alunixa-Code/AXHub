@@ -1,0 +1,165 @@
+name: macOS and Linux release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing release receiving macOS and Linux assets
+        default: v0.1.14
+        required: true
+      build_inputs_tag:
+        description: Immutable desktop source baseline
+        default: windows-build-inputs-0.1.14
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: unix-release-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: darwin
+            arch: arm64
+          - os: ubuntu-24.04
+            platform: linux
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      AXHUB_BUILD_JOBS: '3'
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.10'
+          cache: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - name: Validate target release and host
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          TARGET_PLATFORM: ${{ matrix.platform }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          node -e 'const p=require("./package.json");if(process.env.RELEASE_TAG!=="v"+p.version||process.platform!==process.env.TARGET_PLATFORM||process.arch!==process.env.TARGET_ARCH)throw Error("Release or runner mismatch")'
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
+      - name: Linux build and packaging dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev libudev-dev libusb-1.0-0-dev libgtk-3-0 libnss3 libasound2t64 libgbm1 libfuse2t64 xvfb patchelf
+      - run: npm ci
+      - name: Restore verified desktop baseline only
+        env:
+          INPUT_TAG: ${{ inputs.build_inputs_tag }}
+        run: |
+          mkdir -p .build/baseline-download
+          gh release download "$INPUT_TAG" --repo "$GITHUB_REPOSITORY" --pattern '*windows-build-inputs.zip' --dir .build/baseline-download
+          python3 - <<'PY'
+          import hashlib,json,pathlib,zipfile
+          root=pathlib.Path('.build')
+          archive=next((root/'baseline-download').glob('*.zip'))
+          with zipfile.ZipFile(archive) as z:
+              manifest=json.loads(z.read('input-manifest.json'))
+              for name in z.namelist():
+                  if name in ('input-manifest.json','upstream/provenance.json') or name.startswith('upstream/runtime/resources/app.asar'):
+                      target=(root/name).resolve()
+                      assert target.is_relative_to(root.resolve())
+                      z.extract(name,root)
+              source=root/'upstream/runtime/resources/app.asar'
+              assert hashlib.file_digest(source.open('rb'),'sha256').hexdigest()==manifest['hashes']['upstream/runtime/resources/app.asar']
+          archive.unlink()
+          PY
+      - name: Native Electron runtime and addons
+        run: node scripts/prepare-unix-runtime.mjs
+      - name: Prepare pinned backend sources
+        run: node scripts/prepare-sources.mjs
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .build/cargo-target
+            .build/v8
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: unix-native-${{ matrix.platform }}-${{ matrix.arch }}-${{ hashFiles('backend/**', 'scripts/patch-backend.mjs', 'scripts/lib/shared-history-patches.mjs', 'scripts/lib/context-budget-patches.mjs', 'upstream.lock.json') }}
+          restore-keys: unix-native-${{ matrix.platform }}-${{ matrix.arch }}-
+      - name: Build Rust backend and loopback gateway
+        run: node scripts/build-native.mjs
+      - name: Rust regression tests
+        run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml -j 3
+      - name: Patch desktop and create native stage
+        run: |
+          node scripts/patch-desktop.mjs
+          node scripts/package.mjs --stage-only
+      - name: Install headless UI test browser
+        run: npx playwright install chromium
+      - name: Test exact native stage
+        run: |
+          export AXHUB_TEST_ASAR="$(node -p 'require("./.artifacts/stage-manifest.json").resources')/app.asar"
+          export AXHUB_TEST_BACKEND="$(node -p 'require("./.artifacts/stage-manifest.json").resources')/bin/codex"
+          npm test
+      - name: Verify packaged desktop startup and native addons
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node scripts/verify-unix-desktop.mjs; else node scripts/verify-unix-desktop.mjs; fi
+      - name: Package DMG ZIP or AppImage DEB
+        run: node scripts/package-unix-release.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unix-${{ matrix.platform }}-${{ matrix.arch }}
+          path: .artifacts/releases/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Preserve diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            .build/unix-runtime.json
+            .artifacts/stage-manifest.json
+            .build/desktop-patches.json
+          if-no-files-found: ignore
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: unix-*
+          path: release-assets
+          merge-multiple: true
+      - name: Verify and attach both platforms to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          root=pathlib.Path('release-assets')
+          manifests=list(root.glob('*-manifest.json'))
+          assert len(manifests)==2
+          for file in manifests:
+              manifest=json.loads(file.read_text())
+              for item in manifest['artifacts']:
+                  binary=root/item['name']
+                  assert binary.stat().st_size==item['bytes']
+                  assert hashlib.file_digest(binary.open('rb'),'sha256').hexdigest()==item['sha256']
+          PY
+          gh release upload "$RELEASE_TAG" release-assets/* --repo "$GITHUB_REPOSITORY"

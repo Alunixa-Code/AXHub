@@ -1,0 +1,26 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { _electron as electron } from 'playwright';
+
+const root=path.resolve(import.meta.dirname,'..');
+const stage=JSON.parse(fs.readFileSync(path.join(root,'.artifacts/stage-manifest.json')));
+const directory=fs.mkdtempSync(path.join(root,'.artifacts/unix-startup-'));
+let app;
+try {
+  app=await electron.launch({executablePath:stage.executable,args:process.platform==='linux'?['--no-sandbox']:[],
+    env:{...process.env,AXHUB_HOME:path.join(directory,'home'),CODEX_HOME:path.join(directory,'home'),AXHUB_USER_DATA:path.join(directory,'userdata')},timeout:90000});
+  const modules=await app.evaluate(async({app})=>{
+    const {createRequire}=await import('node:module');
+    const require=createRequire(app.getAppPath()+'/package.json');
+    const Database=require('better-sqlite3'), db=new Database(':memory:');
+    const value=db.prepare('select 42 as value').get().value; db.close();
+    const pty=require('node-pty');
+    if(value!==42||typeof pty.spawn!=='function')throw Error('Native addon verification failed');
+    return {name:app.getName(),electron:process.versions.electron,arch:process.arch,sqlite:value,pty:true};
+  });
+  const window=await app.firstWindow({timeout:90000});
+  await window.waitForFunction(()=>Boolean(document.getElementById('root')?.textContent.trim()&&window.axhubBridge),{},{timeout:90000});
+  await window.screenshot({path:path.join(directory,'desktop.png')});
+  fs.writeFileSync(path.join(root,'.artifacts/unix-startup.json'),JSON.stringify({ok:true,...modules,url:window.url()},null,2));
+  console.log(JSON.stringify({ok:true,...modules}));
+} finally { await app?.close(); }

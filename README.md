@@ -39,6 +39,8 @@ AXHub 把原生桌面端的交互体验、四大原生协议、四套执行内�
 
 从 [GitHub Releases](https://github.com/Alunixa-Code/AXHub/releases/latest) 下载 Windows x64 安装版、便携 EXE 或解压即用 ZIP；各版本附带 SHA256 校验文件喵~
 
+macOS arm64 与 Linux x64 发行包由独立的 `macOS and Linux release` 手动工作流构建，分别生成 DMG／ZIP 和 AppImage／DEB，并附各平台 manifest 与 SHA256 校验文件喵~
+
 1. 安装版运行 `AXHub-<版本>-Setup-x64.exe`，ZIP 版解压后运行 `AXHub.exe` 喵~
 2. 打开原生「设置 → AXHub → 服务商」，填写 Base URL、API Key 与接口协议，可先测试连接喵~
 3. 在「模型与内核」添加上游模型 ID、绑定服务商与默认内核，然后打开项目开始对话喵~
