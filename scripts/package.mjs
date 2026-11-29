@@ -170,13 +170,34 @@ async function stageApp() {
   let fuseTarget, originalFuses;
   for (const candidate of fuseCandidates) {
     if (!fs.existsSync(candidate)) continue;
-    try { originalFuses = await getCurrentFuseWire(candidate); fuseTarget = candidate; break; }
+    try {
+      if(platform==='darwin'){
+        // @electron/fuses rewrites every path containing .app to a stock
+        // framework path. Work on a temporary plain file for renamed Owl shells.
+        const temporary=path.join(stage,'fuse-binary');
+        fs.copyFileSync(candidate,temporary);
+        try { originalFuses=await getCurrentFuseWire(temporary); }
+        finally { fs.unlinkSync(temporary); }
+      }else originalFuses = await getCurrentFuseWire(candidate);
+      fuseTarget = candidate; break;
+    }
     catch (error) { if (!/Could not find sentinel/.test(error.message)) throw error; }
   }
   if (!fuseTarget) throw new Error('No Electron fuse wire was found in the staged application');
   const integrity = FuseV1Options.EnableEmbeddedAsarIntegrityValidation;
-  await flipFuses(fuseTarget, { version: FuseVersion.V1, [integrity]: false });
-  const fuses = await getCurrentFuseWire(fuseTarget);
+  let fuses;
+  if(platform==='darwin'){
+    const temporary=path.join(stage,'fuse-binary');
+    fs.copyFileSync(fuseTarget,temporary);
+    try {
+      await flipFuses(temporary,{version:FuseVersion.V1,[integrity]:false});
+      fuses=await getCurrentFuseWire(temporary);
+      fs.copyFileSync(temporary,fuseTarget);
+    }finally{fs.unlinkSync(temporary);}
+  }else{
+    await flipFuses(fuseTarget, { version: FuseVersion.V1, [integrity]: false });
+    fuses = await getCurrentFuseWire(fuseTarget);
+  }
   for (const [key, state] of Object.entries(originalFuses)) {
     if (key === String(integrity) ? fuses[key] !== 48 : fuses[key] !== state) {
       throw new Error(`Unexpected change to Electron fuse ${key}`);
