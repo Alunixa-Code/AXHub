@@ -30,6 +30,8 @@ mac:
     - zip
   category: public.app-category.developer-tools
 linux:
+  maintainer: AXHub contributors <opensource@users.noreply.github.com>
+  vendor: AXHub contributors
   icon: desktop/assets/axhub.png
   desktop:
     entry:

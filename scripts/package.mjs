@@ -210,7 +210,19 @@ async function stageApp() {
     }
   }
   if (platform === 'darwin') {
-    execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', process.env.AXHUB_MAC_SIGN_IDENTITY ?? '-', '--preserve-metadata=entitlements,flags,runtime', bundle]);
+    // Vendor restricted entitlements and application identifiers cannot be
+    // carried into an ad-hoc application with an independent Bundle ID.
+    const entitlements=path.join(stage,'entitlements.plist');
+    fs.writeFileSync(entitlements,`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>com.apple.security.cs.allow-jit</key><true/>
+<key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+<key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict></plist>`);
+    execFileSync('/usr/bin/codesign', ['--force', '--deep', '--sign', process.env.AXHUB_MAC_SIGN_IDENTITY ?? '-',
+      '--entitlements',entitlements, bundle]);
+    fs.unlinkSync(entitlements);
     execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
   }
   return {

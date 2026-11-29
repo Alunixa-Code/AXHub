@@ -23,19 +23,19 @@ child.stdout.on('data',data=>{stderr=(stderr+data.toString()).slice(-24000);});
 child.once('error',error=>{failure=error;});
 try{
   const deadline=Date.now()+110000;
-  while(!fs.existsSync(report)&&child.exitCode===null&&!failure&&Date.now()<deadline)await delay(200);
+  while(!fs.existsSync(report)&&child.exitCode===null&&child.signalCode===null&&!failure&&Date.now()<deadline)await delay(200);
   if(failure)throw failure;
   if(!fs.existsSync(report)){
     const phases=fs.existsSync(`${report}.phases`)?fs.readFileSync(`${report}.phases`,'utf8'):'none';
     console.error(JSON.stringify({phases,resources:fs.readdirSync(stage.resources)}));
-    if(process.platform==='darwin'&&child.pid&&child.exitCode===null){
+    if(process.platform==='darwin'&&child.pid&&child.exitCode===null&&child.signalCode===null){
       try{
         const sample=execFileSync('/usr/bin/sample',[String(child.pid),'1','1'],{encoding:'utf8',timeout:10000,maxBuffer:2*1024*1024});
         fs.writeFileSync(path.join(root,'.artifacts/macos-native-sample.txt'),sample);
         console.error(sample.slice(0,14000));
       }catch{ /* Keep the original startup failure. */ }
     }
-    throw Error(`Native desktop produced no report (exit ${child.exitCode}): ${stderr}`);
+    throw Error(`Native desktop produced no report (exit ${child.exitCode}, signal ${child.signalCode}): ${stderr}`);
   }
   const result=JSON.parse(fs.readFileSync(report));
   fs.writeFileSync(path.join(root,'.artifacts/unix-startup.json'),JSON.stringify(result,null,2));
