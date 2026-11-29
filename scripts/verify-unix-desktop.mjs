@@ -11,11 +11,15 @@ const directory=fs.mkdtempSync(path.join(root,'.artifacts/unix-startup-'));
 const report=path.join(directory,'report.json');
 const home=path.join(directory,'home');
 fs.mkdirSync(home);
+const userData=path.join(home,process.platform==='darwin'?'Library/Application Support':process.platform==='win32'?'AppData/Roaming':'.config','AXHub');
+fs.mkdirSync(userData,{recursive:true});
 const env={...process.env,HOME:home,USERPROFILE:home,XDG_CONFIG_HOME:path.join(home,'.config'),
   XDG_CACHE_HOME:path.join(home,'.cache'),AXHUB_HOME:path.join(home,'.codex'),CODEX_HOME:path.join(home,'.codex'),
-  AXHUB_DISABLE_USAGE:'1',AXHUB_USER_DATA:path.join(home,'AXHub'),AXHUB_UNIX_SMOKE_REPORT:report};
+  APPDATA:path.join(home,'AppData/Roaming'),LOCALAPPDATA:path.join(home,'AppData/Local'),
+  CODEX_ELECTRON_USER_DATA_PATH:userData,AXHUB_DISABLE_USAGE:'1',AXHUB_USER_DATA:userData,AXHUB_UNIX_SMOKE_REPORT:report};
+fs.mkdirSync(path.join(userData,'Chromium'),{recursive:true});
 for(const key of ['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','OPENAI_API_KEY','CODEX_API_KEY','AXHUB_CONTROL_TOKEN','AXHUB_CONTROL_URL'])delete env[key];
-const child=spawn(executable,['--axhub-unix-smoke','--enable-logging=stderr',
+const child=spawn(executable,['--axhub-unix-smoke',`--user-data-dir=${userData}`,'--enable-logging=stderr',
   ...(process.platform==='linux'?['--no-sandbox','--password-store=basic']:[])],{env,stdio:['ignore','pipe','pipe']});
 let stderr='',failure;
 child.stderr.on('data',data=>{stderr=(stderr+data.toString()).slice(-24000);});

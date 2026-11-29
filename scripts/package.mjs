@@ -156,6 +156,11 @@ async function stageApp() {
   const hostMetadata=path.join(resources,'owl-electron-app.json');
   if(fs.existsSync(hostMetadata))fs.writeFileSync(hostMetadata,JSON.stringify({runtimeName:'owl'}));
   if(platform==='darwin')fs.copyFileSync(path.join(root,'desktop/assets/axhub.icns'),path.join(resources,'axhub.icns'));
+  if(platform!=='win32'){
+    const helper=path.join(resources,'app.asar.unpacked/node_modules/node-pty/build/Release/spawn-helper');
+    if(platform==='darwin'&&!fs.existsSync(helper))throw Error('Native PTY spawn-helper is missing from unpacked payload');
+    if(fs.existsSync(helper))fs.chmodSync(helper,0o755);
+  }
   let fuseCandidates;
   if (platform === 'darwin') {
     executable = changeMacMetadata(bundle);
