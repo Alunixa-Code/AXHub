@@ -153,7 +153,10 @@ async function stageApp() {
   let fuseCandidates;
   if (platform === 'darwin') {
     executable = changeMacMetadata(bundle);
-    fuseCandidates = [bundle];
+    const frameworks=path.join(bundle,'Contents/Frameworks');
+    const nativeFramework=fs.readdirSync(frameworks).filter(name=>name.endsWith('.framework'))
+      .map(name=>path.join(frameworks,name,name.slice(0,-10))).filter(file=>fs.existsSync(file));
+    fuseCandidates = [executable,...nativeFramework];
   } else {
     const names = platform === 'win32' ? ['ChatGPT.exe', 'electron.exe', 'AXHub.exe'] : ['ChatGPT', 'chatgpt', 'codex-desktop', 'codex', 'electron'];
     const sourceName = names.find(name => fs.existsSync(path.join(stage, name)));
