@@ -49,6 +49,7 @@ const executable=process.platform==='darwin'
   :['chatgpt','ChatGPT','codex','electron'].map(name=>path.join(source,name)).find(file=>fs.existsSync(file));
 if(!executable)throw Error('Official shell executable missing');
 const officialMetadata=JSON.parse(asar.extractFile(path.join(source,process.platform==='darwin'?'Contents/Resources/app.asar':'resources/app.asar'),'package.json'));
+console.log(JSON.stringify({officialMetadata,resources:fs.readdirSync(path.join(source,process.platform==='darwin'?'Contents/Resources':'resources'))}));
 // Production Owl packages omit development dependency/framework metadata.
 // Use the pinned desktop ABI and verify real addon loading in the staged shell.
 const electronVersion=officialMetadata.devDependencies?.electron?.match(/\d+\.\d+\.\d+/)?.[0]??lock.desktop.electron;
