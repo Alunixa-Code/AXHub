@@ -18,10 +18,10 @@ async function scan(file,label){
     // Header/parser constants alone are common in TLS libraries, not keys.
     // Match complete API-key formats, not linker-merged terminfo capabilities
     // such as a short "sk-" literal adjacent to underscore-separated names.
-    const credentials=text.match(/(?:\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bcf(?:at|ut)_[A-Za-z0-9]{24,}|\bsk-(?:(?:proj-|ant-(?:api|oat)\d+-)[A-Za-z0-9_-]{32,}|[A-Za-z0-9]{32,})(?![A-Za-z0-9_-])|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----\r?\n[A-Za-z0-9+/]{24,})/g)??[];
+    const credentials=text.match(/(?:\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bcf(?:at|ut)_[A-Za-z0-9]{24,}|\bsk-(?:(?:proj-|ant-(?:api|oat)\d+-)[A-Za-z0-9_-]{32,}|(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{32,})(?![A-Za-z0-9_-])|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----\r?\n[A-Za-z0-9+/]{24,})/g)??[];
     const secret=credentials.find(value=>!/(?:fixture|example|dummy|mock|sk-test)/i.test(value));
     if(secret){
-      issues.push({file:label,kind:'credential'});break;
+      issues.push({file:label,kind:'credential',length:secret.length,family:secret.startsWith('sk-')?'provider':secret.startsWith('-----')?'private-key':'access-token'});break;
     }
     if(/(?:[A-Z]:[\\/]+Users[\\/]+Administrator[\\/]|[A-Z]:[\\/]+This_human_|\/Users\/Administrator\/)/i.test(text)){
       issues.push({file:label,kind:'personal-path'});break;

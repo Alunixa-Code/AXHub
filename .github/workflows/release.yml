@@ -14,7 +14,7 @@ on:
         default: '46273332206'
       linux_backend_run:
         description: Verified Linux backend artifact run, or empty to compile
-        default: ''
+        default: '46275921795'
 permissions:
   contents: write
   actions: read
@@ -87,7 +87,7 @@ jobs:
           MAC_RUN: ${{ inputs.mac_backend_run }}
           LINUX_RUN: ${{ inputs.linux_backend_run }}
         run: |
-          node --input-type=module -e 'import fs from "node:fs";import {backendFingerprint}from"./scripts/lib/build-inputs.mjs";const run=process.platform==="darwin"?(process.env.MAC_RUN||"46273332206"):process.platform==="linux"?(process.env.LINUX_RUN||""):"";fs.appendFileSync(process.env.GITHUB_OUTPUT,`fingerprint=${backendFingerprint(process.cwd())}\nrun=${run}\n`)'
+          node --input-type=module -e 'import fs from "node:fs";import {backendFingerprint}from"./scripts/lib/build-inputs.mjs";const run=process.platform==="darwin"?(process.env.MAC_RUN||"46273332206"):process.platform==="linux"?(process.env.LINUX_RUN||"46275921795"):"";fs.appendFileSync(process.env.GITHUB_OUTPUT,`fingerprint=${backendFingerprint(process.cwd())}\nrun=${run}\n`)'
       - uses: actions/cache@v4
         if: steps.backend.outputs.run == ''
         id: binaries
