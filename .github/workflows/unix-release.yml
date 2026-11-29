@@ -21,7 +21,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: unix-release-${{ inputs.release_tag }}
+  group: unix-release-${{ inputs.release_tag }}-${{ inputs.platform || 'both' }}
   cancel-in-progress: false
 
 jobs:
