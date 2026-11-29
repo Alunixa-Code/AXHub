@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 
 const root=path.resolve(import.meta.dirname,'..');
 const protectedValues=[Buffer.from([64,83,49,148].join('.'))];
@@ -21,7 +22,9 @@ async function scan(file,label){
     const credentials=text.match(/(?:\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bcf(?:at|ut)_[A-Za-z0-9]{24,}|\bsk-(?:(?:proj-|ant-(?:api|oat)\d+-)[A-Za-z0-9_-]{32,}|(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{32,})(?![A-Za-z0-9_-])|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----\r?\n[A-Za-z0-9+/]{24,})/g)??[];
     const secret=credentials.find(value=>!/(?:fixture|example|dummy|mock|sk-test)/i.test(value));
     if(secret){
-      issues.push({file:label,kind:'credential',length:secret.length,family:secret.startsWith('sk-')?'provider':secret.startsWith('-----')?'private-key':'access-token'});break;
+      issues.push({file:label,kind:'credential',length:secret.length,
+        shape:secret.replace(/[a-z]/g,'a').replace(/[A-Z]/g,'A').replace(/[0-9]/g,'0'),
+        digest:createHash('sha256').update(secret).digest('hex')});break;
     }
     if(/(?:[A-Z]:[\\/]+Users[\\/]+Administrator[\\/]|[A-Z]:[\\/]+This_human_|\/Users\/Administrator\/)/i.test(text)){
       issues.push({file:label,kind:'personal-path'});break;

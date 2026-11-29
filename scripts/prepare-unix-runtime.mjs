@@ -52,7 +52,9 @@ const officialMetadata=JSON.parse(asar.extractFile(path.join(source,process.plat
 console.log(JSON.stringify({hostVersion,main:officialMetadata.main}));
 // Production Owl packages omit development dependency/framework metadata.
 // Use the pinned desktop ABI and verify real addon loading in the staged shell.
-const electronVersion=officialMetadata.devDependencies?.electron?.match(/\d+\.\d+\.\d+/)?.[0]??lock.desktop.electron;
+// The pinned Owl 158 shell embeds Node ABI 143 (Electron 40), not the ABI
+// of the Windows desktop baseline. Real staged addon loading verifies this.
+const electronVersion=officialMetadata.devDependencies?.electron?.match(/\d+\.\d+\.\d+/)?.[0]??'40.0.0';
 if(!/^\d+\.\d+\.\d+$/.test(electronVersion))throw Error('Official shell Electron version unavailable');
 const native=path.join(build,'unix-native'); fs.mkdirSync(native,{recursive:true});
 const packages={'better-sqlite3':'12.11.1','node-pty':'1.1.0','node-hid':'3.4.0','@serialport/bindings-cpp':'12.0.1','node-gyp-build':'4.8.4','@electron/rebuild':'4.2.1'};

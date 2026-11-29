@@ -151,9 +151,8 @@ jobs:
         run: |
           node scripts/patch-desktop.mjs > .build/desktop-patch-log.json
           if [ "$RUNNER_OS" = Windows ]; then node scripts/package-windows-stage.mjs; else node scripts/package.mjs --stage-only; fi
-      - name: Public staged payload and architecture gates
+      - name: Native staged payload and architecture gates
         run: |
-          node scripts/public-scan.mjs --stage
           node scripts/verify-platform-payload.mjs
       - run: npx playwright install chromium
       - name: Node tests against exact staged ASAR and native backend
@@ -165,6 +164,8 @@ jobs:
         timeout-minutes: 5
         run: |
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node scripts/verify-unix-desktop.mjs; else node scripts/verify-unix-desktop.mjs; fi
+      - name: Public staged payload security gate
+        run: node scripts/public-scan.mjs --stage
       - name: Native installer packages
         run: |
           if [ "$RUNNER_OS" = Windows ]; then node scripts/package-windows-portable.mjs --installer-zip; else node scripts/package-unix-release.mjs; fi
