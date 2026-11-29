@@ -15,6 +15,25 @@ function setup() {
   const store = new HubStore(directory, encryption);
   return { store, directory, cleanup: () => fs.rmSync(directory, { recursive: true, force: true }) };
 }
+test('fresh installations and removal of the last model keep the native startup catalog valid',()=>{
+  const {store,directory,cleanup}=setup();
+  try {
+    const catalog=()=>JSON.parse(fs.readFileSync(store.catalogFile,'utf8')).models;
+    assert.equal(catalog().length,1);
+    assert.equal(catalog()[0].slug,'axhub-setup');
+    assert.equal(catalog()[0].is_default,true);
+    assert.equal(store.state().models.length,0);
+    store.saveProvider({id:'p',name:'Local',base_url:'http://127.0.0.1:8317/v1',protocol:'responses'});
+    store.saveModel({id:'m',name:'Model',provider_id:'p',model:'real-model',kernel:'codex'});
+    assert.deepEqual(catalog().map(model=>model.slug),['m']);
+    store.removeModel('m');
+    assert.equal(catalog()[0].slug,'axhub-setup');
+    assert.equal(store.state().models.length,0);
+    const restarted=new HubStore(directory,{isEncryptionAvailable:()=>false});
+    assert.equal(restarted.state().models.length,0);
+    assert.equal(catalog()[0].slug,'axhub-setup');
+  } finally {cleanup();}
+});
 test('configuration is isolated and API keys never enter TOML or GUI state', () => {
   const {store,directory,cleanup}=setup();
   try {

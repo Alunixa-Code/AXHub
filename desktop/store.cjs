@@ -231,7 +231,11 @@ class HubStore {
     }
   }
   writeCatalog(){
-    const models=this.data.models;
+    // The native startup config reader requires a nonempty catalog before the
+    // settings UI exists. Keep this bootstrap entry out of configured routes.
+    const models=this.data.models.length ? this.data.models : [
+      {id:'axhub-setup',name:'AXHub',model:'axhub-setup',kernel:'codex'},
+    ];
     const catalog={models:models.map((configured,index)=>{
       const model=structuredClone(this.modelTemplate);
       model.slug=configured.id;
@@ -249,7 +253,7 @@ class HubStore {
         Number(BigInt(model.context_window)*BigInt(percent)/100n);
       model.supported_in_api=true;
       model.visibility='list';
-      model.priority=this.data.models.length-index;
+      model.priority=models.length-index;
       model.is_default=configured.id===(this.data.default_model||'axhub-setup');
       model.default_reasoning_level='medium';
       model.supported_reasoning_levels=['none','minimal','low','medium','high','xhigh','max','ultra']
