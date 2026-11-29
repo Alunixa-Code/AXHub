@@ -163,6 +163,7 @@ jobs:
             .build/unix-runtime.json
             .artifacts/stage-manifest.json
             .build/desktop-patches.json
+            .artifacts/unix-startup.json
           if-no-files-found: ignore
 
   publish:
