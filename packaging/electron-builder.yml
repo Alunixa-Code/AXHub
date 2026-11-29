@@ -30,6 +30,7 @@ mac:
     - zip
   category: public.app-category.developer-tools
 linux:
+  artifactName: AXHub-${version}-linux-x64.${ext}
   maintainer: AXHub contributors <opensource@users.noreply.github.com>
   vendor: AXHub contributors
   icon: desktop/assets/axhub.png

@@ -270,7 +270,9 @@ async function start() {
   await repairHistory().catch(() => { historyRepair = { failed: true }; });
   traceStartup('history');
   gateway = new EmbeddedGateway(store, bin, notify);
-  updater = new GitHubUpdater({ version: productVersion, directory: path.join(app.getPath('downloads'), 'AXHub'), changed: notify });
+  let downloads;
+  try{downloads=app.getPath('downloads');}catch{downloads=path.join(os.homedir(),'Downloads');}
+  updater = new GitHubUpdater({ version: productVersion, directory: path.join(downloads, 'AXHub'), changed: notify });
   control = await startControl(store);
   traceStartup('control');
   builtins = new BuiltinProviders(store);
