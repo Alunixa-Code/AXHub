@@ -45,11 +45,9 @@ if(!executable)throw Error('Official shell executable missing');
 const officialMetadata=JSON.parse(asar.extractFile(path.join(source,process.platform==='darwin'?'Contents/Resources/app.asar':'resources/app.asar'),'package.json'));
 let electronVersion=officialMetadata.devDependencies?.electron?.match(/\d+\.\d+\.\d+/)?.[0];
 if(!electronVersion){
-  const probe=path.join(downloads,'electron-version.cjs');
-  const result=path.join(downloads,'electron-version.txt');
-  fs.writeFileSync(probe,'const {app}=require("electron");require("fs").writeFileSync(process.env.AXHUB_VERSION_REPORT,process.versions.electron);app.exit(0);');
-  execFileSync(executable,['--no-sandbox',probe],{env:{...process.env,AXHUB_VERSION_REPORT:result},timeout:30000,stdio:'inherit'});
-  electronVersion=fs.readFileSync(result,'utf8').trim();
+  electronVersion=process.platform==='darwin'
+    ?execFileSync('plutil',['-extract','CFBundleVersion','raw','-o','-',path.join(source,'Contents/Frameworks/Electron Framework.framework/Resources/Info.plist')],{encoding:'utf8'}).trim()
+    :lock.desktop.electron;
 }
 if(!/^\d+\.\d+\.\d+$/.test(electronVersion))throw Error('Official shell Electron version unavailable');
 const native=path.join(build,'unix-native'); fs.mkdirSync(native,{recursive:true});
