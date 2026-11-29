@@ -28,6 +28,7 @@ if(process.platform==='darwin'){
   const identity=execFileSync('sh',['-c','codesign -d --verbose=4 "$1" 2>&1','sh',source],{encoding:'utf8'});
   if(!/Authority=Developer ID Application: OpenAI/.test(identity))throw Error('Unexpected official macOS signer');
   runtimeDigest=await sha256(archive);
+  if(runtimeDigest!=='2c16671fcaad5291a2f6be135e1282961d5342639c3db55514a1af1a881dde6f')throw Error('Official macOS package checksum mismatch');
 }else{
   const archive=path.join(downloads,'official-linux.deb');
   execFileSync('curl',['-fL','--retry','3','-o',archive,`https://persistent.oaistatic.com/codex-app-prod/linux/deb/pool/main/c/chatgpt/chatgpt_${hostVersion}_amd64.deb`],{stdio:'inherit'});
@@ -111,7 +112,8 @@ const hash=await sha256(path.join(resources,'app.asar'));
 fs.writeFileSync(path.join(build,'upstream/provenance.json'),JSON.stringify({platform:process.platform,arch:process.arch,version:lock.desktop.version,source,archive:path.join(resources,'app.asar'),archiveSha256:hash,patchedBaseline:true,electronVersion,electronSha256:runtimeDigest,hostVersion},null,2));
 // The downloaded Windows directory is never a fallback runtime on Unix.
 // Its immutable ASAR remains available for source-oriented regression fixtures.
-const report={source,archiveSha256:hash,electronSha256:runtimeDigest,electronVersion,hostVersion,modules:packages};
+const report={source,archiveSha256:hash,electronSha256:runtimeDigest,electronVersion,hostVersion,modules:packages,
+  sqliteRuntime:'pinned official Owl vendor ABI; matching JS and binary'};
 fs.writeFileSync(path.join(build,'unix-runtime.json'),JSON.stringify(report,null,2));
 for(const directory of [unpacked,native,downloads,officialSqlite]){
   if(path.dirname(directory)!==build)throw Error('Unexpected temporary directory');

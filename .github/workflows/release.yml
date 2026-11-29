@@ -11,10 +11,10 @@ on:
         default: all
       mac_backend_run:
         description: Verified macOS backend artifact run, or empty to compile
-        default: '46273332206'
+        default: ''
       linux_backend_run:
         description: Verified Linux backend artifact run, or empty to compile
-        default: '46275921795'
+        default: ''
 permissions:
   contents: write
   actions: read
@@ -87,15 +87,14 @@ jobs:
           MAC_RUN: ${{ inputs.mac_backend_run }}
           LINUX_RUN: ${{ inputs.linux_backend_run }}
         run: |
-          node --input-type=module -e 'import fs from "node:fs";import {backendFingerprint}from"./scripts/lib/build-inputs.mjs";const run=process.platform==="darwin"?(process.env.MAC_RUN||"46273332206"):process.platform==="linux"?(process.env.LINUX_RUN||"46275921795"):"";fs.appendFileSync(process.env.GITHUB_OUTPUT,`fingerprint=${backendFingerprint(process.cwd())}\nrun=${run}\n`)'
+          node --input-type=module -e 'import fs from "node:fs";import {backendFingerprint}from"./scripts/lib/build-inputs.mjs";const run=process.platform==="darwin"?(process.env.MAC_RUN||""):process.platform==="linux"?(process.env.LINUX_RUN||""):"";fs.appendFileSync(process.env.GITHUB_OUTPUT,`fingerprint=${backendFingerprint(process.cwd())}\nrun=${run}\n`)'
       - uses: actions/cache@v4
-        if: steps.backend.outputs.run == ''
         id: binaries
         with:
           path: .build/bin
           key: native-bin-public-v1-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.backend.outputs.fingerprint }}
       - name: Restore verified native backend artifact
-        if: runner.os != 'Windows' && steps.backend.outputs.run != ''
+        if: runner.os != 'Windows' && steps.backend.outputs.run != '' && steps.binaries.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
         with:
           name: backend-${{ matrix.platform }}-${{ matrix.arch }}
@@ -128,7 +127,7 @@ jobs:
             .build/bin/CLIProxyAPI --help >/dev/null 2>&1
           fi
       - uses: actions/cache/save@v4
-        if: steps.backend.outputs.run == '' && steps.binaries.outputs.cache-hit != 'true'
+        if: steps.binaries.outputs.cache-hit != 'true'
         with:
           path: .build/bin
           key: native-bin-public-v1-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.backend.outputs.fingerprint }}

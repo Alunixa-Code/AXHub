@@ -29,7 +29,9 @@ try{if(process.platform==='darwin'){
   fs.chmodSync(path.join(releases,image),0o755);
   execFileSync(path.join(releases,image),['--appimage-extract'],{cwd:temporary,stdio:'pipe',maxBuffer:32*1024*1024});
   await verifyResources(path.join(temporary,'squashfs-root/resources'));
-  execFileSync(process.execPath,['scripts/verify-unix-desktop.mjs','--executable',path.join(temporary,'squashfs-root/AppRun')],{cwd:root,stdio:'inherit'});
+  const appDir=path.join(temporary,'squashfs-root');
+  execFileSync(process.execPath,['scripts/verify-unix-desktop.mjs','--executable',path.join(appDir,'AppRun')],
+    {cwd:root,stdio:'inherit',env:{...process.env,APPDIR:appDir}});
   const deb=fs.readdirSync(releases).find(file=>file.endsWith('-x64.deb'));
   const extracted=path.join(temporary,'deb');
   execFileSync('dpkg-deb',['-x',path.join(releases,deb),extracted],{stdio:'pipe'});

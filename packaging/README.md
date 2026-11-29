@@ -23,6 +23,8 @@ Set `AXHUB_UPSTREAM_APP` at **build time** to use another copy of the same pinne
 
 Only build on the target OS and architecture. The release workflow restores the checksum-pinned desktop baseline with `restore-desktop-baseline.mjs`; it never discovers a Windows installation on a Unix host. `prepare-unix-runtime.mjs` downloads the pinned official Owl shell, verifies the macOS vendor signature or Linux package digest, rebuilds Electron native addons for the target ABI, and removes Windows binaries. `build-native.mjs` compiles the pinned Rust and Go sources on that runner. Reused backend artifacts must match the source fingerprint, architecture and recorded digests.
 
+The pinned Owl shell exposes Node ABI 143 but also custom V8 symbols. SQLite therefore uses the target-native module and matching JavaScript shipped in that checksum-verified vendor shell, rather than pretending a stock Electron rebuild is ABI-compatible. The stock-header SQLite rebuild is not distributed. Node-pty, HID, serialport and the macOS Objective-C bridge are rebuilt on their native runners; actual SQLite queries and PTY execution are mandatory startup gates. Rebuilding SQLite itself from source requires the corresponding Owl SDK/headers, not stock Electron headers.
+
 The macOS stage assigns `org.axhub.desktop`, signs ad hoc by default, and targets DMG/ZIP. Set `AXHUB_MAC_SIGN_IDENTITY` for local signing with an existing certificate. Linux targets AppImage/deb. Both pipelines require target-native verification; Windows checks are not evidence that either build works on a different OS.
 
 ## Unified public release
