@@ -89,7 +89,9 @@ client().createRoot(document.getElementById('root')).render(h(Fixture));
       await page.evaluate(model => window.setFixtureModel(model), model);
       const colors = [];
       for (const [tier, label] of [['off', 'standard'], ['priority', 'fast'], ['ultrafast', 'ultrafast']]) {
+        const expectedLabel=locale === 'zh-CN' ? chinese[`serviceTier.${label}.label`] : { standard: 'Standard', fast: 'Fast', ultrafast: 'UltraFast' }[label];
         await page.waitForFunction(tier => document.querySelector('[data-axhub-speed]')?.dataset.axhubSpeed === tier, tier);
+        await page.waitForFunction(label=>document.querySelector('[data-axhub-speed]')?.getAttribute('aria-label')===label,expectedLabel);
         const state = await button.evaluate(element => {
           const style = getComputedStyle(element), box = element.getBoundingClientRect();
           return { label: element.getAttribute('aria-label'), color: style.color, visibility: style.visibility,

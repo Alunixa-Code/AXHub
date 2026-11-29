@@ -88,7 +88,7 @@ jobs:
         run: node scripts/prepare-unix-runtime.mjs
       - name: Prepare pinned backend sources
         run: node scripts/prepare-sources.mjs
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: native-cache
         with:
           path: |
@@ -100,6 +100,13 @@ jobs:
           restore-keys: unix-native-${{ matrix.platform }}-${{ matrix.arch }}-
       - name: Build Rust backend and loopback gateway
         run: node scripts/build-native.mjs
+      - name: Preserve native binaries independently of packaging
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-${{ matrix.platform }}-${{ matrix.arch }}
+          path: .build/bin/*
+          if-no-files-found: error
+          compression-level: 0
       - name: Rust regression tests
         run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml -j 3
       - name: Patch desktop and create native stage
@@ -134,8 +141,8 @@ jobs:
             .artifacts/stage-manifest.json
             .build/desktop-patches.json
           if-no-files-found: ignore
-      - name: Preserve compiled cache after downstream failure
-        if: ${{ failure() && steps.native-cache.outputs.cache-hit != 'true' }}
+      - name: Preserve compiled cache
+        if: ${{ always() && steps.native-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
