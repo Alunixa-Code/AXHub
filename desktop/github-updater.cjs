@@ -23,7 +23,8 @@ function safeAsset(asset, platform, arch) {
   if (url.origin !== 'https://github.com' || !url.pathname.startsWith(`/${REPOSITORY}/releases/download/`)) return false;
   const architecture = arch === 'arm64' ? 'arm64' : 'x64';
   if (!asset.name.toLowerCase().includes(architecture)) return false;
-  if (platform === 'win32') return /^AXHub[-\w.+ ]+\.(exe|zip)$/i.test(asset.name) && !/blockmap/i.test(asset.name);
+  if (platform === 'win32') return /^AXHub[-\w.+ ]+\.(exe|zip)$/i.test(asset.name)
+    && !/(?:blockmap|(?:^|[-_ ])(?:mac|darwin|linux)(?:[-_ ]|$))/i.test(asset.name);
   if (platform === 'darwin') return /\.(dmg|zip)$/i.test(asset.name) && /mac|darwin|dmg/i.test(asset.name);
   return /\.(AppImage|deb|tar\.gz)$/i.test(asset.name);
 }

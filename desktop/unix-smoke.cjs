@@ -18,12 +18,20 @@ async function verifyDesktop({app,BrowserWindow},report,{store,gateway}){
     await gateway.stop();
     const Database=require('better-sqlite3'),db=new Database(':memory:');
     result.sqlite=db.prepare('select 42 as value').get().value;db.close();
-    result.pty=typeof require('node-pty').spawn==='function';
+    const pty=require('node-pty').spawn(process.platform==='win32'?'cmd.exe':'/bin/sh',
+      process.platform==='win32'?['/d','/c','echo axhub-pty-ready']:['-c','printf axhub-pty-ready'],{env:process.env});
+    let output='';
+    await new Promise((resolve,reject)=>{
+      const timeout=setTimeout(()=>{pty.kill();reject(Error('Native PTY timed out'));},10000);
+      pty.onData(data=>{output+=data;});
+      pty.onExit(()=>{clearTimeout(timeout);resolve();});
+    });
+    result.pty=output.includes('axhub-pty-ready');
     const deadline=Date.now()+90000;
     while(Date.now()<deadline){
       for(const window of BrowserWindow.getAllWindows()){
         if(window.isDestroyed()||window.webContents.isLoading())continue;
-        const ready=await window.webContents.executeJavaScript('Boolean(document.getElementById("root")?.textContent.trim()&&window.axhubBridge)').catch(()=>false);
+        const ready=await window.webContents.executeJavaScript('Boolean(document.getElementById("root")?.textContent.trim()&&document.querySelector(\'[contenteditable="true"],textarea\')&&window.axhubBridge)').catch(()=>false);
         if(!ready)continue;
         result.workspace=true;
         fs.writeFileSync(path.join(path.dirname(report),'desktop.png'),(await window.capturePage()).toPNG());

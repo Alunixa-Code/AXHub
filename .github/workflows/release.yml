@@ -114,10 +114,18 @@ jobs:
         run: node scripts/build-native.mjs
       - name: Preserve native executable permissions and verify execution
         if: runner.os != 'Windows'
+        env:
+          BACKEND_RUN: ${{ steps.backend.outputs.run }}
         run: |
+          node scripts/verify-native-inputs.mjs
           chmod 0755 .build/bin/codex .build/bin/CLIProxyAPI
           .build/bin/codex --version
           .build/bin/CLIProxyAPI --help >/dev/null 2>&1
+      - uses: actions/cache/save@v4
+        if: runner.os != 'Windows' && steps.backend.outputs.run == '' && steps.binaries.outputs.cache-hit != 'true'
+        with:
+          path: .build/bin
+          key: native-bin-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.backend.outputs.fingerprint }}
       - uses: actions/upload-artifact@v4
         if: runner.os != 'Windows'
         with:
