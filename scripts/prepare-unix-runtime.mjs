@@ -43,7 +43,7 @@ const downloads=path.join(build,'electron-runtime'); fs.mkdirSync(downloads,{rec
 const filename=`electron-v${lock.desktop.electron}-${process.platform}-${process.arch}.zip`;
 execFileSync('gh',['release','download',`v${lock.desktop.electron}`,'--repo','electron/electron','--pattern',filename,'--pattern','SHASUMS256.txt','--dir',downloads],{stdio:'inherit'});
 const checksums=fs.readFileSync(path.join(downloads,'SHASUMS256.txt'),'utf8');
-const expected=checksums.split(/\r?\n/).map(line=>line.trim().split(/\s+/)).find(([,name])=>name===filename)?.[0];
+const expected=checksums.split(/\r?\n/).map(line=>line.trim().split(/\s+/)).find(([,name])=>name?.replace(/^\*/, '')===filename)?.[0];
 if(!expected||await sha256(path.join(downloads,filename))!==expected)throw Error('Electron runtime checksum mismatch');
 const runtime=path.join(build,'unix-electron'); fs.mkdirSync(runtime,{recursive:true});
 if(process.platform==='darwin')execFileSync('ditto',['-x','-k',path.join(downloads,filename),runtime],{stdio:'inherit'});
