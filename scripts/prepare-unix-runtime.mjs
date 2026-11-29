@@ -43,12 +43,9 @@ const executable=process.platform==='darwin'
   :['chatgpt','ChatGPT','codex','electron'].map(name=>path.join(source,name)).find(file=>fs.existsSync(file));
 if(!executable)throw Error('Official shell executable missing');
 const officialMetadata=JSON.parse(asar.extractFile(path.join(source,process.platform==='darwin'?'Contents/Resources/app.asar':'resources/app.asar'),'package.json'));
-let electronVersion=officialMetadata.devDependencies?.electron?.match(/\d+\.\d+\.\d+/)?.[0];
-if(!electronVersion){
-  electronVersion=process.platform==='darwin'
-    ?execFileSync('plutil',['-extract','CFBundleVersion','raw','-o','-',path.join(source,'Contents/Frameworks/Electron Framework.framework/Resources/Info.plist')],{encoding:'utf8'}).trim()
-    :lock.desktop.electron;
-}
+// Production Owl packages omit development dependency/framework metadata.
+// Use the pinned desktop ABI and verify real addon loading in the staged shell.
+const electronVersion=officialMetadata.devDependencies?.electron?.match(/\d+\.\d+\.\d+/)?.[0]??lock.desktop.electron;
 if(!/^\d+\.\d+\.\d+$/.test(electronVersion))throw Error('Official shell Electron version unavailable');
 const native=path.join(build,'unix-native'); fs.mkdirSync(native,{recursive:true});
 const packages={'better-sqlite3':'12.11.1','node-pty':'1.1.0','node-hid':'3.4.0','@serialport/bindings-cpp':'12.0.1','node-gyp-build':'4.8.4','@electron/rebuild':'4.2.1'};
