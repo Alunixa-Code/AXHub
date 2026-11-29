@@ -8,7 +8,7 @@ execFileSync('gh',['release','download','windows-build-inputs-0.1.14','--repo',p
 const archive=path.join(directory,fs.readdirSync(directory).find(name=>name.endsWith('.zip')));
 if(await sha256(archive)!=='4efa027509a730ab04ddeecfb64264cc1d2908fdd17a2c60c9c50d36b5ac69fb')throw Error('Immutable desktop input checksum mismatch');
 if(process.platform==='win32'){
-  execFileSync('tar',['-xf',archive,'-C',build],{stdio:'inherit'});
+  execFileSync(path.join(process.env.SystemRoot,'System32','tar.exe'),['-xf',archive,'-C',build],{stdio:'inherit'});
   execFileSync(process.execPath,['scripts/restore-windows-build-inputs.mjs'],{stdio:'inherit'});
 }else{
   const script=`

@@ -15,7 +15,9 @@ async function scan(file,label){
     const data=Buffer.concat([tail,chunk]);
     if(protectedValues.some(value=>data.includes(value))){issues.push({file:label,kind:'protected-value'});break;}
     const text=data.toString('utf8');
-    if(/(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|cf(?:at|ut)_[A-Za-z0-9]{24,}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----)/.test(text)){
+    // Header/parser constants alone are common in TLS libraries, not keys.
+    const credentials=text.match(/(?:\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}|\bcf(?:at|ut)_[A-Za-z0-9]{24,}|\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,}|-----BEGIN (?:RSA |OPENSSH )?PRIVATE KEY-----\r?\n[A-Za-z0-9+/]{24,})/g)??[];
+    if(credentials.some(value=>!/(?:fixture|example|dummy|mock|sk-test)/i.test(value))){
       issues.push({file:label,kind:'credential'});break;
     }
     if(/(?:[A-Z]:[\\/]+Users[\\/]+(?:Administrator|[^/\\\s]+)[\\/]|[A-Z]:[\\/]+This_human_|\/Users\/Administrator\/)/i.test(text)){

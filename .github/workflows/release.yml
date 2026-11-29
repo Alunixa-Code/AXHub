@@ -4,6 +4,11 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      platform:
+        description: Native platform validation (all for complete release rehearsal)
+        type: choice
+        options: [all, windows, macos, linux]
+        default: all
       mac_backend_run:
         description: Verified macOS backend artifact run, or empty to compile
         default: '46273332206'
@@ -14,24 +19,14 @@ permissions:
   contents: write
   actions: read
 concurrency:
-  group: axhub-native-release
+  group: axhub-native-release-${{ github.ref }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: false
 jobs:
   build:
     name: Native ${{ matrix.platform }} ${{ matrix.arch }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            platform: win32
-            arch: x64
-          - os: ubuntu-latest
-            platform: linux
-            arch: x64
-          - os: macos-latest
-            platform: darwin
-            arch: arm64
+      matrix: ${{ fromJSON(inputs.platform == 'windows' && '{"include":[{"os":"windows-latest","platform":"win32","arch":"x64"}]}' || inputs.platform == 'macos' && '{"include":[{"os":"macos-latest","platform":"darwin","arch":"arm64"}]}' || inputs.platform == 'linux' && '{"include":[{"os":"ubuntu-latest","platform":"linux","arch":"x64"}]}' || '{"include":[{"os":"windows-latest","platform":"win32","arch":"x64"},{"os":"macos-latest","platform":"darwin","arch":"arm64"},{"os":"ubuntu-latest","platform":"linux","arch":"x64"}]}') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     defaults:
