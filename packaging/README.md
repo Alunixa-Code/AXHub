@@ -4,7 +4,7 @@ AXHub keeps the official Codex installation untouched and packages a copied Elec
 
 ## Windows build
 
-Install the build dependencies (Node 24, Git, Rust 1.95/MSVC, and Go 1.27; the end user does not need those tools). Use the pinned local Codex installation as the source of the Electron runtime:
+Install the build dependencies (Node 24, Git, Rust 1.95/MSVC, and Go 1.26.10; the end user does not need those tools). Local Windows development can use the pinned cached desktop runtime:
 
 ```powershell
 npm ci
@@ -13,22 +13,31 @@ npm run build:native
 npm run prepare:upstream
 npm run patch
 npm run package -- --stage-only
-npm run verify
-npm run verify:performance
-npm run verify:proxy-management
-npm run package -- --use-stage
-npm run verify:packaged
+node scripts/package-windows-stage.mjs
+node scripts/package-windows-portable.mjs --installer-zip
 ```
 
-Set `AXHUB_UPSTREAM_APP` at **build time** to use another copy of the same pinned `app` directory. The package stage contains the rebuilt `resources/bin/codex.exe`, `resources/bin/CLIProxyAPI.exe`, and the Windows credential helper. The release script creates NSIS and portable Windows packages under `.artifacts/releases/` only after the exact staged app passes verification.
+Set `AXHUB_UPSTREAM_APP` at **build time** to use another copy of the same pinned `app` directory. The package stage contains the rebuilt `resources/bin/codex.exe`, `resources/bin/CLIProxyAPI.exe`, and the Windows credential helper. CI rebuilds the Windows backend with source-path remapping, then tests that exact stage before creating NSIS, portable EXE and ZIP packages under `.artifacts/releases/`.
 
 ## macOS and Linux
 
-Build on the target OS and architecture. Use the same commands, with `AXHUB_UPSTREAM_APP` set to the upstream `.app` bundle on macOS or the directory containing `resources/app.asar` on Linux. Set `AXHUB_UPSTREAM_SHA256` to the ASAR digest from the trusted build inputs. The scripts reject unmatched versions, missing patch landmarks, wrong architectures, and unpinned V8 artifacts.
+Only build on the target OS and architecture. The release workflow restores the checksum-pinned desktop baseline with `restore-desktop-baseline.mjs`; it never discovers a Windows installation on a Unix host. `prepare-unix-runtime.mjs` downloads the pinned official Owl shell, verifies the macOS vendor signature or Linux package digest, rebuilds Electron native addons for the target ABI, and removes Windows binaries. `build-native.mjs` compiles the pinned Rust and Go sources on that runner. Reused backend artifacts must match the source fingerprint, architecture and recorded digests.
 
 The macOS stage assigns `org.axhub.desktop`, signs ad hoc by default, and targets DMG/ZIP. Set `AXHUB_MAC_SIGN_IDENTITY` for local signing with an existing certificate. Linux targets AppImage/deb. Both pipelines require target-native verification; Windows checks are not evidence that either build works on a different OS.
 
-## Verification boundaries
+## Unified public release
+
+Push a new `v<package.json version>` tag to start `.github/workflows/release.yml`. Standard Windows, macOS arm64 and Linux x64 runners execute concurrently. The manual dispatch can rehearse all three platforms or retry one platform; manual rehearsals do not publish a partial stable release.
+
+Each job runs Rust and Node tests, verifies executable permissions and architecture, and launches the actual staged desktop with a newly created empty HOME and isolated userData. Startup checks include the zero-model setup catalog, local credential fallback, embedded gateway, native SQLite, a real PTY process and the native composer/bridge. Linux uses Xvfb. No paid signing identity or system keyring is required.
+
+The macOS job also verifies `codesign --verify --deep --strict` before and after packaging, mounts the final DMG read-only and checks its identity and exact resources. Linux checks AppImage/DEB payload hashes and starts the extracted AppImage. Public source and staged-payload scanning reject private files, credentials and personal paths without printing their values.
+
+Only after all three native jobs succeed does the publish job verify each artifact's SHA256, source revision, platform and version, then publish a single complete GitHub Release with `SHA256SUMS.txt`. Intermediate Actions artifacts expire after one day. Normal release gates do not run the optional large-Diff performance suite or install/uninstall a package on the developer's computer.
+
+## Optional deep development verifiers
+
+The separate `verify`, `verify:packaged`, `verify:proxy-management` and `verify:performance` commands below retain their older, stricter opt-in development contracts; they are not invoked by the native release workflow described above. Run them only when that expanded scope is explicitly wanted.
 
 The verifier hashes the binaries and ASAR, checks that only the ASAR integrity fuse changed, exercises the bundled `app-server` against four loopback HTTP fixtures, verifies edits with all three kernels and restores the persisted conversation. It then launches the actual staged Electron executable with a temporary profile, checks the settings UI and localization, records GPU feature status, starts the bundled gateway, and verifies process cleanup. This does not exercise real provider credentials, hosted account entitlements, or compatibility with older official session schema versions.
 

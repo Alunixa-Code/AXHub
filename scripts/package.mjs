@@ -66,6 +66,8 @@ function changeMacMetadata(bundle) {
   })) {
     execFileSync('/usr/bin/plutil', ['-replace', key, '-string', value, plist]);
   }
+  execFileSync('/usr/bin/plutil',['-replace','CFBundleURLTypes','-json',
+    JSON.stringify([{CFBundleURLName:'AXHub',CFBundleURLSchemes:['axhub']}]),plist]);
   const file = execFileSync('/usr/bin/plutil', ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', plist], { encoding: 'utf8' }).trim();
   if (path.basename(file) !== file) throw new Error('Invalid CFBundleExecutable');
   return path.join(bundle, 'Contents/MacOS', file);
