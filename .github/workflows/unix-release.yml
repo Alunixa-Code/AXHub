@@ -16,6 +16,9 @@ on:
         type: choice
         options: [both, macos, linux]
         default: both
+      backend_run:
+        description: Optional successful native-backend artifact run to reuse
+        default: ''
 
 permissions:
   contents: write
@@ -60,6 +63,8 @@ jobs:
       - name: Linux build and packaging dependencies
         if: runner.os == 'Linux'
         run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h .
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libssl-dev libudev-dev libusb-1.0-0-dev libgtk-3-0 libnss3 libasound2t64 libgbm1 libfuse2t64 xvfb patchelf
       - run: npm ci
@@ -99,7 +104,19 @@ jobs:
           key: unix-native-${{ matrix.platform }}-${{ matrix.arch }}-${{ hashFiles('backend/**', 'scripts/patch-backend.mjs', 'scripts/lib/shared-history-patches.mjs', 'scripts/lib/context-budget-patches.mjs', 'upstream.lock.json') }}
           restore-keys: unix-native-${{ matrix.platform }}-${{ matrix.arch }}-
       - name: Build Rust backend and loopback gateway
+        if: inputs.backend_run == ''
         run: node scripts/build-native.mjs
+      - name: Restore native backend from prior workflow
+        if: inputs.backend_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: backend-${{ matrix.platform }}-${{ matrix.arch }}
+          path: .build/bin
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.backend_run }}
+      - name: Restore executable permissions
+        if: inputs.backend_run != ''
+        run: chmod +x .build/bin/codex .build/bin/CLIProxyAPI
       - name: Preserve native binaries independently of packaging
         uses: actions/upload-artifact@v4
         with:
@@ -107,6 +124,10 @@ jobs:
           path: .build/bin/*
           if-no-files-found: error
           compression-level: 0
+      - name: Release build intermediates before staging
+        run: |
+          node -e 'const fs=require("fs"),path=require("path");const root=process.cwd();for(const name of [".build/cargo-target",".build/v8"]){const target=path.resolve(root,name);if(!target.startsWith(root+path.sep))throw Error("Unsafe cleanup");fs.rmSync(target,{recursive:true,force:true})}'
+          df -h .
       - name: Rust regression tests
         run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml -j 3
       - name: Patch desktop and create native stage
@@ -141,16 +162,6 @@ jobs:
             .artifacts/stage-manifest.json
             .build/desktop-patches.json
           if-no-files-found: ignore
-      - name: Preserve compiled cache
-        if: ${{ always() && steps.native-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            .build/cargo-target
-            .build/v8
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: ${{ steps.native-cache.outputs.cache-primary-key }}
 
   publish:
     needs: build

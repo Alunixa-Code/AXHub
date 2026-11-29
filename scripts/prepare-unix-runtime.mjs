@@ -65,4 +65,8 @@ fs.writeFileSync(path.join(build,'upstream/provenance.json'),JSON.stringify({pla
 // Its immutable ASAR remains available for source-oriented regression fixtures.
 const report={source,archiveSha256:hash,electronSha256:expected,modules:packages};
 fs.writeFileSync(path.join(build,'unix-runtime.json'),JSON.stringify(report,null,2));
+for(const directory of [unpacked,native,downloads]){
+  if(path.dirname(directory)!==build)throw Error('Unexpected temporary directory');
+  fs.rmSync(directory,{recursive:true,force:true});
+}
 console.log(JSON.stringify(report,null,2));
