@@ -20,12 +20,43 @@ try {
     if(value!==42||typeof pty.spawn!=='function')throw Error('Native addon verification failed');
     return {name:app.getName(),electron:process.versions.electron,arch:process.arch,sqlite:value,pty:true};
   });
+  console.log(JSON.stringify({nativeModules:modules}));
+  const startup=await app.evaluate(async ({app,BrowserWindow,dialog})=>{
+    const messages=[];
+    dialog.showErrorBox=(title,content)=>{messages.push({title,content});};
+    dialog.showMessageBox=async options=>{messages.push(options);return {response:options.cancelId??0};};
+    const state=await Promise.race([
+      Promise.resolve(globalThis[Symbol.for('org.axhub.desktop.startup')]).then(()=> 'ready',error=>error.message),
+      new Promise(resolve=>setTimeout(()=>resolve('pending'),30000))]);
+    return {state,ready:app.isReady(),windows:BrowserWindow.getAllWindows().length,messages};
+  });
+  console.log(JSON.stringify({startup}));
   const window=await app.firstWindow({timeout:90000});
   await window.waitForFunction(()=>Boolean(document.getElementById('root')?.textContent.trim()&&window.axhubBridge),{},{timeout:90000});
   await window.screenshot({path:path.join(directory,'desktop.png')});
   fs.writeFileSync(path.join(root,'.artifacts/unix-startup.json'),JSON.stringify({ok:true,...modules,url:window.url()},null,2));
   console.log(JSON.stringify({ok:true,...modules}));
 } catch(error) {
+  if(app){
+    try {
+      const logs=await app.evaluate(({app})=>{
+        const fs=process.getBuiltinModule('fs'),path=process.getBuiltinModule('path');
+        const result={ready:app.isReady(),logs:[]};
+        function read(directory,depth=0){
+          if(depth>4||!fs.existsSync(directory))return;
+          for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
+            const file=path.join(directory,entry.name);
+            if(entry.isDirectory())read(file,depth+1);
+            else if(/\.log$/.test(entry.name)&&result.logs.length<8){
+              const bytes=fs.readFileSync(file);result.logs.push({file,text:bytes.subarray(-16000).toString()});
+            }
+          }
+        }
+        read(app.getPath('userData'));return result;
+      });
+      stderr+='\n'+JSON.stringify(logs); console.error(JSON.stringify(logs));
+    } catch { /* Preserve the original startup failure if the process exited. */ }
+  }
   fs.writeFileSync(path.join(root,'.artifacts/unix-startup.json'),JSON.stringify({ok:false,error:error.message,stderr},null,2));
   console.error(error.message,stderr);
   throw error;
