@@ -144,6 +144,7 @@ jobs:
           export AXHUB_TEST_BACKEND="$(node -p 'require("./.artifacts/stage-manifest.json").resources')/bin/codex"
           npm test
       - name: Verify packaged desktop startup and native addons
+        timeout-minutes: 5
         run: |
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node scripts/verify-unix-desktop.mjs; else node scripts/verify-unix-desktop.mjs; fi
       - name: Package DMG ZIP or AppImage DEB

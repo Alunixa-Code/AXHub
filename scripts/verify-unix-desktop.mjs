@@ -27,5 +27,11 @@ try {
   console.log(JSON.stringify({ok:true,...modules}));
 } catch(error) {
   fs.writeFileSync(path.join(root,'.artifacts/unix-startup.json'),JSON.stringify({ok:false,error:error.message,stderr},null,2));
+  console.error(error.message,stderr);
   throw error;
-} finally { await app?.close(); }
+} finally {
+  if(app){
+    const timer=setTimeout(()=>app.process().kill('SIGKILL'),5000);
+    try { await app.close(); } finally { clearTimeout(timer); }
+  }
+}
