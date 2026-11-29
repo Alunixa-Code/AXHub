@@ -88,7 +88,8 @@ test('locked legacy OS vault is preserved while new local keys save and later me
 });
 test('catalogue tracks real model/provider/kernel names through edits and deletion',t=>{
   const directory=fixture(t),store=new HubStore(directory,unavailable);
-  assert.deepEqual(JSON.parse(fs.readFileSync(store.catalogFile)).models,[]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(store.catalogFile)).models.map(model=>model.slug),['axhub-setup']);
+  assert.deepEqual(store.state().models,[]);
   store.saveProvider(provider);
   store.saveModel({id:'ds-flash',name:'DeepSeek Flash',provider_id:'deepseek',model:'deepseek-v4.1-flash',kernel:'dsh'});
   store.saveModel({id:'ds-reason',name:'DeepSeek Reasoner',provider_id:'deepseek',model:'deepseek-reasoner',kernel:'codex'});

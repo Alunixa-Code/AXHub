@@ -234,7 +234,7 @@ class HubStore {
     // The native startup config reader requires a nonempty catalog before the
     // settings UI exists. Keep this bootstrap entry out of configured routes.
     const models=this.data.models.length ? this.data.models : [
-      {id:'axhub-setup',name:'AXHub',model:'axhub-setup',kernel:'codex'},
+      {id:'axhub-setup',name:'AXHub',model:'axhub-setup',provider_id:'AXHub',kernel:'codex'},
     ];
     const catalog={models:models.map((configured,index)=>{
       const model=structuredClone(this.modelTemplate);
