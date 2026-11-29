@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 
 const root=path.resolve(import.meta.dirname,'..');
@@ -28,6 +28,13 @@ try{
   if(!fs.existsSync(report)){
     const phases=fs.existsSync(`${report}.phases`)?fs.readFileSync(`${report}.phases`,'utf8'):'none';
     console.error(JSON.stringify({phases,resources:fs.readdirSync(stage.resources)}));
+    if(process.platform==='darwin'&&child.pid&&child.exitCode===null){
+      try{
+        const sample=execFileSync('/usr/bin/sample',[String(child.pid),'1','1'],{encoding:'utf8',timeout:10000,maxBuffer:2*1024*1024});
+        fs.writeFileSync(path.join(root,'.artifacts/macos-native-sample.txt'),sample);
+        console.error(sample.slice(0,14000));
+      }catch{ /* Keep the original startup failure. */ }
+    }
     throw Error(`Native desktop produced no report (exit ${child.exitCode}): ${stderr}`);
   }
   const result=JSON.parse(fs.readFileSync(report));

@@ -49,6 +49,15 @@ const executable=process.platform==='darwin'
   :['chatgpt','ChatGPT','codex','electron'].map(name=>path.join(source,name)).find(file=>fs.existsSync(file));
 if(!executable)throw Error('Official shell executable missing');
 const officialMetadata=JSON.parse(asar.extractFile(path.join(source,process.platform==='darwin'?'Contents/Resources/app.asar':'resources/app.asar'),'package.json'));
+const officialResources=path.join(source,process.platform==='darwin'?'Contents/Resources':'resources');
+const officialSqlite=path.join(build,'owl-sqlite');
+// Owl has a custom V8 ABI, in addition to NODE_MODULE_VERSION. Retain its
+// vendor-built SQLite module and matching JS rather than load stock V8 symbols.
+asar.extractAll(path.join(officialResources,'app.asar'),path.join(build,'official-desktop-source'));
+const sqliteSource=path.join(build,'official-desktop-source/node_modules/better-sqlite3');
+if(!fs.existsSync(sqliteSource))throw Error('Pinned Owl SQLite module is unavailable');
+fs.cpSync(sqliteSource,officialSqlite,{recursive:true});
+fs.rmSync(path.join(build,'official-desktop-source'),{recursive:true,force:true});
 console.log(JSON.stringify({hostVersion,main:officialMetadata.main}));
 // Production Owl packages omit development dependency/framework metadata.
 // Use the pinned desktop ABI and verify real addon loading in the staged shell.
@@ -81,7 +90,7 @@ for(const [name,target] of [
   const destination=path.join(unpacked,target);
   if(!destination.startsWith(unpacked+path.sep)) throw Error('Invalid module destination');
   fs.rmSync(destination,{recursive:true,force:true});
-  fs.cpSync(path.join(native,'node_modules',name),destination,{recursive:true});
+  fs.cpSync(name==='better-sqlite3'?officialSqlite:path.join(native,'node_modules',name),destination,{recursive:true});
 }
 function removeBuildCommands(directory){
   for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
@@ -104,7 +113,7 @@ fs.writeFileSync(path.join(build,'upstream/provenance.json'),JSON.stringify({pla
 // Its immutable ASAR remains available for source-oriented regression fixtures.
 const report={source,archiveSha256:hash,electronSha256:runtimeDigest,electronVersion,hostVersion,modules:packages};
 fs.writeFileSync(path.join(build,'unix-runtime.json'),JSON.stringify(report,null,2));
-for(const directory of [unpacked,native,downloads]){
+for(const directory of [unpacked,native,downloads,officialSqlite]){
   if(path.dirname(directory)!==build)throw Error('Unexpected temporary directory');
   fs.rmSync(directory,{recursive:true,force:true});
 }
