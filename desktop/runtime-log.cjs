@@ -28,7 +28,7 @@ function createRuntimeLog(home, segmentBytes = 25_000_000) {
       if (Buffer.byteLength(record) <= segmentBytes) fs.appendFileSync(file, record, {mode:0o600});
     } catch { /* Diagnostics must never stop the application or exceed the size cap on lock errors. */ }
   }
-  function watch(child) {
+  function watch(child, onExit = () => {}) {
     const decoder = new StringDecoder('utf8');
     let partial = '', dropped = false, lines = 0;
     function consume(text) {
@@ -43,6 +43,10 @@ function createRuntimeLog(home, segmentBytes = 25_000_000) {
     write(`app-server spawn pid=${child.pid ?? 0}`);
     child.stderr?.on('data', chunk => consume(decoder.write(chunk)));
     child.once('error', error => write(`app-server spawn error: ${diagnostic(error.code)}`));
+    child.once('exit', (code, signal) => {
+      write(`app-server exit pid=${child.pid ?? 0} code=${code} status=${code == null ? '-' : '0x'+(code>>>0).toString(16).padStart(8,'0')} signal=${signal ?? '-'}`);
+      onExit(code);
+    });
     child.once('close', (code, signal) => {
       consume(decoder.end()); if (partial) write(`app-server stderr: ${diagnostic(partial)}`);
       write(`app-server close pid=${child.pid ?? 0} code=${code} status=${code == null ? '-' : '0x'+(code>>>0).toString(16).padStart(8,'0')} signal=${signal ?? '-'}`);

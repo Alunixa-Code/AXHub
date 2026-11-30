@@ -20,6 +20,16 @@ async function refresh() {
 }
 
 export const readEnglishEfforts = () => english;
+export function normalizeLocale(locale) {
+  if (typeof locale !== 'string') return locale;
+  const tag = locale.trim().replaceAll('_', '-');
+  const fields = tag.toLowerCase().split('-');
+  if (fields[0] !== 'zh') return tag;
+  if (fields.includes('hans')) return 'zh-CN';
+  if (fields.includes('hk')) return 'zh-HK';
+  if (fields.some(field => ['hant','tw','mo'].includes(field))) return 'zh-TW';
+  return 'zh-CN';
+}
 export function subscribeLanguage(callback) {
   listeners.add(callback);
   if (listeners.size === 1 && globalThis.axhubBridge) {

@@ -7,6 +7,28 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { createRuntimeLog } from '../desktop/runtime-log.cjs';
 import { HubStore } from '../desktop/store.cjs';
+import { accessViolation, astrillCatalogEntry, detectAstrill, astrillHint } from '../desktop/winsock-diagnostics.cjs';
+
+test('only access violations qualify and Winsock detection is read-only and locale independent', async () => {
+  assert(accessViolation(3221225477));
+  assert(accessViolation(-1073741819));
+  assert(!accessViolation(null));
+  assert(!accessViolation(1));
+  const output = '提供程序路径: C:\\Program Files\\Astrill\\ASProxy64.dll\r\n';
+  assert(astrillCatalogEntry(output));
+  assert(!astrillCatalogEntry(output.replace('.dll','.dll.bak')));
+  const run = (file, args, options, cb) => {
+    assert.equal(file, 'C:\\Windows\\System32\\netsh.exe');
+    assert.deepEqual(args, ['winsock','show','catalog']);
+    assert(options.timeout < 2000);
+    cb(null, output);
+  };
+  assert(await detectAstrill({windows:true,systemRoot:'C:\\Windows',run}));
+  assert.equal(await detectAstrill({windows:false,run}),false);
+  assert.equal(await detectAstrill({windows:true,systemRoot:'C:\\Windows',run:(_f,_a,_o,cb)=>cb(new Error('timeout'))}),false);
+  assert.match(astrillHint('zh-Hans'),/检测到.*netsh winsock reset/);
+  assert.match(astrillHint('zh-Hant'),/偵測到/);
+});
 
 test('continuous backend diagnostics redact split stderr, retain exit status and rotate within the total budget', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-log-'));

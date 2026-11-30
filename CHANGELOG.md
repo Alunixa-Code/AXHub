@@ -1,10 +1,18 @@
+# AXHub 0.1.19
+
+- Windows: after an app-server access violation, check the Winsock catalog read-only. If Astrill’s `ASProxy64.dll` is registered, show localized repair instructions and the local rotating diagnostic log path. AXHub does not reset Winsock or uninstall providers.
+- The affected 0.1.14 machine recovered after Astrill LSP removal and a Winsock reset, as confirmed on site. The new check is diagnostic, not a change to Rust’s networking stack.
+- Resolve Simplified and Traditional Chinese locale aliases to their native language packs. The independent English reasoning-label switch remains under General → Language.
+
+---
+
 # AXHub 0.1.18
 
 - Windows startup: record sanitized backend lifecycle, stderr diagnostic categories and native exit codes in a rotating local log (100 MB total); isolate loopback IPC from outbound proxy settings, repair empty catalogs and accept UTF-8 BOM configuration files.
 - Third-party sessions use ephemeral authentication and omit the ChatGPT account policy loader; explicit managed configuration servers remain effective. Backend transport errors no longer offer a sign-out recovery loop.
 - Restore native UI translations without a remote feature flag. General settings now allow English reasoning labels independently of the interface language.
 - Bundle the MIT-licensed analyze-confirm-develop skill for coding conversations. A thread with a goal suppresses the workflow until the goal is cleared. Internal structured reviews and direct image generation are excluded.
-- Windows release builds explicitly target baseline x86-64 and static CRT. The historical access violation on 0.1.14 has no faulting module or dump available; no specific native crash site was established.
+- Windows release builds explicitly target baseline x86-64 and static CRT.
 
 ---
 

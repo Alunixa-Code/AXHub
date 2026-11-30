@@ -7,7 +7,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { parseExpressionAt } from 'acorn';
 import { patchNativeLocaleProvider, patchNativeLanguageSettings } from '../scripts/lib/language-patches.mjs';
-import { effortMessages, subscribeLanguage, readEnglishEfforts, saveEnglishEfforts } from '../desktop/renderer/language-preferences.js';
+import { effortMessages, subscribeLanguage, readEnglishEfforts, saveEnglishEfforts, normalizeLocale } from '../desktop/renderer/language-preferences.js';
 import { reasoningLabels } from '../desktop/renderer/effort-labels.js';
 
 const require = createRequire(import.meta.url);
@@ -29,6 +29,9 @@ function functionText(source, name) {
 }
 
 test('reasoning label overrides preserve UI translations and all actual effort IDs', () => {
+  assert.equal(normalizeLocale('zh_Hans_SG'), 'zh-CN');
+  assert.equal(normalizeLocale('zh-Hant-HK'), 'zh-HK');
+  assert.equal(normalizeLocale('zh-Hant'), 'zh-TW');
   const messages = { 'settings.general': '通用', unrelated: '未改动' };
   const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
   for (const locale of Object.keys(reasoningLabels)) {
@@ -118,10 +121,10 @@ test('actual native locale provider loads Chinese even when remote i18n flags ar
       FYs: value => Intl.getCanonicalLocales(value)[0], PJi: locale => ({ locale }),
       Ks: () => 'ltr', FJi: async () => messages, rh: () => {}, abe: {}, zYs: () => {},
       document: { documentElement: {} }, Dp: { error: message => { throw new Error(message); } },
-      axhubSubscribeLanguage: () => () => {}, axhubReadEnglishEfforts: () => english, axhubEffortMessages: effortMessages,
+      axhubSubscribeLanguage: () => () => {}, axhubReadEnglishEfforts: () => english, axhubEffortMessages: effortMessages, axhubNormalizeLocale: normalizeLocale,
     });
     vm.runInContext(functionText(initial, 'RYs'), context);
-    const render = () => context.RYs({ localeOverride: 'zh-CN', children: 'settings' });
+    const render = () => context.RYs({ localeOverride: 'zh-Hans', children: 'settings' });
     render();
     effects.splice(0).forEach(effect => effect());
     await new Promise(resolve => setImmediate(resolve));

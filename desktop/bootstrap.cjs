@@ -32,8 +32,33 @@ const productVersion = require('../package.json').version;
 const home = process.env.AXHUB_HOME || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 diagnostics = require('./runtime-log.cjs').createRuntimeLog(home);
 diagnostics.write(`launch version=${productVersion} platform=${process.platform} arch=${process.arch}`);
-globalThis[Symbol.for('org.axhub.desktop.diagnostic')] = error =>
-  `${error?.message || 'Startup failed'}\n${diagnostics.details()}\n${diagnostics.file}`;
+const { accessViolation, detectAstrill, astrillHint } = require('./winsock-diagnostics.cjs');
+let latestAccessViolation;
+function checkWinsock() {
+  latestAccessViolation = { time: Date.now(), result: detectAstrill().then(found => {
+    diagnostics.write(`Winsock catalog check: ASProxy64.dll ${found ? 'detected' : 'not confirmed'}`);
+    return found;
+  }) };
+  return latestAccessViolation;
+}
+function diagnosticLocale() {
+  try {
+    const state = JSON.parse(fs.readFileSync(path.join(home,'axhub.desktop-state.json'),'utf8').replace(/^\uFEFF/,''));
+    const selected = state.localeOverride ?? state['electron-persisted-atom-state']?.localeOverride;
+    if (typeof selected === 'string' && selected) return selected;
+  } catch { /* First start may have no desktop preferences. */ }
+  try { return app.getLocale(); } catch { return 'en'; }
+}
+globalThis[Symbol.for('org.axhub.desktop.diagnostic')] = async error => {
+  const reason = error?.message || 'Startup failed';
+  const reportedAccessViolation = /\b(?:3221225477|-1073741819|0xc0000005)\b/i.test(reason);
+  // The WebSocket can close before Node delivers the child exit event.
+  if (!reportedAccessViolation && !latestAccessViolation) await new Promise(resolve => setTimeout(resolve, 120));
+  const recent = latestAccessViolation && Date.now() - latestAccessViolation.time < 5000 ? latestAccessViolation : undefined;
+  const check = process.platform === 'win32' && (recent || (reportedAccessViolation && checkWinsock()));
+  const advice = check && await check.result ? `\n\n${astrillHint(diagnosticLocale())}` : '';
+  return `${reason}${advice}\n\n${diagnostics.details()}\n${diagnostics.file}`;
+};
 const bin = path.join(process.resourcesPath, 'bin');
 const runtimeHome = process.env.AXHUB_USER_DATA || path.join(app.getPath('appData'), 'AXHub');
 process.env.CODEX_ELECTRON_USER_DATA_PATH = runtimeHome;
@@ -90,7 +115,9 @@ childProcess.spawn = function (file, args, options) {
   }
   const child = originalSpawn.call(this, file, args, options);
   if (ownBackend && args.includes('app-server')) {
-    diagnostics.watch(child);
+    diagnostics.watch(child, code => {
+      if (process.platform === 'win32' && accessViolation(code)) checkWinsock();
+    });
     backends.add(child);
     child.once('exit', () => { backends.delete(child); notify(); });
     child.once('error', () => { backends.delete(child); notify(); });
@@ -547,14 +574,14 @@ async function smokeDesktop(reportFile) {
     app.quit();
   }
 }
-function startupError(error) {
+async function startupError(error) {
   // A concise local error dialog, never an upstream telemetry report.
   if (smokeReport) {
     fs.writeFileSync(smokeReport, JSON.stringify({ok:false,error:error.stack ?? error.message}));
   } else if (process.argv.includes('--axhub-smoke-test') && process.env.AXHUB_SMOKE_REPORT) {
     fs.writeFileSync(process.env.AXHUB_SMOKE_REPORT,JSON.stringify({ok:false,error:error.message}));
   } else {
-    dialog.showErrorBox('AXHub startup', `${error.message || 'Startup failed'}\n${diagnostics.details()}\n${diagnostics.file}`);
+    dialog.showErrorBox('AXHub startup', await globalThis[Symbol.for('org.axhub.desktop.diagnostic')](error));
   }
   app.exit(1);
 }

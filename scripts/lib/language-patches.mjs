@@ -13,10 +13,12 @@ export function patchNativeLocaleProvider(source) {
   let provider = source.slice(node.start, node.end);
   provider = once(provider, 'let l=c,u=s?.get(`locale_source`,`IDE`)',
     'let l=globalThis.axhubBridge?!0:c,u=s?.get(`locale_source`,`IDE`)');
+  provider = once(provider, 'let h=m,g;',
+    'let h=globalThis.axhubBridge?axhubNormalizeLocale(m):m,g;');
   provider = once(provider, 'let M=j,N;t[26]',
     'let axhubEnglish=(0,VYs.useSyncExternalStore)(axhubSubscribeLanguage,axhubReadEnglishEfforts,axhubReadEnglishEfforts);let M=globalThis.axhubBridge?axhubEffortMessages(j,S,axhubEnglish):j,N;t[26]');
   source = source.slice(0, node.start) + provider + source.slice(node.end);
-  const statement = 'import{subscribeLanguage as axhubSubscribeLanguage,readEnglishEfforts as axhubReadEnglishEfforts,effortMessages as axhubEffortMessages}from"./language-preferences.js";';
+  const statement = 'import{subscribeLanguage as axhubSubscribeLanguage,readEnglishEfforts as axhubReadEnglishEfforts,effortMessages as axhubEffortMessages,normalizeLocale as axhubNormalizeLocale}from"./language-preferences.js";';
   return source.includes(statement) ? source : `${statement}\n${source}`;
 }
 
