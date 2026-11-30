@@ -27,8 +27,8 @@ function mergeProjectMetadata(target, source) {
       isObject(p) && typeof p.id === 'string' && p.id === id && Array.isArray(p.rootPaths))),
     ...existingProjects,
   };
-  const seen = new Set((target[ROOTS] ?? []).filter(p => typeof p === 'string').map(canonical));
   target[ROOTS] = Array.isArray(target[ROOTS]) ? target[ROOTS].filter(p => typeof p === 'string') : [];
+  const seen = new Set(target[ROOTS].map(canonical));
   const incoming = [...(Array.isArray(source[ROOTS]) ? source[ROOTS] : []),
     ...Object.values(target[PROJECTS]).flatMap(project => Array.isArray(project.rootPaths) ? project.rootPaths : [])];
   for (const root of incoming) {

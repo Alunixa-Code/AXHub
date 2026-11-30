@@ -90,8 +90,10 @@ function atomicWrite(file, data, { platform = process.platform, wait = ms => Ato
     catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
 }
+const parseJson = value => JSON.parse(value.replace(/^\uFEFF/, ''));
+const parseToml = value => parse(value.replace(/^\uFEFF/, ''));
 function parseGatewayConfig(content) {
-  const value = JSON.parse(content);
+  const value = parseJson(content);
   check(value && typeof value === 'object' && !Array.isArray(value), 'Expected a gateway configuration object');
   return value;
 }
@@ -105,7 +107,7 @@ class HubStore {
     this.localVaultFile = path.join(home, 'axhub.credentials.local.bin');
     this.localKeyFile = path.join(home, 'axhub.credentials.key');
     this.encryption = encryption;
-    this.document = fs.existsSync(this.file) ? parse(fs.readFileSync(this.file, 'utf8')) : {
+    this.document = fs.existsSync(this.file) ? parseToml(fs.readFileSync(this.file, 'utf8')) : {
       model: 'axhub-setup', model_provider: 'axhub',
       approval_policy: 'on-request', sandbox_mode: 'workspace-write',
       model_providers: { axhub: { name: 'AXHub', base_url: 'http://127.0.0.1:1/v1', wire_api: 'responses', requires_openai_auth: false, supports_websockets: false } },
@@ -117,7 +119,7 @@ class HubStore {
     this.data.providers ??= []; this.data.models ??= []; this.data.sessions ??= {};
     const legacySessions = this.data.sessions;
     this.threadRoutes = fs.existsSync(this.threadsFile)
-      ? JSON.parse(fs.readFileSync(this.threadsFile, 'utf8')) : { version: 1, threads: {} };
+      ? parseJson(fs.readFileSync(this.threadsFile, 'utf8')) : { version: 1, threads: {} };
     check(this.threadRoutes.version === 1 && this.threadRoutes.threads && typeof this.threadRoutes.threads === 'object', 'Invalid AXHub thread routing table');
     this.data.sessions = { ...legacySessions, ...this.threadRoutes.threads };
     this.data.proxy ??= { enabled: false, port: 8317, strategy:'round-robin' };
@@ -128,13 +130,14 @@ class HubStore {
     this.data.image_generation.extra_json ??= {};
     this.data.background = { ...BACKGROUND_DEFAULTS, ...(this.data.background ?? {}) };
     this.data.startup_animation = { ...STARTUP_DEFAULTS, ...(this.data.startup_animation ?? {}) };
+    this.data.ui_preferences = { reasoning_labels_english: this.data.ui_preferences?.reasoning_labels_english === true };
     this.draftThreads = new Set();
     for (const model of this.data.models) delete model.reasoning_effort;
     for (const provider of this.data.providers) provider.base_url = endpoint(provider.base_url, provider.protocol);
     this.keys = this.loadVault();
     this.catalogFile=path.join(home,'axhub.models.json');
     const templatePath=process.env.AXHUB_MODEL_TEMPLATE||path.join(__dirname,'model-template.json');
-    this.modelTemplate=JSON.parse(fs.readFileSync(templatePath,'utf8')).models[0];
+    this.modelTemplate=parseJson(fs.readFileSync(templatePath,'utf8')).models[0];
     this.save();
   }
   loadVault() {
@@ -144,9 +147,9 @@ class HubStore {
       const content = raw.toString('utf8');
       if (raw.subarray(0, LOCAL_VAULT.length).equals(LOCAL_VAULT)) keys = this.decryptLocal(raw);
       else if (content.startsWith('plain:') || content.trimStart().startsWith('{')) {
-        keys = JSON.parse(content.startsWith('plain:') ? content.slice(6) : content);
+        keys = parseJson(content.startsWith('plain:') ? content.slice(6) : content);
       } else {
-        try { keys = JSON.parse(this.encryption.decryptString(raw)); }
+        try { keys = parseJson(this.encryption.decryptString(raw)); }
         catch {
           // Keep the unreadable OS vault intact. New credentials use a separate
           // local vault and are merged when the OS key becomes available again.
@@ -175,7 +178,7 @@ class HubStore {
     const decipher = crypto.createDecipheriv('aes-256-gcm', this.localKey(), raw.subarray(offset, offset + 12));
     decipher.setAAD(LOCAL_VAULT);
     decipher.setAuthTag(raw.subarray(offset + 12, offset + 28));
-    return JSON.parse(Buffer.concat([decipher.update(raw.subarray(offset + 28)), decipher.final()]).toString('utf8'));
+    return parseJson(Buffer.concat([decipher.update(raw.subarray(offset + 28)), decipher.final()]).toString('utf8'));
   }
   saveVault() {
     const json = JSON.stringify(this.keys);
@@ -196,7 +199,7 @@ class HubStore {
       Buffer.concat([LOCAL_VAULT, iv, cipher.getAuthTag(), encrypted]));
   }
   save({ catalog = true } = {}) {
-    if (fs.existsSync(this.file)) this.document = parse(fs.readFileSync(this.file, 'utf8'));
+    if (fs.existsSync(this.file)) this.document = parseToml(fs.readFileSync(this.file, 'utf8'));
     if (catalog) this.writeCatalog();
     this.document.axhub = { ...this.data };
     delete this.document.axhub.sessions;
@@ -320,6 +323,12 @@ class HubStore {
   }
   imageGenerationRuntime() {
     return { ...structuredClone(this.data.image_generation), api_key: this.keys.imagegen ?? '' };
+  }
+  saveUiPreferences(input = {}) {
+    check(typeof input.reasoning_labels_english === 'boolean', 'Invalid reasoning label language');
+    this.data.ui_preferences = { reasoning_labels_english: input.reasoning_labels_english };
+    this.save({ catalog: false });
+    return this.state();
   }
   saveImageGeneration(input = {}) {
     const next = { ...IMAGE_DEFAULTS, ...this.data.image_generation, ...input };
@@ -535,7 +544,7 @@ class HubStore {
     let restoredModel = '';
     if (!selection && /^[a-fA-F0-9-]{32,64}$/.test(thread)) {
       try {
-        const saved = JSON.parse(fs.readFileSync(path.join(this.home, 'axhub', 'thread-state', `${thread}.json`), 'utf8'));
+        const saved = parseJson(fs.readFileSync(path.join(this.home, 'axhub', 'thread-state', `${thread}.json`), 'utf8'));
         restoredModel = saved.runtime?.model || saved.runtime?.collaboration_mode?.settings?.model || '';
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }

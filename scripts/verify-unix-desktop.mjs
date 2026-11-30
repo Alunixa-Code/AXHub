@@ -18,12 +18,15 @@ const env={...process.env,HOME:home,USERPROFILE:home,XDG_CONFIG_HOME:path.join(h
   APPDATA:path.join(home,'AppData/Roaming'),LOCALAPPDATA:path.join(home,'AppData/Local'),
   CODEX_ELECTRON_USER_DATA_PATH:userData,AXHUB_DISABLE_USAGE:'1',AXHUB_USER_DATA:userData,AXHUB_UNIX_SMOKE_REPORT:report};
 if(process.platform==='win32'){
+  // Restrict just this smoke process tree to a dead outbound proxy; local IPC stays available.
+  Object.assign(env,{HTTP_PROXY:'http://127.0.0.1:1',HTTPS_PROXY:'http://127.0.0.1:1',NO_PROXY:'localhost,127.0.0.1,::1'});
   for(const name of ['USERPROFILE','APPDATA','LOCALAPPDATA'])env[name]=process.env[name];
 }
 if(process.platform==='darwin')env.NODE_USE_SYSTEM_CA='0';
 fs.mkdirSync(path.join(userData,'Chromium'),{recursive:true});
 for(const key of ['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','OPENAI_API_KEY','CODEX_API_KEY','AXHUB_CONTROL_TOKEN','AXHUB_CONTROL_URL'])delete env[key];
 const child=spawn(executable,['--axhub-unix-smoke',`--user-data-dir=${userData}`,'--enable-logging=stderr',
+  ...(process.platform==='win32'?['--proxy-server=http://127.0.0.1:1']:[]),
   ...(process.platform==='darwin'?['--use-mock-keychain']:[]),
   ...(process.platform==='linux'?['--no-sandbox','--password-store=basic']:[])],{env,stdio:['ignore','pipe','pipe']});
 let stderr='',failure;

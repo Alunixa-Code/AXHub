@@ -10,6 +10,12 @@ static WORKSPACES: OnceLock<RwLock<BTreeMap<String, PathBuf>>> = OnceLock::new()
 static CONTROL_ROUTE: OnceLock<(String, String)> = OnceLock::new();
 static INTERNAL_ROUTES: OnceLock<RwLock<BTreeMap<String, String>>> = OnceLock::new();
 
+pub fn runtime_parent(thread: &str) -> String {
+    INTERNAL_ROUTES.get_or_init(Default::default).read()
+        .unwrap_or_else(|error| error.into_inner()).get(thread).cloned()
+        .unwrap_or_else(|| thread.to_owned())
+}
+
 pub fn inherit_runtime_route(parent: &str, child: &str) {
     INTERNAL_ROUTES.get_or_init(Default::default).write().unwrap_or_else(|error| error.into_inner())
         .insert(child.to_owned(), parent.to_owned());

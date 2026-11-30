@@ -7,8 +7,10 @@ const os = require('node:os');
 const smokeReport = process.argv.includes('--axhub-unix-smoke') && process.env.AXHUB_HOME
   && process.env.AXHUB_USER_DATA && process.env.AXHUB_UNIX_SMOKE_REPORT;
 function traceStartup(phase) {
+  diagnostics?.write(`startup ${phase}`);
   if (smokeReport) fs.appendFileSync(`${smokeReport}.phases`, `${phase}\n`);
 }
+let diagnostics;
 traceStartup('bootstrap');
 app.whenReady().then(() => traceStartup('electron-ready'));
 const { HubStore } = require('./store.cjs');
@@ -28,6 +30,10 @@ const childProcess = require('node:child_process');
 const productVersion = require('../package.json').version;
 
 const home = process.env.AXHUB_HOME || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+diagnostics = require('./runtime-log.cjs').createRuntimeLog(home);
+diagnostics.write(`launch version=${productVersion} platform=${process.platform} arch=${process.arch}`);
+globalThis[Symbol.for('org.axhub.desktop.diagnostic')] = error =>
+  `${error?.message || 'Startup failed'}\n${diagnostics.details()}\n${diagnostics.file}`;
 const bin = path.join(process.resourcesPath, 'bin');
 const runtimeHome = process.env.AXHUB_USER_DATA || path.join(app.getPath('appData'), 'AXHub');
 process.env.CODEX_ELECTRON_USER_DATA_PATH = runtimeHome;
@@ -71,6 +77,7 @@ childProcess.spawn = function (file, args, options) {
   const ownBackend = typeof file === 'string' && path.resolve(file).toLowerCase() === path.resolve(process.env.CODEX_CLI_PATH).toLowerCase() && Array.isArray(args);
   if (ownBackend) {
     const env = { ...(options?.env ?? process.env), AXHUB_MODE:'1', CODEX_HOME:home, AXHUB_CONFIG:path.join(home, 'axhub.config.toml') };
+    env.NO_PROXY = env.no_proxy = [env.NO_PROXY,env.no_proxy,'127.0.0.1','localhost','::1'].filter(Boolean).join(',');
     delete env.AXHUB_CONTROL_URL;
     delete env.AXHUB_CONTROL_TOKEN;
     if (control && args.includes('app-server')) {
@@ -83,6 +90,7 @@ childProcess.spawn = function (file, args, options) {
   }
   const child = originalSpawn.call(this, file, args, options);
   if (ownBackend && args.includes('app-server')) {
+    diagnostics.watch(child);
     backends.add(child);
     child.once('exit', () => { backends.delete(child); notify(); });
     child.once('error', () => { backends.delete(child); notify(); });
@@ -166,6 +174,7 @@ function installIPC() {
         case 'save-image-generation': store.saveImageGeneration(request.data); value = state(); notify(); break;
         case 'clear-image-generation': store.clearImageGeneration(); value = state(); notify(); break;
         case 'save-background': store.saveBackground(request.data); value = state(); notify(); break;
+        case 'save-ui-preferences': store.saveUiPreferences(request.data); value = state(); notify(); break;
         case 'save-startup-animation': store.saveStartupAnimation(request.data); value = state(); notify(); break;
         case 'select': store.select(request.data); value = state(); notify(); break;
         case 'register-draft': store.rememberDraft(request.data); value = null; break;
@@ -266,7 +275,7 @@ function disableTelemetryTraffic() {
 async function start() {
   traceStartup('configuration');
   fs.mkdirSync(home, { recursive: true });
-  importProjects(home);
+  try { importProjects(home); } catch { diagnostics.write('optional project import unavailable'); }
   if (process.platform !== 'win32') await app.whenReady();
   traceStartup('store');
   store = new HubStore(home, selectEncryption(electron,bin));
@@ -545,7 +554,7 @@ function startupError(error) {
   } else if (process.argv.includes('--axhub-smoke-test') && process.env.AXHUB_SMOKE_REPORT) {
     fs.writeFileSync(process.env.AXHUB_SMOKE_REPORT,JSON.stringify({ok:false,error:error.message}));
   } else {
-    dialog.showErrorBox('AXHub startup', error.message || 'Startup failed');
+    dialog.showErrorBox('AXHub startup', `${error.message || 'Startup failed'}\n${diagnostics.details()}\n${diagnostics.file}`);
   }
   app.exit(1);
 }

@@ -40,6 +40,22 @@ function copyChanged(source, destination) {
   }
 }
 copyChanged(path.join(root,'backend/native'),path.join(base,'axhub-native'));
+// Third-party mode has no ChatGPT account. Preserve explicitly managed config servers.
+patch('cloud-config/src/bundle_loader.rs',s=>{
+  for(const name of ['managed_config_bundle_loader_for_storage','managed_config_bundle_loader_for_auth',
+    'chatgpt_config_bundle_loader_for_storage','chatgpt_config_bundle_loader_for_storage_without_cache','chatgpt_config_bundle_loader']){
+    const start=s.indexOf(`fn ${name}(`);
+    if(start<0) throw Error(`Missing cloud loader ${name}`);
+    const body=s.indexOf(' {',s.indexOf(') ->',start))+2;
+    if(body<start) throw Error('Missing cloud loader body');
+    const value=name==='chatgpt_config_bundle_loader'?'CloudConfigBundleLoader::default()':'Ok(CloudConfigBundleLoader::default())';
+    const condition=name.startsWith('managed_')?' && requirements.config_server.is_none()':'';
+    s=s.slice(0,body)+`\n    if std::env::var_os("AXHUB_MODE").is_some()${condition} { return ${value}; }\n`+s.slice(body);
+  }
+  return s;
+});
+patch('login/src/auth/storage.rs',s=>once(s,'    let commit_home = codex_home.clone();',
+  '    let mode = if std::env::var_os("AXHUB_MODE").is_some() { AuthCredentialsStoreMode::Ephemeral } else { mode };\n    let commit_home = codex_home.clone();'));
 patch('core/src/guardian/reviewer_config.rs', s => once(s,
   '    let turn = context.turn();\n    // Check before resolving:',
   `    let turn = context.turn();
@@ -266,6 +282,21 @@ patch('thread-store/src/local/revert_thread.rs',s=>once(s,
 // Restore the previously generated standalone entry point, if present.
 writeChanged(path.join(base,'app-server/src/main.rs'),execFileSync('git',['-C',upstream,'show','HEAD:codex-rs/app-server/src/main.rs'],{encoding:'utf8'}));
 patch('app-server/Cargo.toml',s=>once(s,'[dependencies]','[dependencies]\naxhub-native = { path = "../axhub-native" }'));
+patch('app-server/src/message_processor.rs',s=>once(s,
+  '        let thread_state_manager = ThreadStateManager::new();',
+  `        if std::env::var_os("AXHUB_MODE").is_some() {
+            let axhub_goal_db = state_db.clone();
+            axhub_native::workflow::install_goal_reader(move |thread_id| {
+                let db = axhub_goal_db.clone();
+                Box::pin(async move {
+                    match db {
+                        Some(db) => Ok(db.thread_goals().get_thread_goal(thread_id.try_into()?).await?.is_some()),
+                        None => Ok(false),
+                    }
+                })
+            });
+        }
+        let thread_state_manager = ThreadStateManager::new();`));
 patch('cli/Cargo.toml',s=>once(s,'[dependencies]','[dependencies]\naxhub-native = { path = "../axhub-native" }'));
 patch('cli/src/main.rs',s=>once(
   s,

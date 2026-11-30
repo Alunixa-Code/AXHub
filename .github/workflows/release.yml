@@ -110,7 +110,7 @@ jobs:
         if: runner.os == 'Windows' && steps.binaries.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          $env:CARGO_ENCODED_RUSTFLAGS = @('-C','link-arg=/STACK:8388608','-C','target-feature=+crt-static',"--remap-path-prefix=$env:USERPROFILE=/axhub/toolchain","--remap-path-prefix=$env:GITHUB_WORKSPACE=/axhub/source") -join [char]31
+          $env:CARGO_ENCODED_RUSTFLAGS = @('-C','link-arg=/STACK:8388608','-C','target-feature=+crt-static','-C','target-cpu=x86-64',"--remap-path-prefix=$env:USERPROFILE=/axhub/toolchain","--remap-path-prefix=$env:GITHUB_WORKSPACE=/axhub/source") -join [char]31
           & ./scripts/build-vault.ps1
           & ./scripts/build-proxy.ps1
           & ./scripts/build-backend.ps1 -Jobs 4

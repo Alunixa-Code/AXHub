@@ -7,6 +7,7 @@ import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
 import { patchNativeModels, patchBrandStrings, patchSidebarBrand } from './lib/desktop-ui-patches.mjs';
+import { patchNativeLocaleProvider, patchNativeLanguageSettings } from './lib/language-patches.mjs';
 import {
   patchNativeEdit, patchSettingsRegistry, patchLocalSettings, patchSettingsNavigation,
   patchAppearanceSettings, patchBackgroundCsp, patchBackgroundResponseHeaders, patchEffortPicker, patchWindowsPipe, patchWindowsTray, patchWindowsDatabase,
@@ -157,6 +158,13 @@ if(closeBody<0)throw new Error('Codex webview document structure changed');
 if(!html.includes('assets/axhub-entry.js'))html=`${html.slice(0,closeBody)}\n<link rel="stylesheet" href="./assets/axhub.css">\n<script type="module" src="./assets/axhub-entry.js"></script>\n${html.slice(closeBody)}`;
 record(htmlPath,'localized-settings-entry',html);
 const assets=path.join(unpacked,'webview/assets');
+{
+  const file=path.join(main,oneBundle('startup-requirements-'));
+  let s=fs.readFileSync(file,'utf8');
+  s=unique(s,'catch(t){if(!i&&Ii(t))','catch(t){if(process.env.AXHUB_MODE&&!(t instanceof r.t)){await s.app.whenReady();s.dialog.showErrorBox(`AXHub`,globalThis[Symbol.for(`org.axhub.desktop.diagnostic`)]?.(t)??`Startup failed`);s.app.exit(1);return !1}if(!i&&Ii(t))');
+  s=unique(s,'if(process.platform===`win32`){let t=r.at();e=new Di','if(!process.env.AXHUB_MODE&&process.platform===`win32`){let t=r.at();e=new Di');
+  record(file,'distinguish-backend-failure-from-account-recovery',s);
+}
 for (const name of fs.readdirSync(assets)) {
   const locale = /^(zh-CN|zh-TW|zh-HK|en-US|en-GB|ja-JP|ko-KR|es-ES|fr-FR|fr-CA|de-DE)-[a-f0-9]+\.js$/.exec(name)?.[1];
   if (!locale) continue;
@@ -173,6 +181,7 @@ for (const [directory, prefix, id, transform] of [
   [assets, 'settings-page-', 'native-settings-navigation', patchSettingsNavigation],
   [assets, 'appearance-settings-', 'native-appearance-background', patchAppearanceSettings],
   [assets, 'configuration-panel-', 'native-local-configuration-fields', patchLocalConfiguration],
+  [assets, 'general-settings-', 'native-language-preferences', patchNativeLanguageSettings],
   [assets, 'app-primary-', 'native-effort-picker', patchEffortPicker],
   [assets, 'plugins-settings-5b', 'native-local-plugin-management', patchLocalPlugins],
   [assets, 'plugins-settings-row-', 'native-local-plugin-switch', patchLocalPluginSwitch],
@@ -209,7 +218,7 @@ for(const [prefix,id,patch] of [
   const anchor='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;return e[0]===i';
   const hook='i=t?.params.conversationId??n?.params.conversationId??r?.params.conversationId,a;let axhubThread=t?.params.conversationId??``;if(document.documentElement.dataset.axhubThread!==axhubThread)document.documentElement.dataset.axhubThread=axhubThread;return e[0]===i';
   source=unique(source,anchor,hook);
-  record(file,'independent-version-lifecycle-and-local-session-route',patchSidebarBrand(patchNativeFloatingLayers(patchSettingsRegistry(patchNativeModels(source)))));
+  record(file,'independent-version-lifecycle-and-local-session-route',patchNativeLocaleProvider(patchSidebarBrand(patchNativeFloatingLayers(patchSettingsRegistry(patchNativeModels(source))))));
 }
 for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
   if(!fs.existsSync(dir))continue;
@@ -223,9 +232,10 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
 }
 for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(assets,entry.name));
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
-for(const file of ['bootstrap.cjs','unix-smoke.cjs','builtin-providers.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','shared-history.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+for(const file of ['bootstrap.cjs','runtime-log.cjs','unix-smoke.cjs','builtin-providers.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','shared-history.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
 fs.cpSync(path.join(root,'desktop/assets/sponsor'),path.join(assets,'axhub-sponsor'),{recursive:true});
 fs.cpSync(path.join(root,'desktop/assets'),path.join(unpacked,'desktop/assets'),{recursive:true});
+fs.cpSync(path.join(root,'backend/native/assets/analyze-confirm-develop'),path.join(unpacked,'desktop/assets/skills/analyze-confirm-develop'),{recursive:true});
 // Keep the application dependencies separate from upstream node_modules.
 fs.cpSync(path.join(root,'node_modules/smol-toml'),path.join(unpacked,'desktop/node_modules/smol-toml'),{recursive:true});
 const streams=[];

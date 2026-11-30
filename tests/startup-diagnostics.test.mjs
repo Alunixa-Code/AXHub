@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { createRuntimeLog } from '../desktop/runtime-log.cjs';
+import { HubStore } from '../desktop/store.cjs';
+
+test('continuous backend diagnostics redact split stderr, retain exit status and rotate within the total budget', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-log-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const log = createRuntimeLog(dir, 512);
+  const child = Object.assign(new EventEmitter(), {pid:42,stderr:new PassThrough()});
+  log.watch(child);
+  for(let i=0;i<150;i++) child.stderr.write('WARN sqlite: access is denied\n');
+  child.stderr.write('ERROR authorization: Bear');
+  child.stderr.write('er fixture-private-value user@example.test proxy connection refused\n');
+  child.emit('close',3221225477,null);
+  const files=fs.readdirSync(path.dirname(log.file)).map(name=>fs.readFileSync(path.join(path.dirname(log.file),name)));
+  assert.equal(files.length,4);
+  assert(files.reduce((sum,file)=>sum+file.length,0)<=2048);
+  const contents=files.join('');
+  assert(!/fixture-private|user@example|Bearer/.test(contents));
+  assert.match(contents,/connection refused/i);
+  assert.match(contents,/0xc0000005/i);
+});
+
+test('restart repairs legacy empty catalog alongside BOM-prefixed config and private routes', t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'axhub-bom-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const encryption={isEncryptionAvailable:()=>false};
+  const first=new HubStore(dir,encryption);
+  for(const name of [first.file,first.threadsFile])fs.writeFileSync(name,'\uFEFF'+fs.readFileSync(name,'utf8'));
+  fs.writeFileSync(first.catalogFile,'\uFEFF{"models":[]}');
+  const next=new HubStore(dir,encryption);
+  assert.equal(JSON.parse(fs.readFileSync(next.catalogFile)).models[0].slug,'axhub-setup');
+  assert.equal(fs.existsSync(path.join(dir,'auth.json')),false);
+});

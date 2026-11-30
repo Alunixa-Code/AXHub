@@ -5,6 +5,7 @@ pub mod portable_history;
 pub mod protocols;
 pub mod shared_history;
 pub mod tools;
+pub mod workflow;
 
 pub use config::{Kernel, NativeProtocol, Route};
 pub use protocols::{NativeEvent, NativeRequest};

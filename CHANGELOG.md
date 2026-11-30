@@ -1,3 +1,13 @@
+# AXHub 0.1.18
+
+- Windows startup: record sanitized backend lifecycle, stderr diagnostic categories and native exit codes in a rotating local log (100 MB total); isolate loopback IPC from outbound proxy settings, repair empty catalogs and accept UTF-8 BOM configuration files.
+- Third-party sessions use ephemeral authentication and omit the ChatGPT account policy loader; explicit managed configuration servers remain effective. Backend transport errors no longer offer a sign-out recovery loop.
+- Restore native UI translations without a remote feature flag. General settings now allow English reasoning labels independently of the interface language.
+- Bundle the MIT-licensed analyze-confirm-develop skill for coding conversations. A thread with a goal suppresses the workflow until the goal is cleared. Internal structured reviews and direct image generation are excluded.
+- Windows release builds explicitly target baseline x86-64 and static CRT. The historical access violation on 0.1.14 has no faulting module or dump available; no specific native crash site was established.
+
+---
+
 # AXHub 0.1.17
 
 2026-11-30 · Windows x64 / macOS arm64 / Linux x64

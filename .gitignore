@@ -5,8 +5,8 @@
 /dist/
 /target/
 **/target/
-/XJ.md
-/YHYQ.md
+/[Xx][Jj].[Mm][Dd]
+/[Yy][Hh][Yy][Qq].[Mm][Dd]
 .env
 .env.*
 !.env.example

@@ -821,3 +821,15 @@ const imageModeLabels = {
 };
 for (const [locale, values] of Object.entries(imageModeLabels))
   ['imageDirectHint', 'imageSizesHint'].forEach((key, index) => { dictionaries[locale][key] = values[index]; });
+const languagePreferenceLabels = {
+  en: ['Use English reasoning labels', 'Off: follow the app language. On: show Light, Med, High, XHigh, Max and Ultra. Does not change the requested reasoning level.', 'Unable to save the interface preference. Try again.'],
+  'zh-CN': ['思考等级使用英文标签', '关闭时跟随界面语言；开启时显示 Light、Med、High、XHigh、Max、Ultra 等英文标签，不改变实际请求的思考等级。', '界面偏好保存失败，请重试。'],
+  'zh-TW': ['思考等級使用英文標籤', '關閉時跟隨介面語言；開啟時顯示 Light、Med、High、XHigh、Max、Ultra 等英文標籤，不影響實際思考等級。', '介面偏好儲存失敗，請重試。'],
+  ja: ['推論レベルを英語で表示', 'オフ: アプリの言語に合わせます。オン: Light、Med、High、XHigh、Max、Ultra を表示します。実際の推論レベルは変わりません。', '表示設定を保存できません。再試行してください。'],
+  ko: ['추론 수준을 영어로 표시', '끄면 앱 언어를 따릅니다. 켜면 Light, Med, High, XHigh, Max, Ultra로 표시합니다. 실제 추론 수준은 변경되지 않습니다.', '화면 설정을 저장하지 못했습니다. 다시 시도하세요.'],
+  es: ['Etiquetas de razonamiento en inglés', 'Desactivado: sigue el idioma de la app. Activado: muestra Light, Med, High, XHigh, Max y Ultra sin cambiar el nivel solicitado.', 'No se pudo guardar la preferencia. Inténtalo de nuevo.'],
+  fr: ['Niveaux de raisonnement en anglais', 'Désactivé : suivre la langue de l’app. Activé : afficher Light, Med, High, XHigh, Max et Ultra sans modifier le niveau demandé.', 'Impossible d’enregistrer la préférence. Réessayez.'],
+  de: ['Englische Bezeichnungen für Denkstufen', 'Aus: App-Sprache verwenden. Ein: Light, Med, High, XHigh, Max und Ultra anzeigen. Die angeforderte Denkstufe bleibt unverändert.', 'Anzeigeeinstellung konnte nicht gespeichert werden. Erneut versuchen.'],
+};
+for (const [locale, values] of Object.entries(languagePreferenceLabels))
+  ['englishEffortLabels', 'englishEffortLabelsHint', 'interfaceSaveFailed'].forEach((key, index) => { dictionaries[locale][key] = values[index]; });

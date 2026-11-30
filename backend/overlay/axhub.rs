@@ -23,8 +23,12 @@ pub(crate) async fn stream(
     // Guardian supplies its own policy and structured assessment instructions.
     // Never replace those with a model's conversational harness.
     let structured = prompt.output_schema.is_some();
-    let instructions = if structured { prompt.base_instructions.text.clone() }
+    let mut instructions = if structured { prompt.base_instructions.text.clone() }
         else { axhub_native::kernels::prompt(&route, &prompt.base_instructions.text, &cwd) };
+    if !structured && !route.model.image_generation {
+        instructions.push_str("\n\n");
+        instructions.push_str(&axhub_native::workflow::instructions(thread_id).await);
+    }
     let mut tools = codex_tools::create_tools_json_for_responses_api(&prompt.tools)?;
     if !structured && !matches!(route.model.kernel, axhub_native::Kernel::Codex | axhub_native::Kernel::Custom) {
         let native = axhub_native::kernels::schemas(route.model.kernel);
