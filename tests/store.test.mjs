@@ -243,6 +243,8 @@ test('configured image models appear in the native catalog without a text provid
     assert.equal(catalog()[0].is_default,true);
     assert.equal(store.state().models.length,0);
     assert.equal(store.state().selectable_models[0].image_generation,true);
+    assert.equal(store.state().default_model,'axhub-imagegen');
+    assert.equal(store.runtime('','').model.image_generation,true);
     store.select({model_id:'axhub-imagegen'});
     const thread='01a1c5ef-7828-7512-89f6-c101d8eb6494';
     let route=store.runtime(thread,'axhub-imagegen');

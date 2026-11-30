@@ -248,6 +248,7 @@ class HubStore {
         if (selection.model_id === IMAGE_MODEL_ID) delete this.data.sessions[thread];
       if (this.data.default_model === IMAGE_MODEL_ID) this.data.default_model = this.data.models[0]?.id ?? '';
     }
+    if (!this.data.default_model && available.length) this.data.default_model = available[0].id;
     const empty=available.length===0;
     const models=!empty ? available : [
       {id:'axhub-setup',name:'AXHub',model:'axhub-setup',provider_id:'AXHub',kernel:'codex'},
