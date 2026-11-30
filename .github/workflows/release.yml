@@ -88,15 +88,35 @@ jobs:
         env:
           MAC_RUN: ${{ inputs.mac_backend_run }}
           LINUX_RUN: ${{ inputs.linux_backend_run }}
+          # This packaging-only repair can reuse exact native artifacts from the
+          # previous run, which built all backends before failing the ASAR stage.
+          REPAIR_BACKEND_RUN: ${{ github.ref == 'refs/tags/v0.1.20' && '46442543897' || '' }}
         run: |
-          node --input-type=module -e 'import fs from "node:fs";import {backendFingerprint}from"./scripts/lib/build-inputs.mjs";const run=process.platform==="darwin"?(process.env.MAC_RUN||""):process.platform==="linux"?(process.env.LINUX_RUN||""):"";fs.appendFileSync(process.env.GITHUB_OUTPUT,`fingerprint=${backendFingerprint(process.cwd())}\nrun=${run}\n`)'
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import {execFileSync} from "node:child_process";
+            import {backendFingerprint} from "./scripts/lib/build-inputs.mjs";
+            const root=process.cwd(), fingerprint=backendFingerprint(root);
+            let run=(process.platform==="darwin"?process.env.MAC_RUN:process.platform==="linux"?process.env.LINUX_RUN:"")||"";
+            const repair=process.env.REPAIR_BACKEND_RUN;
+            if (!run && repair) {
+              const api=path=>JSON.parse(execFileSync("gh",["api",path],{encoding:"utf8",stdio:["ignore","pipe","ignore"]}));
+              const base=`repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${repair}`;
+              try {
+                const previous=api(base), assets=api(`${base}/artifacts`).artifacts;
+                if (/^[a-f0-9]{40}$/.test(previous.head_sha) &&
+                    backendFingerprint(root,previous.head_sha)===fingerprint &&
+                    assets.some(asset=>!asset.expired && asset.name===`backend-${process.platform}-${process.arch}`)) run=repair;
+              } catch { console.log("Reusable backend unavailable; compiling natively if cache misses."); }
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT,`fingerprint=${fingerprint}\nrun=${run}\n`);'
       - uses: actions/cache@v4
         id: binaries
         with:
           path: .build/bin
           key: native-bin-public-v1-${{ matrix.platform }}-${{ matrix.arch }}-${{ steps.backend.outputs.fingerprint }}
       - name: Restore verified native backend artifact
-        if: runner.os != 'Windows' && steps.backend.outputs.run != '' && steps.binaries.outputs.cache-hit != 'true'
+        if: steps.backend.outputs.run != '' && steps.binaries.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v4
         with:
           name: backend-${{ matrix.platform }}-${{ matrix.arch }}
@@ -107,7 +127,7 @@ jobs:
         if: runner.os != 'Windows' && steps.backend.outputs.run == '' && steps.binaries.outputs.cache-hit != 'true'
         run: node scripts/build-native.mjs
       - name: Compile path-neutral Windows backend on hosted runner
-        if: runner.os == 'Windows' && steps.binaries.outputs.cache-hit != 'true'
+        if: runner.os == 'Windows' && steps.backend.outputs.run == '' && steps.binaries.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $env:CARGO_ENCODED_RUSTFLAGS = @('-C','link-arg=/STACK:8388608','-C','target-feature=+crt-static','-C','target-cpu=x86-64',"--remap-path-prefix=$env:USERPROFILE=/axhub/toolchain","--remap-path-prefix=$env:GITHUB_WORKSPACE=/axhub/source") -join [char]31

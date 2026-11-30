@@ -7,7 +7,7 @@ import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
 import { patchNativeModels, patchBrandStrings, patchSidebarBrand } from './lib/desktop-ui-patches.mjs';
-import { patchNativeLocaleProvider, patchNativeLanguageSettings } from './lib/language-patches.mjs';
+import { patchNativeLocaleProvider, patchNativeLanguageSettings, selectNativeLanguageBundle } from './lib/language-patches.mjs';
 import {
   patchNativeEdit, patchSettingsRegistry, patchLocalSettings, patchSettingsNavigation,
   patchAppearanceSettings, patchBackgroundCsp, patchBackgroundResponseHeaders, patchEffortPicker, patchWindowsPipe, patchWindowsTray, patchWindowsDatabase,
@@ -195,7 +195,10 @@ for (const [directory, prefix, id, transform] of [
   [assets, 'plugins-settings-row-', 'native-local-plugin-switch', patchLocalPluginSwitch],
   [assets, 'experimental-feature-visibility-', 'native-local-feature-switches', patchLocalFeatureSwitches],
 ]) {
-  const candidates = fs.readdirSync(directory).filter(name => name.startsWith(prefix) && name.endsWith('.js'));
+  const names = fs.readdirSync(directory);
+  const candidates = id === 'native-language-preferences'
+    ? [selectNativeLanguageBundle(names, name => fs.readFileSync(path.join(directory, name), 'utf8'))]
+    : names.filter(name => name.startsWith(prefix) && name.endsWith('.js'));
   if (candidates.length !== 1) throw new Error(`Expected one ${prefix} integration bundle`);
   const file = path.join(directory, candidates[0]);
   const source = transform(fs.readFileSync(file, 'utf8'));

@@ -6,7 +6,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { parseExpressionAt } from 'acorn';
-import { patchNativeLocaleProvider, patchNativeLanguageSettings } from '../scripts/lib/language-patches.mjs';
+import { patchNativeLocaleProvider, patchNativeLanguageSettings, selectNativeLanguageBundle } from '../scripts/lib/language-patches.mjs';
 import { effortMessages, subscribeLanguage, readEnglishEfforts, saveEnglishEfforts, normalizeLocale } from '../desktop/renderer/language-preferences.js';
 import { reasoningLabels } from '../desktop/renderer/effort-labels.js';
 
@@ -16,10 +16,11 @@ const asar = require('@electron/asar');
 const archive = process.env.AXHUB_TEST_ASAR || path.resolve('.build/upstream/runtime/resources/app.asar');
 const available = fs.existsSync(archive);
 const entries = available ? asar.listPackage(archive).map(name => name.replaceAll('\\', '/').replace(/^\//, '')) : [];
+const readEntry = name => asar.extractFile(archive, name.split('/').join(path.sep)).toString();
 function source(prefix) {
   const name = entries.find(name => name.startsWith(`webview/assets/${prefix}`) && name.endsWith('.js'));
   assert(name, prefix);
-  return asar.extractFile(archive, name.split('/').join(path.sep)).toString();
+  return readEntry(name);
 }
 function functionText(source, name) {
   const start = source.indexOf(`function ${name}(`);
@@ -140,7 +141,13 @@ test('actual native locale provider loads Chinese even when remote i18n flags ar
     assert.equal(render().props.messages['composer.mode.local.reasoning.ultra.label'], '究极');
   }
   assert.equal(patchNativeLocaleProvider(initial), initial);
-  const general = patchNativeLanguageSettings(source('general-settings-'));
+  const assets = entries.filter(name => name.startsWith('webview/assets/')).map(name => name.slice('webview/assets/'.length));
+  const read = name => readEntry(`webview/assets/${name}`);
+  const native = selectNativeLanguageBundle(assets, read);
+  assert.equal(selectNativeLanguageBundle(assets.toReversed(), read), native);
+  assert.throws(() => selectNativeLanguageBundle(['general-settings-client.js'], () => 'export { x } from "./impl.js"'), /matched 0/);
+  assert.throws(() => selectNativeLanguageBundle(['general-settings-a.js','general-settings-b.js'], () => 'settings.ide.language.description'), /matched 2/);
+  const general = patchNativeLanguageSettings(read(native));
   assert.equal(general.split('(0,$.jsx)(AxhubReasoningLanguage,{})').length - 1, 2);
   assert.equal(patchNativeLanguageSettings(general), general);
 });

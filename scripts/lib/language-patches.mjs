@@ -34,3 +34,10 @@ export function patchNativeLanguageSettings(source) {
   const statement = 'import{ReasoningLanguageSetting as AxhubReasoningLanguage}from"./reasoning-language-setting.js";';
   return source.includes(statement) ? source : `${statement}\n${source}`;
 }
+
+export function selectNativeLanguageBundle(names, read) {
+  const candidates = names.filter(name => /^general-settings-.*\.js$/.test(name));
+  const matches = candidates.filter(name => read(name).includes('settings.ide.language.description'));
+  if (matches.length !== 1) throw new Error(`Expected one native language settings implementation; matched ${matches.length} of ${candidates.length} chunks`);
+  return matches[0];
+}

@@ -1,3 +1,10 @@
+# AXHub 0.1.20
+
+- Fix native desktop staging on Windows, macOS and Linux by selecting the actual General settings implementation instead of its re-export chunk. The restored language controls and Windows Winsock diagnostics from the preceding unreleased changes are included.
+- Verify and reuse matching native build artifacts for this packaging repair.
+
+---
+
 # AXHub 0.1.19
 
 - Windows: after an app-server access violation, check the Winsock catalog read-only. If Astrill’s `ASProxy64.dll` is registered, show localized repair instructions and the local rotating diagnostic log path. AXHub does not reset Winsock or uninstall providers.
