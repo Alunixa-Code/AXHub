@@ -90,7 +90,7 @@ jobs:
           LINUX_RUN: ${{ inputs.linux_backend_run }}
           # This packaging-only repair can reuse exact native artifacts from the
           # previous run, which built all backends before failing the ASAR stage.
-          REPAIR_BACKEND_RUN: ${{ github.ref == 'refs/tags/v0.1.20' && '46442543897' || '' }}
+          REPAIR_BACKEND_RUN: ${{ github.ref == 'refs/tags/v0.1.21' && '46442543897' || '' }}
         run: |
           node --input-type=module -e '
             import fs from "node:fs";

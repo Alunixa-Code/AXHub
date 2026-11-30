@@ -1,3 +1,9 @@
+# AXHub 0.1.21
+
+- Wait for the actual bounded edit RPC response in the Windows browser regression before checking UI and retained history. Includes the unreleased desktop staging, language, Goal workflow and startup diagnostics repairs.
+
+---
+
 # AXHub 0.1.20
 
 - Fix native desktop staging on Windows, macOS and Linux by selecting the actual General settings implementation instead of its re-export chunk. The restored language controls and Windows Winsock diagnostics from the preceding unreleased changes are included.

@@ -319,10 +319,17 @@ client().createRoot(document.getElementById('fixture')).render(React.createEleme
     await page.getByRole('button', { name: 'Edit message', exact: true }).click();
     const editor = page.getByRole('textbox', { name: 'Edit message', exact: true });
     await editor.fill(edited);
+    // The HTTP handler awaits revert, turn/start, and the turn's terminal event.
+    // Let those bounded RPCs report their own errors instead of racing a 10s UI poll.
+    const editResponse = page.waitForResponse(response =>
+      response.url() === `${origin}/edit` && response.request().method() === 'POST',
+    { timeout: 75_000 });
     await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const response = await editResponse;
+    const result = await response.json();
+    assert.equal(result.ok, true, `${kernel}/${historyMode}/${done.turn.status}: ${result.error ?? response.status()}`);
     await page.waitForFunction(() => window.lastEdit != null);
-    const result = await page.evaluate(() => window.lastEdit);
-    assert.equal(result.ok, true, result.error);
+    assert.equal(await page.evaluate(() => window.lastEdit.ok), true);
     assert.deepEqual(toasts, []);
     await page.getByRole('button', { name: 'Edit message', exact: true }).waitFor();
     const view = await rpc.call('thread/read', { threadId: thread.id, includeTurns: false });
