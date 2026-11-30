@@ -482,6 +482,27 @@ fn allowed_reference(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn image_reference(raw: &str, cwd: &Path) -> Result<(Vec<u8>, String, String)> {
+    if let Some(data) = raw.strip_prefix("data:") {
+        let (mime, encoded) = data.split_once(";base64,").context("Invalid reference image data URL")?;
+        if !matches!(mime, "image/png" | "image/jpeg" | "image/webp" | "image/gif")
+            || encoded.len() > (MAX_IMAGE_BYTES as usize * 4 / 3 + 4) {
+            bail!("Invalid reference image type or size");
+        }
+        let bytes = base64::engine::general_purpose::STANDARD.decode(encoded)?;
+        if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
+            bail!("Reference image must be between 1 byte and 32 MiB");
+        }
+        let extension = match mime { "image/jpeg" => "jpg", "image/webp" => "webp", "image/gif" => "gif", _ => "png" };
+        return Ok((bytes, mime.to_owned(), format!("reference.{extension}")));
+    }
+    let path = PathBuf::from(raw);
+    let path = if path.is_absolute() { path } else { cwd.join(path) };
+    allowed_reference(&path)?;
+    Ok((std::fs::read(&path)?, image_mime(&path).to_owned(),
+        path.file_name().and_then(|name| name.to_str()).unwrap_or("reference.png").to_owned()))
+}
+
 async fn fetch_image_bytes(client: &reqwest::Client, value: &str) -> Result<(Vec<u8>, String)> {
     let url = reqwest::Url::parse(value).context("Image URL is invalid")?;
     if !matches!(url.scheme(), "https" | "http") {
@@ -525,6 +546,64 @@ fn response_images(value: &Value) -> Vec<(Vec<u8>, String)> {
     results
 }
 
+fn pixel_dimensions(value: &str) -> Option<(u32, u32)> {
+    let (width, height) = value.split_once(['x', 'X', '×'])?;
+    let parse = |part: &str| {
+        let part = part.trim();
+        if part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        part.parse::<u32>().ok().filter(|value| *value > 0)
+    };
+    Some((parse(width)?, parse(height)?))
+}
+
+fn image_size(args: &Value, config: &ImageGenerationConfig) -> Result<Option<String>> {
+    let requested = args["size"].as_str().filter(|value| !value.trim().is_empty())
+        .or_else(|| args["resolution"].as_str().filter(|value| !value.trim().is_empty()));
+    let Some(value) = requested.or_else(|| config.sizes.first().map(String::as_str)) else {
+        return Ok(None);
+    };
+    let value = value.trim();
+    if let Some((width, height)) = pixel_dimensions(value) {
+        return Ok(Some(format!("{width}x{height}")));
+    }
+    if config.sizes.iter().any(|preset| preset == value) {
+        return Ok(Some(value.to_owned()));
+    }
+    bail!("Invalid image size: {value}. Use positive WIDTHxHEIGHT dimensions or a configured resolution preset")
+}
+
+fn gemini_image_config(size: Option<&str>, ratio: Option<&str>) -> Value {
+    let dimensions = size.and_then(pixel_dimensions);
+    let tier = if let Some((width, height)) = dimensions {
+        match width.max(height) {
+            0..=1024 => "1K",
+            1025..=2048 => "2K",
+            _ => "4K",
+        }
+    } else {
+        match size {
+            Some("2K") => "2K",
+            Some("4K") => "4K",
+            _ => "1K",
+        }
+    };
+    let inferred = dimensions.map(|(width, height)| {
+        // Gemini has no arbitrary pixel-size field. Use its nearest valid ratio.
+        [(1, 1, "1:1"), (2, 3, "2:3"), (3, 2, "3:2"), (3, 4, "3:4"),
+         (4, 3, "4:3"), (9, 16, "9:16"), (16, 9, "16:9"), (21, 9, "21:9")]
+            .into_iter()
+            .min_by(|(aw, ah, _), (bw, bh, _)| {
+                let distance = |w: i32, h: i32| {
+                    ((f64::from(width) / f64::from(height)) / (f64::from(w) / f64::from(h))).ln().abs()
+                };
+                distance(*aw, *ah).total_cmp(&distance(*bw, *bh))
+            }).unwrap().2
+    });
+    json!({"imageSize":tier,"aspectRatio":ratio.or(inferred).unwrap_or("1:1")})
+}
+
 async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfig) -> Result<Value> {
     if !config.enabled {
         bail!("Image generation is disabled in AXHub settings");
@@ -542,23 +621,17 @@ async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfi
     if base.is_empty() {
         bail!("Configure an image generation Base URL first");
     }
+    let size = image_size(args, &config)?;
+    let explicit_pixels = ["size", "resolution"].iter()
+        .any(|key| args[*key].as_str().and_then(pixel_dimensions).is_some());
     let requested_ratio = args["aspect_ratio"].as_str().unwrap_or("");
     let aspect_ratio = if requested_ratio.is_empty() {
-        config.aspect_ratios.first().cloned()
+        if explicit_pixels { None } else { config.aspect_ratios.first().cloned() }
     } else {
         if !config.aspect_ratios.iter().any(|value| value == requested_ratio) {
             bail!("Unsupported aspect ratio: {requested_ratio}");
         }
         Some(requested_ratio.to_owned())
-    };
-    let requested_size = args["size"].as_str().or_else(|| args["resolution"].as_str()).unwrap_or("");
-    let size = if requested_size.is_empty() {
-        config.sizes.first().cloned()
-    } else {
-        if !config.sizes.iter().any(|value| value == requested_size) {
-            bail!("Unsupported image size: {requested_size}");
-        }
-        Some(requested_size.to_owned())
     };
     let quality = args["quality"].as_str().unwrap_or(&config.quality).to_owned();
     let count = args["n"].as_u64().unwrap_or(config.count as u64).clamp(1, 8) as u32;
@@ -575,18 +648,14 @@ async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfi
         let mut parts = vec![json!({"text":prompt})];
         for reference in references {
             let raw = reference.as_str().context("reference_images must contain paths")?;
-            let path = PathBuf::from(raw);
-            let path = if path.is_absolute() { path } else { cwd.join(path) };
-            allowed_reference(&path)?;
-            let data = base64::engine::general_purpose::STANDARD.encode(std::fs::read(&path)?);
-            parts.push(json!({"inlineData":{"mimeType":image_mime(&path),"data":data}}));
+            let (bytes, mime, _) = image_reference(raw, cwd)?;
+            let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+            parts.push(json!({"inlineData":{"mimeType":mime,"data":data}}));
         }
         let mut body = json!({
             "contents":[{"role":"user","parts":parts}],
-            "generationConfig":{"responseModalities":["TEXT","IMAGE"],"imageConfig":{
-                "aspectRatio":aspect_ratio.clone().unwrap_or_else(|| "1:1".to_owned()),
-                "imageSize":size.clone().unwrap_or_else(|| "1K".to_owned())
-            }}
+            "generationConfig":{"responseModalities":["TEXT","IMAGE"],
+                "imageConfig":gemini_image_config(size.as_deref(), aspect_ratio.as_deref())}
         });
         if let Some(object) = body["generationConfig"]["imageConfig"].as_object_mut() {
             if quality != "auto" { object.insert("quality".to_owned(), json!(quality)); }
@@ -620,13 +689,10 @@ async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfi
             if quality != "auto" { form = form.text("quality", quality); }
             for reference in references {
                 let raw = reference.as_str().context("reference_images must contain paths")?;
-                let path = PathBuf::from(raw);
-                let path = if path.is_absolute() { path } else { cwd.join(path) };
-                allowed_reference(&path)?;
-                let bytes = tokio::fs::read(&path).await?;
+                let (bytes, mime, filename) = image_reference(raw, cwd)?;
                 let part = reqwest::multipart::Part::bytes(bytes)
-                    .file_name(path.file_name().and_then(|name| name.to_str()).unwrap_or("reference.png").to_owned())
-                    .mime_str(image_mime(&path))?;
+                    .file_name(filename)
+                    .mime_str(&mime)?;
                 form = form.part("image[]", part);
             }
             let mut request = client.post(url).multipart(form).header("accept", "application/json");
@@ -661,6 +727,70 @@ async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfi
     }
     if images.is_empty() { bail!("The image endpoint returned no renderable image"); }
     Ok(json!({"axhub_imagegen":true,"model":model,"images":images,"prompt":prompt}))
+}
+
+fn direct_image_args(input: &[Value]) -> Result<Value> {
+    let message = input.iter().rfind(|item| item["type"] == "message" && item["role"] == "user")
+        .context("Image generation requires a user message")?;
+    let mut text = Vec::new();
+    let mut references = Vec::new();
+    if let Some(content) = message["content"].as_str() {
+        text.push(content);
+    } else {
+        for part in message["content"].as_array().into_iter().flatten() {
+            if let Some(value) = part["text"].as_str() {
+                // The host inserts attachment labels alongside the actual image data.
+                if value != "<image>" && !(value.starts_with("<image name=") && value.ends_with('>')) && value != "</image>" {
+                    text.push(value);
+                }
+            }
+            if part["type"] == "input_image" {
+                references.push(part["image_url"].as_str().context("Unsupported reference image")?);
+            }
+        }
+    }
+    let prompt = text.join("\n");
+    let mut args = json!({"prompt":prompt,"reference_images":references});
+    static DIMENSIONS: OnceLock<regex::Regex> = OnceLock::new();
+    let pattern = DIMENSIONS.get_or_init(|| regex::Regex::new(r"(?i)[1-9][0-9]*\s*[x×]\s*[1-9][0-9]*").unwrap());
+    if let Some(size) = pattern.find(&prompt) {
+        args["size"] = json!(size.as_str());
+    }
+    Ok(args)
+}
+
+pub(crate) async fn imagegen_stream(
+    request: &crate::protocols::NativeRequest,
+    tx: &tokio::sync::mpsc::Sender<Result<crate::protocols::NativeEvent>>,
+    cwd: &Path,
+) -> Result<()> {
+    imagegen_stream_with_config(request, tx, cwd, config::image_generation().await?).await
+}
+
+async fn imagegen_stream_with_config(
+    request: &crate::protocols::NativeRequest,
+    tx: &tokio::sync::mpsc::Sender<Result<crate::protocols::NativeEvent>>,
+    cwd: &Path,
+    config: ImageGenerationConfig,
+) -> Result<()> {
+    use crate::protocols::NativeEvent;
+    let args = direct_image_args(&request.input)?;
+    let id = format!("axhub-image-{}", uuid::Uuid::new_v4());
+    let item_id = format!("msg_{}", uuid::Uuid::new_v4().simple());
+    let _ = tx.send(Ok(NativeEvent::Created(id.clone()))).await;
+    let result = tokio::select! {
+        _ = tx.closed() => return Ok(()),
+        result = imagegen_execute(&args, cwd, config) => result?,
+    };
+    let text = serde_json::to_string(&result)?;
+    let item = json!({"type":"message","id":item_id,"role":"assistant",
+        "content":[{"type":"output_text","text":text}],"status":"completed"});
+    let _ = tx.send(Ok(NativeEvent::ItemAdded(json!({"type":"message","id":item_id,
+        "role":"assistant","content":[]})))).await;
+    let _ = tx.send(Ok(NativeEvent::Text(text))).await;
+    let _ = tx.send(Ok(NativeEvent::Item(item))).await;
+    let _ = tx.send(Ok(NativeEvent::Completed { id, input_tokens: 0, output_tokens: 0, cached_tokens: 0 })).await;
+    Ok(())
 }
 
 fn chrono_like_timestamp() -> String {
@@ -876,6 +1006,126 @@ pub async fn execute(name: &str, args: &Value, cwd: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn image_sizes_accept_arbitrary_pixels_and_keep_default_presets() {
+        let config = ImageGenerationConfig::default();
+        for (input, expected) in [
+            (json!({"size":"1536x864"}), "1536x864"),
+            (json!({"size":" 1792X1024 "}), "1792x1024"),
+            (json!({"resolution":"3840×2160"}), "3840x2160"),
+            (json!({"size":"1x99999"}), "1x99999"),
+            (json!({"size":"1536x864","resolution":"4K"}), "1536x864"),
+            (json!({"size":"","resolution":"1792x1024"}), "1792x1024"),
+            (json!({"size":"4K"}), "4K"),
+            (json!({}), "1024x1024"),
+        ] {
+            assert_eq!(image_size(&input, &config).unwrap().as_deref(), Some(expected));
+        }
+        for invalid in ["0x100", "-1x100", "100x0", "1.5x100", "100x", "100x200x300", "4294967296x1", "unknown"] {
+            assert!(image_size(&json!({"size":invalid}), &config).is_err(), "{invalid}");
+        }
+        let empty = ImageGenerationConfig { sizes: vec![], ..Default::default() };
+        assert_eq!(image_size(&json!({}), &empty).unwrap(), None);
+        assert_eq!(image_size(&json!({"size":"1536x864"}), &empty).unwrap(), Some("1536x864".to_owned()));
+    }
+
+    #[test]
+    fn gemini_pixel_dimensions_map_to_legal_ratio_and_resolution_fields() {
+        assert_eq!(gemini_image_config(Some("1536x864"), None), json!({"imageSize":"2K","aspectRatio":"16:9"}));
+        assert_eq!(gemini_image_config(Some("1024x1024"), None), json!({"imageSize":"1K","aspectRatio":"1:1"}));
+        assert_eq!(gemini_image_config(Some("2160x3840"), None), json!({"imageSize":"4K","aspectRatio":"9:16"}));
+        assert_eq!(gemini_image_config(Some("4K"), Some("4:3")), json!({"imageSize":"4K","aspectRatio":"4:3"}));
+    }
+
+    #[test]
+    fn direct_image_mode_uses_only_the_latest_user_prompt_and_reference_images() {
+        let args = direct_image_args(&[
+            json!({"type":"message","role":"system","content":"Never send this to the image model"}),
+            json!({"type":"message","role":"user","content":[{"type":"input_text","text":"Old prompt"}]}),
+            json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"Old answer"}]}),
+            json!({"type":"message","role":"user","content":[
+                {"type":"input_text","text":"Draw a lake at 1536X864"},
+                {"type":"input_text","text":"<image name=[Image #1] path=\"reference.png\">"},
+                {"type":"input_image","image_url":"data:image/png;base64,cG5n"},
+                {"type":"input_text","text":"</image>"}
+            ]}),
+        ]).unwrap();
+        assert_eq!(args["prompt"], "Draw a lake at 1536X864");
+        assert_eq!(args["size"], "1536X864");
+        assert_eq!(args["reference_images"][0], "data:image/png;base64,cG5n");
+        let chinese = direct_image_args(&[json!({"type":"message","role":"user","content":"画一张1536X864的风景图"})]).unwrap();
+        assert_eq!(chinese["size"], "1536X864");
+        assert!(direct_image_args(&[]).is_err());
+    }
+
+    async fn image_endpoint() -> (String, tokio::task::JoinHandle<(String, Vec<u8>)>) {
+        use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpListener};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0u8; 4096];
+            let end = loop {
+                let n = socket.read(&mut buffer).await.unwrap();
+                assert_ne!(n, 0);
+                bytes.extend_from_slice(&buffer[..n]);
+                if let Some(index) = bytes.windows(4).position(|value| value == b"\r\n\r\n") {
+                    break index + 4;
+                }
+            };
+            let headers = String::from_utf8_lossy(&bytes[..end]).to_string();
+            let length = headers.lines().find_map(|line| line.to_ascii_lowercase()
+                .strip_prefix("content-length:").map(|length| length.trim().parse::<usize>().unwrap())).unwrap();
+            while bytes.len() < end + length {
+                let n = socket.read(&mut buffer).await.unwrap();
+                assert_ne!(n, 0);
+                bytes.extend_from_slice(&buffer[..n]);
+            }
+            let body = r#"{"data":[{"b64_json":"cG5n"}]}"#;
+            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            (headers, bytes[end..end + length].to_vec())
+        });
+        (format!("http://{address}/v1"), task)
+    }
+
+    #[tokio::test]
+    async fn image_generation_and_reference_edits_forward_nonpreset_sizes() {
+        let directory = tempfile::tempdir().unwrap();
+        for protocol in ["openai_images", "gateway_images", "gemini_images"] {
+            for reference in [false, true] {
+                let (base_url, task) = image_endpoint().await;
+                let config = ImageGenerationConfig {
+                    enabled: true, base_url, protocol: protocol.to_owned(), model_id: "fixture-image".to_owned(),
+                    api_key: "fixture-image-key".to_owned(), supports_reference_images: true,
+                    save_directory: directory.path().to_string_lossy().to_string(), ..Default::default()
+                };
+                let mut args = json!({"prompt":"Lake","size":"1536X864"});
+                if reference { args["reference_images"] = json!(["data:image/png;base64,cG5n"]); }
+                let result = imagegen_execute(&args, directory.path(), config).await.unwrap();
+                assert!(result["axhub_imagegen"].as_bool().unwrap());
+                assert_eq!(std::fs::read(result["images"][0]["path"].as_str().unwrap()).unwrap(), b"png");
+                let (headers, body) = task.await.unwrap();
+                if protocol == "gemini_images" {
+                    assert!(headers.starts_with("POST /v1/models/fixture-image:generateContent "));
+                    let body: Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(body["generationConfig"]["imageConfig"], json!({"imageSize":"2K","aspectRatio":"16:9"}));
+                    assert_eq!(body["contents"][0]["parts"].as_array().unwrap().len(), if reference { 2 } else { 1 });
+                } else if reference {
+                    assert!(headers.starts_with("POST /v1/images/edits "));
+                    let body = String::from_utf8(body).unwrap();
+                    assert!(body.contains("name=\"size\"\r\n\r\n1536x864"));
+                    assert!(body.contains("name=\"image[]\""));
+                } else {
+                    assert!(headers.starts_with("POST /v1/images/generations "));
+                    let body: Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(body["size"], "1536x864");
+                    assert!(body.get("aspect_ratio").is_none(), "An implicit 1:1 ratio must not override explicit dimensions");
+                }
+            }
+        }
+    }
+
     #[test]
     fn strict_editor_preserves_line_endings_and_rejects_ambiguity() {
         assert_eq!(

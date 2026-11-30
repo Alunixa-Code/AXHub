@@ -7,6 +7,7 @@ export function mountModelSetup() {
   document.body.appendChild(container);
   const root = createRoot(container);
   const tr = key => translator(localeFor(document.documentElement.lang || navigator.language))(key);
+  const models = value => value?.selectable_models ?? value?.models ?? [];
   const local = () => !/^\/(?:remote|settings)(?:\/|$)/.test(location.hash.startsWith('#/') ? location.hash.slice(1) : location.pathname);
   function render() {
     if (disposed) return;
@@ -20,7 +21,7 @@ export function mountModelSetup() {
   }
   function update(next) {
     state = next;
-    if (state.models.length && open) { open = false; render(); }
+    if (models(state).length && open) { open = false; render(); }
   }
   async function refresh() {
     const current = ++revision;
@@ -31,16 +32,16 @@ export function mountModelSetup() {
   function show() { if (!disposed) { open = true; render(); } }
   const ensure = async () => {
     const next = await refresh();
-    if (next.models.length) return true;
+    if (models(next).length) return true;
     show(); return false;
   };
   const message = () => tr('setupRequiredMessage');
-  const label = () => state?.models.length === 0 ? tr('setupPlaceholder') : null;
+  const label = () => state && models(state).length === 0 ? tr('setupPlaceholder') : null;
   globalThis.__axhubEnsureModel = ensure;
   globalThis.__axhubSetupMessage = message;
   globalThis.__axhubSetupLabel = label;
   function block(event) {
-    if (!local() || !state || state.models.length) return;
+    if (!local() || !state || models(state).length) return;
     const target = event.target instanceof Element ? event.target : null;
     const composer = target?.closest('[data-codex-composer-root],form');
     if (!composer?.querySelector('[contenteditable="true"][role="textbox"],[contenteditable="true"]')) return;

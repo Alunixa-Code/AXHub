@@ -51,18 +51,48 @@ export function mountImagegenResults() {
   const root = document.getElementById('root');
   if (!root) return () => {};
   const tr = translator(localeFor(document.documentElement.lang || navigator.language));
+  const previews = new Map();
   const scan = node => {
     if (!(node instanceof Element)) return;
-    for (const element of node.matches('pre,code,p') ? [node] : [...node.querySelectorAll('pre,code,p')]) {
-      if (element.dataset.axhubImagegen === '1') continue;
-      const result = parseImagegen(element.textContent || '');
-      if (!result?.images?.length) continue;
+    const elements = node.matches('pre,code,p') ? [node] : [...node.querySelectorAll('pre,code,p')];
+    for (let element of elements) {
+      if (element.closest('.axhub-imagegen-card,.axhub-imagegen-lightbox')) continue;
+      if (element.matches('code') && element.closest('pre')) element = element.closest('pre');
+      const text = element.textContent || '';
+      const previous = previews.get(element);
+      if (previous?.text === text) continue;
+      const result = parseImagegen(text);
+      previous?.card.remove();
+      previews.delete(element);
+      if (!result?.images?.length) {
+        if (previous) { element.hidden = false; delete element.dataset.axhubImagegen; }
+        continue;
+      }
       element.dataset.axhubImagegen = '1';
-      element.replaceWith(card(result, tr));
+      // Keep React's message node intact so streamed updates/reverts can reconcile it.
+      element.hidden = true;
+      const preview = card(result, tr);
+      element.after(preview);
+      previews.set(element, { text, card: preview });
     }
   };
-  const observer = new MutationObserver(records => records.forEach(record => record.addedNodes.forEach(scan)));
-  observer.observe(root, { childList: true, subtree: true });
+  const observer = new MutationObserver(records => {
+    for (const record of records) {
+      record.addedNodes.forEach(scan);
+      const parent = record.target instanceof Element ? record.target : record.target.parentElement;
+      if (parent?.closest('pre,code,p')) scan(parent.closest('pre,code,p'));
+    }
+    for (const [element, preview] of previews) if (!root.contains(element)) {
+      preview.card.remove(); previews.delete(element);
+    }
+  });
+  observer.observe(root, { childList: true, characterData: true, subtree: true });
   scan(root);
-  return () => observer.disconnect();
+  return () => {
+    observer.disconnect();
+    for (const [element, preview] of previews) {
+      element.hidden = false; delete element.dataset.axhubImagegen; preview.card.remove();
+    }
+    previews.clear();
+  };
 }

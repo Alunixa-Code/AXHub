@@ -38,7 +38,7 @@ pub(crate) async fn stream(
     let (tx,rx_event) = mpsc::channel(64);
     let consumer_dropped = CancellationToken::new();
     let cancellation = consumer_dropped.clone();
-    let worker = tokio::spawn(axhub_native::protocols::stream(request,tx_native));
+    let worker = tokio::spawn(axhub_native::protocols::stream_in_workspace(request,tx_native,cwd));
     tokio::spawn(async move {
         loop {
             let next = tokio::select! {

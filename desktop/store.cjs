@@ -8,6 +8,7 @@ const PROTOCOLS = ['responses', 'chat_completions', 'anthropic_messages', 'gemin
 const KERNELS = ['codex', 'claude', 'dsh', 'agy', 'custom'];
 const INSTRUCTION_SCOPES = ['global', ...KERNELS];
 const IMAGE_PROTOCOLS = ['openai_images', 'gemini_images', 'gateway_images'];
+const IMAGE_MODEL_ID = 'axhub-imagegen';
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.mov']);
 const IMAGE_DEFAULTS = Object.freeze({
   enabled: false, model_id: '', base_url: '', protocol: 'openai_images',
@@ -196,6 +197,7 @@ class HubStore {
   }
   save({ catalog = true } = {}) {
     if (fs.existsSync(this.file)) this.document = parse(fs.readFileSync(this.file, 'utf8'));
+    if (catalog) this.writeCatalog();
     this.document.axhub = { ...this.data };
     delete this.document.axhub.sessions;
     this.saveThreadRoutes();
@@ -211,7 +213,6 @@ class HubStore {
       name:'AXHub',base_url:'http://127.0.0.1:1/v1',wire_api:'responses',
       requires_openai_auth:false,supports_websockets:false,
     };
-    if (catalog) this.writeCatalog();
     atomicWrite(this.file, stringify(this.document));
   }
   saveThreadRoutes() {
@@ -230,19 +231,33 @@ class HubStore {
       throw error;
     }
   }
+  selectableModels() {
+    const image = this.data.image_generation;
+    if (!image?.enabled || !image.model_id || !image.base_url) return this.data.models;
+    return [...this.data.models, {
+      id: IMAGE_MODEL_ID, name: image.model_id, model: image.model_id,
+      provider_id: IMAGE_MODEL_ID, kernel: 'codex', image_generation: true,
+    }];
+  }
   writeCatalog(){
     // The native startup config reader requires a nonempty catalog before the
     // settings UI exists. Keep this bootstrap entry out of configured routes.
-    const empty=this.data.models.length===0;
-    const models=!empty ? this.data.models : [
+    const available=this.selectableModels();
+    if (!available.some(model => model.id === IMAGE_MODEL_ID)) {
+      for (const [thread, selection] of Object.entries(this.data.sessions))
+        if (selection.model_id === IMAGE_MODEL_ID) delete this.data.sessions[thread];
+      if (this.data.default_model === IMAGE_MODEL_ID) this.data.default_model = this.data.models[0]?.id ?? '';
+    }
+    const empty=available.length===0;
+    const models=!empty ? available : [
       {id:'axhub-setup',name:'AXHub',model:'axhub-setup',provider_id:'AXHub',kernel:'codex'},
     ];
     const catalog={models:models.map((configured,index)=>{
       const model=structuredClone(this.modelTemplate);
       model.slug=configured.id;
       const provider=this.data.providers.find(p=>p.id===configured.provider_id);
-      model.display_name=empty ? 'No model configured (open Settings)' : `${configured.name} · ${provider?.name??configured.provider_id} · ${configured.kernel === 'codex' ? 'Codex' : configured.kernel === 'claude' ? 'Claude' : configured.kernel.toUpperCase()}`;
-      model.description=empty ? 'Add a provider and model in Settings → AXHub before sending a message.' : `${configured.model} · ${provider?.name??configured.provider_id} · ${configured.kernel}`;
+      model.display_name=empty ? 'No model configured (open Settings)' : configured.image_generation ? configured.name : `${configured.name} · ${provider?.name??configured.provider_id} · ${configured.kernel === 'codex' ? 'Codex' : configured.kernel === 'claude' ? 'Claude' : configured.kernel.toUpperCase()}`;
+      model.description=empty ? 'Add a provider and model in Settings → AXHub before sending a message.' : configured.image_generation ? 'Image generation' : `${configured.model} · ${provider?.name??configured.provider_id} · ${configured.kernel}`;
       model.tool_mode='direct';
       model.use_responses_lite=false;
       model.multi_agent_version=null;
@@ -255,7 +270,7 @@ class HubStore {
       model.supported_in_api=true;
       model.visibility='list';
       model.priority=models.length-index;
-      model.is_default=configured.id===(this.data.default_model||'axhub-setup');
+      model.is_default=configured.id===(this.data.default_model||models[0].id);
       model.default_reasoning_level='medium';
       model.supported_reasoning_levels=['none','minimal','low','medium','high','xhigh','max','ultra']
         .map(effort=>({effort,description:effort}));
@@ -265,6 +280,13 @@ class HubStore {
         {id:'ultrafast',name:'Ultrafast',description:'Ultrafast processing'},
       ];
       model.default_service_tier=null;
+      if(configured.image_generation) {
+        model.default_reasoning_level='none';
+        model.supported_reasoning_levels=[{effort:'none',description:'Image generation'}];
+        model.service_tiers=[];
+        // Direct image turns consume only the latest user message, never compact history.
+        model.auto_compact_token_limit=Number.MAX_SAFE_INTEGER;
+      }
       return model;
     })};
     const content = JSON.stringify(catalog, null, 2) + '\n';
@@ -272,7 +294,7 @@ class HubStore {
     try { previous = fs.readFileSync(this.catalogFile, 'utf8'); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (previous !== content) atomicWrite(this.catalogFile, content);
-    const model=this.data.models.find(m=>m.id===this.data.default_model);
+    const model=available.find(m=>m.id===this.data.default_model);
     this.document.model=model?.id??models[0]?.id??'axhub-setup';
   }
   state() {
@@ -283,6 +305,7 @@ class HubStore {
       ? this.backgroundMediaUrl?.(background.source_path) ?? '' : '';
     return {
       ...structuredClone(this.data),
+      selectable_models: structuredClone(this.selectableModels()),
       providers: this.data.providers.map(p => ({ ...p, has_key: Boolean(this.keys[p.id]) })),
       image_generation: imageGeneration,
       background,
@@ -322,7 +345,7 @@ class HubStore {
         throw error;
       }
     }
-    this.save({ catalog: false });
+    this.save();
     return this.state();
   }
   clearImageGeneration() {
@@ -330,7 +353,10 @@ class HubStore {
     delete this.keys.imagegen;
     try { this.saveVault(); } catch (error) { if (previous !== undefined) this.keys.imagegen = previous; throw error; }
     this.data.image_generation = { ...IMAGE_DEFAULTS };
-    this.save({ catalog: false });
+    for (const [thread, selection] of Object.entries(this.data.sessions))
+      if (selection.model_id === IMAGE_MODEL_ID) delete this.data.sessions[thread];
+    if (this.data.default_model === IMAGE_MODEL_ID) this.data.default_model = this.data.models[0]?.id ?? '';
+    this.save();
     return this.state();
   }
   saveBackground(input = {}) {
@@ -424,6 +450,7 @@ class HubStore {
   }
   saveModel(input) {
     const model = { id: id(input.id), name: text(input.name, 'model name', 160), provider_id: id(input.provider_id), model: text(input.model, 'upstream model', 256), kernel: input.kernel };
+    check(model.id !== IMAGE_MODEL_ID, 'This model ID is reserved for image generation');
     check(model.model.length > 0, 'Enter the upstream model ID');
     check(model.name.length > 0, 'Enter the model display name');
     check(this.data.providers.some(p => p.id === model.provider_id), 'Choose a configured provider');
@@ -460,10 +487,10 @@ class HubStore {
       this.setThreadRoute(thread, { model_id: '', inherit: true });
       return this.state();
     }
-    check(this.data.models.some(m => m.id === input.model_id), 'Choose a configured model');
+    check(this.selectableModels().some(m => m.id === input.model_id), 'Choose a configured model');
     check(input.kernel == null || KERNELS.includes(input.kernel), 'Unknown kernel');
     if (thread) {
-      const selected = this.data.models.find(model => model.id === input.model_id);
+      const selected = this.selectableModels().find(model => model.id === input.model_id);
       this.setThreadRoute(thread, { model_id: input.model_id, provider_id: selected.provider_id, ...(input.kernel ? { kernel: input.kernel } : {}) });
       return this.state();
     }
@@ -480,6 +507,12 @@ class HubStore {
   }
   claimDraft(input) {
     const thread = text(input.thread_id, 'thread', 128);
+    const requested = this.selectableModels().find(model => model.id === input.model_id || model.model === input.model_id);
+    const previous = this.data.sessions[thread];
+    // Crossing the image/text boundary is explicit in the native model picker.
+    if (requested && requested.id !== previous?.model_id &&
+        (requested.image_generation || previous?.model_id === IMAGE_MODEL_ID))
+      this.select({ thread_id: thread, model_id: requested.id });
     if (!this.draftThreads.has(thread)) return;
     if (!this.data.sessions[thread] && this.data.default_kernel) {
       const model = this.data.models.find(model => model.id === input.model_id || model.model === input.model_id);
@@ -505,17 +538,23 @@ class HubStore {
         restoredModel = saved.runtime?.model || saved.runtime?.collaboration_mode?.settings?.model || '';
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
-    const known = value => this.data.models.some(m => m.id === value || m.model === value);
+    const models = this.selectableModels();
+    const known = value => models.some(m => m.id === value || m.model === value);
     const selected = selection?.model_id || (known(restoredModel) ? restoredModel : known(requestedModel) ? requestedModel : this.data.default_model);
-    const model = this.data.models.find(m => m.id === selected || m.model === selected);
+    const model = models.find(m => m.id === selected || m.model === selected);
     check(model, 'Add a provider and model in AXHub settings');
-    const provider = this.data.providers.find(p => p.id === model.provider_id);
+    const image = this.data.image_generation;
+    const provider = model.image_generation ? {
+      id: IMAGE_MODEL_ID, name: image.model_id, base_url: image.base_url,
+      protocol: image.protocol === 'gemini_images' ? 'gemini_native' : 'responses',
+      auto_compact_percent: 0,
+    } : this.data.providers.find(p => p.id === model.provider_id);
     check(provider, 'The selected provider no longer exists');
-    const kernel = selection?.kernel || (!thread && this.data.default_kernel) || model.kernel;
+    const kernel = model.image_generation ? 'codex' : selection?.kernel || (!thread && this.data.default_kernel) || model.kernel;
     if (thread && !selection) {
       this.setThreadRoute(thread, { model_id: model.id, provider_id: provider.id, kernel });
     }
-    return { provider, model: { ...model, kernel }, api_key: this.keys[provider.id] ?? '', instructions: `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
+    return { provider, model: { ...model, kernel }, api_key: this.keys[model.image_generation ? 'imagegen' : provider.id] ?? '', instructions: model.image_generation ? '' : `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
   }
   proxyConfig(content) {
     const file = path.join(this.home, 'axhub-proxy', 'settings.json');

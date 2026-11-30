@@ -37,13 +37,13 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 fn imagegen_schema() -> Value {
     tool(
         "imagegen",
-        "Generate or edit images through the configured AXHub image model. Returns local file paths and renderable data URLs.",
+        "Generate or edit images through the configured AXHub image model. Choose size freely as WIDTHxHEIGHT (for example 1536x864 or 2048x1152); pixel sizes are not restricted to configured presets. Gemini Native maps pixel dimensions to its supported aspect ratio and resolution tier. Returns local file paths and renderable data URLs.",
         json!({
             "prompt":{"type":"string","minLength":1,"maxLength":16000},
             "reference_images":{"type":"array","items":{"type":"string"},"maxItems":8},
             "aspect_ratio":{"type":"string"},
-            "resolution":{"type":"string"},
-            "size":{"type":"string"},
+            "resolution":{"type":"string","description":"Alias for size; use WIDTHxHEIGHT or a configured resolution preset."},
+            "size":{"type":"string","description":"Image dimensions in pixels as WIDTHxHEIGHT, e.g. 1536x864. Uppercase X is accepted. Overrides resolution. Omit to use the first configured preset."},
             "quality":{"type":"string"},
             "n":{"type":"integer","minimum":1,"maximum":8}
         }),
@@ -233,6 +233,11 @@ mod tests {
                     .any(|schema| schema["name"] == "imagegen"),
                 "missing imagegen schema for {kernel:?}"
             );
+        }
+        let imagegen = imagegen_schema();
+        for field in ["size", "resolution"] {
+            assert!(imagegen["parameters"]["properties"][field].get("enum").is_none());
+            assert!(imagegen["parameters"]["properties"][field]["description"].as_str().unwrap().contains("WIDTHxHEIGHT"));
         }
     }
 

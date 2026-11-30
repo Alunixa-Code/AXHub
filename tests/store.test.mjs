@@ -233,6 +233,58 @@ test('image generation connection checks use the configured model endpoint',asyn
   } finally {await new Promise(resolve=>server.close(resolve));}
 });
 
+test('configured image models appear in the native catalog without a text provider and hot-update on save',()=>{
+  const {store,directory,cleanup}=setup();
+  try {
+    const catalog=()=>JSON.parse(fs.readFileSync(store.catalogFile,'utf8')).models;
+    store.saveImageGeneration({enabled:true,model_id:'image-only',base_url:'https://images.example/v1',api_key:'fixture-image-key'});
+    assert.deepEqual(catalog().map(model=>model.slug),['axhub-imagegen']);
+    assert.equal(catalog()[0].display_name,'image-only');
+    assert.equal(catalog()[0].is_default,true);
+    assert.equal(store.state().models.length,0);
+    assert.equal(store.state().selectable_models[0].image_generation,true);
+    store.select({model_id:'axhub-imagegen'});
+    const thread='01a1c5ef-7828-7512-89f6-c101d8eb6494';
+    let route=store.runtime(thread,'axhub-imagegen');
+    assert.equal(route.model.model,'image-only');
+    assert.equal(route.model.image_generation,true);
+    assert.equal(route.api_key,'fixture-image-key');
+    assert.equal(route.instructions,'');
+    assert.equal(route.provider.auto_compact_percent,0);
+    assert(!JSON.stringify(store.state()).includes('fixture-image-key'));
+    store.saveImageGeneration({model_id:'updated-image',protocol:'gemini_images'});
+    assert.equal(catalog()[0].display_name,'updated-image');
+    assert.equal(store.runtime(thread,'axhub-imagegen').provider.protocol,'gemini_native');
+    const restarted=new HubStore(directory,{isEncryptionAvailable:()=>false});
+    assert.equal(restarted.runtime(thread,'axhub-imagegen').model.model,'updated-image');
+    store.saveImageGeneration({enabled:false});
+    assert.equal(catalog()[0].slug,'axhub-setup');
+    assert.equal(store.data.sessions[thread],undefined);
+    assert.equal(store.data.default_model,'');
+    assert.equal(new HubStore(directory,{isEncryptionAvailable:()=>false}).data.default_model,'');
+  } finally {cleanup();}
+});
+
+test('native picker switching between image and text turns updates only isolated conversation bindings',()=>{
+  const {store,directory,cleanup}=setup();
+  try {
+    store.saveProvider({id:'p',name:'Text',base_url:'https://example.test/v1',protocol:'responses'});
+    store.saveModel({id:'text',name:'Text',model:'text-model',provider_id:'p',kernel:'claude'});
+    store.saveImageGeneration({enabled:true,model_id:'image-only',base_url:'https://images.example/v1'});
+    const thread='01a1c5ef-7828-7512-89f6-c101d8eb6494';
+    store.select({thread_id:thread,model_id:'text',kernel:'dsh'});
+    store.claimDraft({thread_id:thread,model_id:'axhub-imagegen'});
+    assert.equal(store.runtime(thread,'axhub-imagegen').model.image_generation,true);
+    store.claimDraft({thread_id:thread,model_id:'text'});
+    assert.equal(store.runtime(thread,'text').model.kernel,'claude');
+    assert.equal(store.data.default_model,'text');
+    assert.equal(store.data.models.length,1);
+    assert.equal(fs.existsSync(path.join(directory,'sessions')),false);
+    store.clearImageGeneration();
+    assert.deepEqual(JSON.parse(fs.readFileSync(store.catalogFile,'utf8')).models.map(model=>model.slug),['text']);
+  } finally {cleanup();}
+});
+
 test('OAuth account actions authenticate only against the bundled loopback management API',async()=>{
   const {EmbeddedGateway,validateOAuthAuthorizationUrl}=require('../desktop/services.cjs');
   const key='fixture-management-key-that-never-enters-renderer-state';

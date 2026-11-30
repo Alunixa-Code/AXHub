@@ -72,6 +72,8 @@ jobs:
         with:
           workspaces: backend/native
           cache-on-failure: true
+      - name: Rust unit tests before expensive desktop backend compilation
+        run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml -j 4
       - name: Restore immutable desktop baseline
         run: node scripts/restore-desktop-baseline.mjs
       - name: Prepare pinned Unix source
@@ -144,8 +146,6 @@ jobs:
       - name: Rebuild target-native Owl runtime and addons
         if: runner.os != 'Windows'
         run: node scripts/prepare-unix-runtime.mjs
-      - name: Rust unit tests
-        run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml -j 4
       - name: Build exact desktop stage
         run: |
           node scripts/patch-desktop.mjs > .build/desktop-patch-log.json

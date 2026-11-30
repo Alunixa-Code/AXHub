@@ -1230,7 +1230,20 @@ impl Decoder {
 }
 
 pub async fn stream(request: NativeRequest, tx: mpsc::Sender<Result<NativeEvent>>) {
-    let result = stream_inner(&request, &tx).await;
+    let cwd = std::env::current_dir().unwrap_or_default();
+    stream_in_workspace(request, tx, cwd).await;
+}
+
+pub async fn stream_in_workspace(
+    request: NativeRequest,
+    tx: mpsc::Sender<Result<NativeEvent>>,
+    cwd: std::path::PathBuf,
+) {
+    let result = if request.route.model.image_generation {
+        crate::tools::imagegen_stream(&request, &tx, &cwd).await
+    } else {
+        stream_inner(&request, &tx).await
+    };
     if let Err(error) = result {
         let _ = tx.send(Err(error)).await;
     }

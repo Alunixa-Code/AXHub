@@ -801,3 +801,23 @@ const setupLabels = {
 };
 for (const [locale, values] of Object.entries(setupLabels))
   ['setupPlaceholder', 'setupRequiredTitle', 'setupRequiredMessage', 'setupOpenSettings'].forEach((key, index) => { dictionaries[locale][key] = values[index]; });
+const imageModeLabels = {
+  en: ['Select this image model in the conversation model list to generate directly from your prompt and attachments, without a text model.',
+    'Default size presets only. AI tools can use any positive WIDTHxHEIGHT, such as 1536x864. In direct image mode, include the size in your prompt. Gemini Native uses its supported ratio and resolution tier.'],
+  'zh-CN': ['在对话模型列表中选择此生图模型，提示词和附图将直接用于生图，无需文本模型。',
+    '此列表仅为默认尺寸预设。AI 工具可自由使用 1536x864 等正整数宽x高；直接生图时可在提示词中写明尺寸。Gemini 原生接口会适配其支持的比例和分辨率档位。'],
+  'zh-TW': ['在對話模型清單中選擇此生圖模型，提示詞與附圖將直接用於生圖，不需文字模型。',
+    '此清單僅為預設尺寸。AI 工具可自由使用 1536x864 等正整數寬x高；直接生圖時可在提示詞中指定尺寸。Gemini 原生介面會配合其支援的比例與解析度。'],
+  ja: ['会話のモデル一覧でこの画像モデルを選ぶと、テキストモデルを使わずプロンプトと添付画像から直接生成します。',
+    '既定サイズの候補です。AI ツールは 1536x864 などの正整数の幅x高さを指定できます。直接生成時はプロンプトにサイズを記載してください。Gemini Native は対応する比率と解像度を使用します。'],
+  ko: ['대화 모델 목록에서 이 이미지 모델을 선택하면 텍스트 모델 없이 프롬프트와 첨부 이미지로 바로 생성합니다.',
+    '기본 크기 프리셋입니다. AI 도구는 1536x864 등 양의 정수 너비x높이를 사용할 수 있습니다. 직접 생성할 때는 프롬프트에 크기를 적으세요. Gemini Native는 지원되는 비율과 해상도를 사용합니다.'],
+  es: ['Selecciona este modelo de imagen en la conversación para generar directamente con tu texto e imágenes adjuntas, sin un modelo de texto.',
+    'Solo son tamaños predeterminados. Las herramientas pueden usar cualquier ANCHOxALTO positivo, como 1536x864. En modo directo, incluye el tamaño en el texto. Gemini Native usa su proporción y resolución compatibles.'],
+  fr: ['Sélectionnez ce modèle d’image dans la conversation pour générer directement à partir du texte et des pièces jointes, sans modèle de texte.',
+    'Tailles par défaut uniquement. Les outils peuvent utiliser toute LARGEURxHAUTEUR positive, comme 1536x864. En mode direct, indiquez la taille dans le texte. Gemini Native utilise un ratio et une résolution compatibles.'],
+  de: ['Dieses Bildmodell in der Modellauswahl wählen, um Bilder direkt aus Text und Anhängen zu erzeugen, ohne Textmodell.',
+    'Nur Standardgrößen. KI-Werkzeuge können jede positive BREITExHÖHE wie 1536x864 verwenden. Im Direktmodus die Größe im Text angeben. Gemini Native verwendet ein unterstütztes Format und eine passende Auflösungsstufe.'],
+};
+for (const [locale, values] of Object.entries(imageModeLabels))
+  ['imageDirectHint', 'imageSizesHint'].forEach((key, index) => { dictionaries[locale][key] = values[index]; });

@@ -129,6 +129,7 @@ pub struct Model {
     pub name: String,
     pub provider_id: String,
     pub model: String,
+    pub image_generation: bool,
     pub kernel: Kernel,
     pub reasoning_effort: Option<String>,
     pub thinking_budget: Option<u32>,
@@ -202,6 +203,10 @@ fn context_limits_from_config(
         &mut config.axhub,
         &config_path().with_file_name("axhub.threads.json"),
     );
+    if requested_model == "axhub-imagegen"
+        || config.axhub.sessions.get(thread).is_some_and(|selection| selection.model_id == "axhub-imagegen") {
+        return Some(ContextLimits { context_window: fallback_window, auto_compact_percent: Some(0) });
+    }
     let route = select(&config.axhub, thread, requested_model).ok()?;
     Some(ContextLimits {
         context_window: route.model.context_window.or(fallback_window),
@@ -328,13 +333,15 @@ fn merge_thread_routes(config: &mut HubConfig, path: &std::path::Path) {
 
 pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result<Route> {
     let selection = config.sessions.get(thread);
+    let image = config.image_generation.as_ref()
+        .filter(|image| image.enabled && !image.model_id.is_empty() && !image.base_url.is_empty());
     // The host can retain its previous model slug between turns. An explicit AXHub
     // conversation binding is authoritative until the user clears it in the GUI.
     let model_id = selection
         .map(|s| s.model_id.as_str())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
-            if config
+            if (requested_model == "axhub-imagegen" && image.is_some()) || config
                 .models
                 .iter()
                 .any(|m| m.id == requested_model || m.model == requested_model)
@@ -344,16 +351,35 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
                 &config.default_model
             }
         });
+    let image_model = image.map(|image| Model {
+        id: "axhub-imagegen".to_owned(), name: image.model_id.clone(), model: image.model_id.clone(),
+        provider_id: "axhub-imagegen".to_owned(), image_generation: true,
+        ..Default::default()
+    });
     let mut model = config
         .models
         .iter()
         .find(|m| m.id == model_id || m.model == model_id)
+        .or_else(|| image_model.as_ref().filter(|model| model.id == model_id))
         .with_context(|| format!("Choose a configured model in AXHub settings ({model_id})"))?
         .clone();
     // Persisted model entries from older versions must never override turn settings.
     model.reasoning_effort = None;
     if let Some(kernel) = selection.and_then(|s| s.kernel) {
         model.kernel = kernel;
+    }
+    if model.image_generation {
+        let image = image.context("Image generation is not configured")?;
+        validate_endpoint(&image.base_url)?;
+        return Ok(Route {
+            provider: Provider {
+                id: "axhub-imagegen".to_owned(), name: image.model_id.clone(),
+                base_url: image.base_url.clone(),
+                protocol: if image.protocol == "gemini_images" { NativeProtocol::GeminiNative } else { NativeProtocol::Responses },
+                auto_compact_percent: Some(0), ..Default::default()
+            },
+            model, api_key: image.api_key.clone(), instructions: String::new(),
+        });
     }
     let provider = config
         .providers
@@ -492,6 +518,24 @@ pub fn validate_endpoint(base: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn image_only_route_needs_no_text_provider_or_model() {
+        let config = HubConfig {
+            image_generation: Some(ImageGenerationConfig {
+                enabled: true, model_id: "fixture-image".to_owned(),
+                base_url: "https://example.test/v1".to_owned(), api_key: "fixture-image-key".to_owned(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let route = select(&config, "", "axhub-imagegen").unwrap();
+        assert!(route.model.image_generation);
+        assert_eq!(route.model.model, "fixture-image");
+        assert_eq!(route.api_key, "fixture-image-key");
+        assert_eq!(route.provider.auto_compact_percent, Some(0));
+        assert!(route.instructions.is_empty());
+    }
+
     use super::*;
     #[test]
     fn context_percentage_uses_exact_floor_without_overflow() {

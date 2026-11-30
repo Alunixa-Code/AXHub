@@ -69,6 +69,7 @@ function ImageGeneration({ state, tr, run }) {
   }
   return h(Group, null,
     h(Group.Header, { title: tr('imageGeneration'), subtitle: tr('imageGenerationSub') }),
+    note(tr('imageDirectHint')),
     h(Block, null,
       h(Row, { label: tr('imageEnabled'), control: accessibility => h(Switch, { ...accessibility, checked: Boolean(draft.enabled), onChange: value => set('enabled', value) }) }),
       h(Field, { label: tr('imageModelId'), name: 'image-model-id', value: draft.model_id, setValue: value => set('model_id', value) }),
@@ -80,7 +81,7 @@ function ImageGeneration({ state, tr, run }) {
     ),
     h(Block, null,
       h(Field, { label: tr('imageAspectRatios'), name: 'image-aspect-ratios', value: draft.aspect_ratios, setValue: value => set('aspect_ratios', value), placeholder: '1:1, 16:9, 9:16' }),
-      h(Field, { label: tr('imageSizes'), name: 'image-sizes', value: draft.sizes, setValue: value => set('sizes', value), placeholder: '1024x1024, 2K, 4K' }),
+      h(Field, { label: tr('imageSizes'), name: 'image-sizes', value: draft.sizes, setValue: value => set('sizes', value), placeholder: '1024x1024, 2K, 4K', description: tr('imageSizesHint') }),
       h(Row, { label: tr('imageQuality'), control: choice([['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], draft.quality, value => set('quality', value)) }),
       h(Field, { label: tr('imageCount'), name: 'image-count', type: 'number', value: draft.count, setValue: value => set('count', value) }),
       h(Row, { label: tr('imageReferences'), control: accessibility => h(Switch, { ...accessibility, checked: Boolean(draft.supports_reference_images), onChange: value => set('supports_reference_images', value) }) }),

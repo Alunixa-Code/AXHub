@@ -17,13 +17,16 @@ export function mountComposerRoute() {
   function render() {
     if (!state || disposed) return;
     const selected = state.sessions?.[thread()];
+    const nativeModel = globalThis.__axhubNativeModels?.get(thread())?.model;
+    const image = (nativeModel || selected?.model_id || state.default_model) === 'axhub-imagegen';
     kernel.replaceChildren();
     for (const [id, title] of [['', tr('modelDefault')], ['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['agy', 'AGY (Antigravity)']]) {
       const option = document.createElement('option'); option.value = id; option.textContent = title; kernel.appendChild(option);
     }
     kernel.value = selected?.kernel ?? (!thread() ? state.default_kernel : '') ?? '';
     kernel.setAttribute('aria-label', tr('kernel'));
-    kernel.disabled = pending || !state.models.length;
+    kernel.disabled = pending || !(state.selectable_models ?? state.models).length || image;
+    kernel.title = image ? tr('imageDirectHint') : tr('kernel');
     place();
   }
   async function refresh() {
