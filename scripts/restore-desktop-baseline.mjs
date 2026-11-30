@@ -9,7 +9,8 @@ const archive=path.join(directory,fs.readdirSync(directory).find(name=>name.ends
 if(await sha256(archive)!=='4efa027509a730ab04ddeecfb64264cc1d2908fdd17a2c60c9c50d36b5ac69fb')throw Error('Immutable desktop input checksum mismatch');
 if(process.platform==='win32'){
   execFileSync(path.join(process.env.SystemRoot,'System32','tar.exe'),['-xf',archive,'-C',build],{stdio:'inherit'});
-  execFileSync(process.execPath,['scripts/restore-windows-build-inputs.mjs'],{stdio:'inherit'});
+  // Only reuse the pinned desktop shell; current native binaries are built below.
+  execFileSync(process.execPath,['scripts/restore-windows-build-inputs.mjs','--runtime-only'],{stdio:'inherit'});
 }else{
   const script=`
 import hashlib,json,pathlib,sys,zipfile
