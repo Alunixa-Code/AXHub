@@ -62,9 +62,12 @@ test('native Guardian reviews commands, managed image generation and MCP with th
       const name=active.image?'imagegen':active.kernel==='agy'?'run_command':active.kernel==='claude'?'Bash':active.kernel==='dsh'?'shell':'exec_command';
       const tool=active.mcp?tools.find(tool=>tool.name==='record_probe'||tool.name?.endsWith('__record_probe')):tools.find(tool=>tool.name===name);
       assert(tool,`Missing ${active.mcp?'MCP fixture':name}`);
-      const command=process.platform==='win32'
-        ? `[System.IO.File]::WriteAllText('${path.join(workspace,active.file).replaceAll("'","''")}','ok')`
-        : `printf ok > '${path.join(workspace,active.file).replaceAll("'", "'\\''")}'`;
+      const targetPath = active.file ? path.join(workspace, active.file) : null;
+      const command = targetPath && process.platform === 'win32'
+        ? `[System.IO.File]::WriteAllText('${targetPath.replaceAll("'","''")}','ok')`
+        : targetPath
+          ? `printf ok > '${targetPath.replaceAll("'", "'\\''")}'`
+          : null;
       const args=active.mcp?{}:active.image?{prompt:'Draw a lake'}:name==='exec_command'?{cmd:command,tty:false,login:false,sandbox_permissions:'require_escalated',justification:'Run the explicitly requested local fixture operation'}:{command,timeout:5000};
       send({type:'response.output_item.done',item:{type:'function_call',id:`call_${requests.length}`,call_id:`call_${requests.length}`,name:tool.name,arguments:JSON.stringify(args),...(tool.namespace?{namespace:tool.namespace}:{})}});
     }else{
