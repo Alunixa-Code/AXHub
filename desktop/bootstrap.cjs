@@ -281,6 +281,14 @@ function installIPC() {
       }
       return { ok: true, value };
     } catch (error) {
+      if (/^(?:save-|clear-|remove-|select$|start-proxy$|builtin-(?:save|sync)$)/.test(request?.action ?? '')) {
+        const code = error?.code;
+        if (typeof code === 'string' && /^E[A-Z0-9]{2,20}$/.test(code)) {
+          diagnostics.write(`settings write failed: ${code}`);
+          return { ok: false, error: `${code}: ${String(error.syscall || 'write').replace(/[^a-z_]/gi, '')}` };
+        }
+        diagnostics.write('settings write rejected: validation or storage error');
+      }
       return { ok: false, error: error.message || 'AXHub operation failed' };
     }
   });
@@ -325,7 +333,7 @@ async function start() {
     windowsIntegration = installWindowsTray(electron, path.join(__dirname, 'assets', icon), () => quitting);
   }).catch(startupError);
   installIPC();
-  app.whenReady().then(() => schedulePing({ directory: runtimeHome, version: productVersion })).catch(() => {});
+  app.whenReady().then(() => schedulePing({ directory: runtimeHome, version: productVersion, log: diagnostics.write })).catch(() => {});
   app.on('before-quit', event => {
     if (quitting) return;
     quitting = true; event.preventDefault();

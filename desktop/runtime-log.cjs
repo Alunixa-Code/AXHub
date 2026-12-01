@@ -4,7 +4,7 @@ const path = require('node:path');
 const { StringDecoder } = require('node:string_decoder');
 
 // Keep only diagnostic vocabulary, never arbitrary stderr (it may contain prompts or keys).
-const signatures = /access violation|stack overflow|out of memory|panicked at|permission denied|access is denied|address already in use|connection refused|connection reset|invalid toml document|must contain at least one model|failed to load|no such file|os error \d{1,6}\b|0x[cC][0-9a-fA-F]{7}\b|\b(?:EPERM|EBUSY|EACCES|ENOENT|EADDRINUSE|ETIMEDOUT|ERROR|WARN|INFO|DEBUG|TRACE|websocket|sqlite|sandbox|proxy|rusty_v8)\b/gi;
+const signatures = /guardian review transport failed(?:: http [1-5]\d{2}\b)?|access violation|stack overflow|out of memory|panicked at|permission denied|access is denied|address already in use|connection refused|connection reset|invalid toml document|must contain at least one model|failed to load|no such file|os error \d{1,6}\b|0x[cC][0-9a-fA-F]{7}\b|\b(?:EPERM|EBUSY|EACCES|ENOENT|EADDRINUSE|ETIMEDOUT|ERROR|WARN|INFO|DEBUG|TRACE|websocket|sqlite|sandbox|proxy|rusty_v8)\b/gi;
 function diagnostic(line) {
   return [...new Set(String(line).match(signatures) || [])].slice(0, 12).join(' ') || 'unclassified stderr';
 }

@@ -23,6 +23,7 @@ pub(crate) async fn stream(
     // Guardian supplies its own policy and structured assessment instructions.
     // Never replace those with a model's conversational harness.
     let structured = prompt.output_schema.is_some();
+    let guardian_review = prompt.output_schema.as_ref().is_some_and(axhub_native::protocols::guardian_review_schema);
     let mut instructions = if structured { prompt.base_instructions.text.clone() }
         else { axhub_native::kernels::prompt(&route, &prompt.base_instructions.text, &cwd) };
     if !structured && !route.model.image_generation {
@@ -32,8 +33,8 @@ pub(crate) async fn stream(
     let mut tools = codex_tools::create_tools_json_for_responses_api(&prompt.tools)?;
     if !structured && !matches!(route.model.kernel, axhub_native::Kernel::Codex | axhub_native::Kernel::Custom) {
         let native = axhub_native::kernels::schemas(route.model.kernel);
-        // Preserve user-installed MCP tools while changing only the built-in harness.
-        tools.retain(|tool| tool["name"].as_str().is_some_and(|n| n.starts_with("mcp")));
+        // The host has already filtered which namespace tools are available.
+        tools.retain(axhub_native::protocols::preserve_namespaced_tool);
         tools.extend(native);
     }
     let input = prompt.input.iter().map(serde_json::to_value).collect::<std::result::Result<Vec<_>,_>>()?;
@@ -63,6 +64,13 @@ pub(crate) async fn stream(
                     usage_metadata:None,end_turn:None,
                 }),
                 Err(error)=>{
+                    if guardian_review {
+                        if let Some(http) = error.downcast_ref::<axhub_native::protocols::ProviderHttpError>() {
+                            eprintln!("Guardian review transport failed: HTTP {}", http.status);
+                        } else {
+                            eprintln!("Guardian review transport failed");
+                        }
+                    }
                     if axhub_native::protocols::retryable_error(&error) {
                         Err(CodexErr::Stream(error.to_string()))
                     } else {

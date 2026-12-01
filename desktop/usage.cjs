@@ -26,38 +26,43 @@ async function machineIdentity(platform = process.platform) {
     return output.match(/"IOPlatformUUID"\s*=\s*"([a-f0-9-]+)"/i)?.[1] ?? '';
   }
   if (platform === 'linux') {
-    for (const file of ['/etc/machine-id', '/var/lib/dbus/machine-id']) {
+    for (const file of ['/etc/machine-id', '/var/lib/dbus/machine-id', '/sys/class/dmi/id/product_uuid']) {
       const value = await fs.readFile(file, 'utf8').catch(() => '');
-      if (/^[a-f0-9]{32}$/i.test(value.trim())) return value.trim();
+      const id = value.trim();
+      if (/^(?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(id)) return id;
     }
   }
   return '';
 }
-async function installationHash(directory, readIdentity = machineIdentity) {
-  const identity = await readIdentity();
-  if (identity) return hashIdentity(identity);
+async function installationHash(directory, readIdentity = machineIdentity, platform = process.platform) {
+  const identity = await Promise.resolve().then(() => readIdentity(platform)).catch(() => '');
+  if (String(identity ?? '').trim()) return hashIdentity(identity);
   // Persistent random fallback contains no hardware identifiers.
   const file = path.join(directory, 'axhub-installation-id');
-  let value = await fs.readFile(file, 'utf8').catch(() => '');
-  if (!/^[a-f0-9]{64}$/.test(value)) {
-    await fs.mkdir(directory, { recursive: true });
-    value = crypto.randomBytes(32).toString('hex');
-    try { await fs.writeFile(file, value, { flag: 'wx', mode: 0o600 }); }
-    catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      value = await fs.readFile(file, 'utf8');
-    }
-  }
-  return hashIdentity(value);
+  const legacy = await fs.readFile(file, 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  });
+  if (/^[a-f0-9]{64}$/i.test(legacy.trim())) return hashIdentity(legacy);
+  // Keep the legacy file intact and use a separate durable fallback if it is corrupt.
+  const installationFile = path.join(directory, 'installation_id');
+  await fs.mkdir(directory, { recursive: true });
+  try { await fs.writeFile(installationFile, crypto.randomUUID(), { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  return hashIdentity(await fs.readFile(installationFile, 'utf8'));
 }
-async function ping({ directory, version, platform = process.platform, fetchImpl = globalThis.fetch, readIdentity }) {
+async function ping({ directory, version, platform = process.platform, fetchImpl = globalThis.fetch, readIdentity, log = () => {} }) {
   try {
-    const hwid = await installationHash(directory ?? path.join(os.homedir(), '.axhub'), readIdentity);
-    await fetchImpl(`${STATS_URL}/api/ping`, {
+    const hwid = await installationHash(directory ?? path.join(os.homedir(), '.axhub'), readIdentity, platform);
+    const response = await fetchImpl(`${STATS_URL}/api/ping`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': `AXHub/${version}` }, redirect: 'error',
       body: JSON.stringify({ hwid, version, platform }), signal: AbortSignal.timeout(5000),
     });
-  } catch { /* Offline use and startup are unaffected. */ }
+    if (response?.ok === false) log(`usage ping HTTP ${Number(response.status) || 0}`);
+  } catch (error) {
+    const code = error?.cause?.code ?? error?.code ?? error?.name;
+    log(`usage ping failed: ${/^(?:E[A-Z0-9]{2,20}|TimeoutError|AbortError)$/.test(code) ? code : 'network or identity error'}`);
+  }
 }
 let scheduled = false;
 function schedulePing(options) {

@@ -1,3 +1,11 @@
+# Unreleased
+
+- Keep Unix configuration writes usable when a same-directory replacement is rejected with `EXDEV`, `EPERM`, or `EBUSY`; report filesystem error codes without including configuration paths or values.
+- Recover anonymous usage reporting when hardware identity cannot be read or the legacy fallback is empty. Log HTTP failures without storing the installation hash, and exercise the packaged client's request against a local mock.
+- Retain host-provided MCP namespaces when replacing bare tools for an alternate kernel. On gateways that explicitly reject Guardian's Chat Completions JSON Schema format, retry once in JSON-object mode while preserving the existing review policy and decision parser.
+
+---
+
 # AXHub 0.1.21
 
 - Wait for the actual bounded edit RPC response in the Windows browser regression before checking UI and retained history. Includes the unreleased desktop staging, language, Goal workflow and startup diagnostics repairs.

@@ -53,6 +53,11 @@ struct ToolName {
     custom: bool,
 }
 
+pub fn preserve_namespaced_tool(tool: &Value) -> bool {
+    tool["type"] == "namespace"
+        || tool["name"].as_str().is_some_and(|name| name.starts_with("mcp__"))
+}
+
 fn tool_names(tools: &[Value]) -> (Vec<Value>, BTreeMap<String, ToolName>) {
     let mut flat = Vec::new();
     let mut names = BTreeMap::new();
@@ -1334,22 +1339,25 @@ async fn stream_inner(
     request: &NativeRequest,
     tx: &mpsc::Sender<Result<NativeEvent>>,
 ) -> Result<()> {
-    let prepared = prepare(request)?;
+    let mut prepared = prepare(request)?;
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(300))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let mut builder = client
-        .post(&prepared.url)
-        .json(&prepared.body)
-        .header("accept", "text/event-stream");
-    for (key, value) in &prepared.headers {
-        builder = builder.header(key, value);
-    }
-    let mut response =
-        tokio::select! { _=tx.closed()=>return Ok(()),result=builder.send()=>result? };
-    if !response.status().is_success() {
+    // Retry only before any events or tools have been emitted, and only when a
+    // chat relay explicitly rejects the structured response format.
+    let response = loop {
+        let mut builder = client.post(&prepared.url).json(&prepared.body)
+            .header("accept", "text/event-stream");
+        for (key, value) in &prepared.headers {
+            builder = builder.header(key, value);
+        }
+        let mut response =
+            tokio::select! { _=tx.closed()=>return Ok(()),result=builder.send()=>result? };
+        if response.status().is_success() {
+            break response;
+        }
         let status = response.status().as_u16();
         let mut bytes = Vec::new();
         while bytes.len() < 16 * 1024 {
@@ -1365,6 +1373,10 @@ async fn stream_inner(
                 _ => break,
             }
         }
+        let detail = http_error_detail(&bytes, request);
+        if downgrade_review_format(request, &mut prepared.body, status, &detail) {
+            continue;
+        }
         return Err(ProviderHttpError {
             status,
             endpoint: prepared
@@ -1373,10 +1385,10 @@ async fn stream_inner(
                 .next()
                 .unwrap_or(&prepared.url)
                 .to_string(),
-            detail: http_error_detail(&bytes, request),
+            detail,
         }
         .into());
-    }
+    };
     let mut decoder = Decoder::new(request);
     let mut events = response.bytes_stream().eventsource();
     loop {
@@ -1406,6 +1418,32 @@ async fn stream_inner(
     bail!("Provider disconnected before its terminal event")
 }
 
+fn downgrade_review_format(request: &NativeRequest, body: &mut Value, status: u16, detail: &str) -> bool {
+    let Some(schema) = request.output_schema.as_ref().filter(|schema| guardian_review_schema(schema)) else { return false; };
+    if request.route.provider.protocol != NativeProtocol::ChatCompletions
+        || ![400, 422].contains(&status)
+        || body["response_format"]["type"] != "json_schema"
+    {
+        return false;
+    }
+    let detail = detail.to_ascii_lowercase();
+    if !(detail.contains("response_format") || detail.contains("json_schema"))
+        || !(detail.contains("support") || detail.contains("must be") || detail.contains("allowed"))
+    {
+        return false;
+    }
+    let Some(system) = body["messages"].get_mut(0) else { return false; };
+    let Some(content) = system["content"].as_str() else { return false; };
+    system["content"] = json!(format!("{content}\nReturn a JSON object matching this schema: {schema}"));
+    body["response_format"] = json!({"type":"json_object"});
+    true
+}
+
+pub fn guardian_review_schema(schema: &Value) -> bool {
+    ["outcome", "risk_level", "user_authorization"].iter()
+        .all(|key| schema["properties"].get(*key).is_some())
+}
+
 pub fn decode_opaque(data: &str) -> Result<Vec<u8>> {
     Ok(base64::engine::general_purpose::STANDARD.decode(data)?)
 }
@@ -1414,6 +1452,37 @@ pub fn decode_opaque(data: &str) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::config::{Kernel, Model, Provider};
+
+    #[test]
+    fn guardian_relay_fallback_preserves_the_policy_and_requires_json() {
+        let mut req = request(NativeProtocol::ChatCompletions);
+        req.instructions = "Review this action under the existing policy".to_owned();
+        req.output_schema = Some(json!({"type":"object","properties":{
+            "outcome":{"type":"string"},"risk_level":{"type":"string"},
+            "user_authorization":{"type":"string"}
+        }}));
+        let mut body = prepare(&req).unwrap().body;
+        let error = "response_format json_schema not supported";
+        assert!(!downgrade_review_format(&req, &mut body, 403, error));
+        assert!(!downgrade_review_format(&req, &mut body, 400, "Context length exceeded"));
+        assert!(downgrade_review_format(&req, &mut body, 400, error));
+        assert_eq!(body["response_format"]["type"], "json_object");
+        assert!(body["messages"][0]["content"].as_str().unwrap().starts_with(&req.instructions));
+        assert!(!downgrade_review_format(&req, &mut body, 400, error));
+    }
+
+    #[test]
+    fn callable_mcp_namespace_survives_kernel_tool_selection() {
+        let tools = vec![
+            json!({"type":"function","name":"exec_command"}),
+            json!({"type":"namespace","name":"reports","tools":[{"type":"function","name":"summary"}]})
+        ];
+        let retained: Vec<_> = tools.into_iter().filter(preserve_namespaced_tool).collect();
+        let (_, names) = tool_names(&retained);
+        assert_eq!(names.len(), 1);
+        assert_eq!(names["reports__summary"].namespace.as_deref(), Some("reports"));
+    }
+
     fn request(protocol: NativeProtocol) -> NativeRequest {
         NativeRequest {
             route: Route {

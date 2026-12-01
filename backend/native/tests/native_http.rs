@@ -96,6 +96,60 @@ async fn collect(req: NativeRequest) -> Vec<anyhow::Result<NativeEvent>> {
 }
 
 #[tokio::test]
+async fn guardian_chat_relay_rejects_schema_then_returns_a_denial_in_json_mode() {
+    let frames = concat!(
+        "data: {\"id\":\"review\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"outcome\\\":\\\"deny\\\"}\"},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let (mut req, accepted) = fixture(NativeProtocol::ChatCompletions, frames).await;
+    let target = req.route.provider.base_url.clone();
+    let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    req.route.provider.base_url = format!("http://{}/v1", relay.local_addr().unwrap());
+    req.output_schema = Some(json!({"type":"object","properties":{
+        "outcome":{"type":"string"},"risk_level":{"type":"string"},
+        "user_authorization":{"type":"string"}
+    }}));
+    // Forward the retry into the regular SSE fixture. The first request gets
+    // rejected before any stream event or side effect.
+    let proxy = tokio::spawn(async move {
+        let (mut first, _) = relay.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+            let n = first.read(&mut chunk).await.unwrap();
+            assert!(n > 0);
+            request.extend_from_slice(&chunk[..n]);
+        }
+        let end = request.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap() + 4;
+        let length: usize = String::from_utf8_lossy(&request[..end]).lines()
+            .find_map(|line| line.to_ascii_lowercase().strip_prefix("content-length:")
+                .map(|value| value.trim().parse().unwrap())).unwrap();
+        while request.len() < end + length {
+            let n = first.read(&mut chunk).await.unwrap();
+            assert!(n > 0);
+            request.extend_from_slice(&chunk[..n]);
+        }
+        let first_body: Value = serde_json::from_slice(&request[end..end + length]).unwrap();
+        assert_eq!(first_body["response_format"]["type"], "json_schema");
+        let body = r#"{"error":{"message":"response_format json_schema is not supported"}}"#;
+        first.write_all(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        first.shutdown().await.unwrap();
+        drop(first);
+        let (mut retry, _) = relay.accept().await.unwrap();
+        let address = target.trim_start_matches("http://").trim_end_matches("/v1");
+        let mut upstream = tokio::net::TcpStream::connect(address).await.unwrap();
+        tokio::io::copy_bidirectional(&mut retry, &mut upstream).await.unwrap();
+    });
+    let events = tokio::time::timeout(std::time::Duration::from_secs(5), collect(req)).await.unwrap();
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    assert!(events.iter().any(|event| matches!(event, Ok(NativeEvent::Text(text)) if text.contains("\"deny\""))));
+    let (_, body) = accepted.await.unwrap();
+    assert_eq!(body["response_format"]["type"], "json_object");
+    assert!(body["messages"][0]["content"].as_str().unwrap().starts_with("Fixture system"));
+    proxy.await.unwrap();
+}
+
+#[tokio::test]
 async fn http_failure_preserves_message_model_path_and_retry_classification() {
     use axhub_native::protocols::{ProviderHttpError, retryable_error};
     for status in [400, 401, 404, 422, 429, 500, 503] {

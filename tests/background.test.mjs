@@ -51,6 +51,24 @@ test('Windows atomic writes retry transient replacement locks and fall back with
   assert(!fs.readdirSync(directory).some(name => name.endsWith('.tmp')));
 });
 
+test('Unix replacement errors fall back in place without leaving temp files', t => {
+  const { directory } = fixture(t);
+  const file = path.join(directory, 'configuration.json');
+  for (const platform of ['darwin', 'linux']) {
+    for (const code of ['EXDEV', 'EPERM', 'EBUSY']) {
+      const rename = t.mock.method(fs, 'renameSync', (from, to) => {
+        assert.equal(path.dirname(from), path.dirname(to));
+        throw Object.assign(new Error('Fixture replacement failure'), {code});
+      });
+      try {
+        atomicWrite(file, code, {platform});
+        assert.equal(fs.readFileSync(file, 'utf8'), code);
+        assert(!fs.readdirSync(directory).some(name => name.endsWith('.tmp')));
+      } finally { rename.mock.restore(); }
+    }
+  }
+});
+
 test('atomic writes propagate non-lock failures and remove temporary files even if fallback fails', t => {
   const { directory } = fixture(t), file = path.join(directory, 'failed.json');
   fs.writeFileSync(file, 'original');

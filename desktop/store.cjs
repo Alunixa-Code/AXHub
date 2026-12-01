@@ -64,6 +64,7 @@ function list(value, name) {
 }
 const LOCAL_VAULT = Buffer.from('AXHUB-LOCAL-V1\0');
 const WINDOWS_LOCK_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const REPLACE_FALLBACK_ERRORS = new Set(['EXDEV', 'EPERM', 'EBUSY']);
 const writeWait = new Int32Array(new SharedArrayBuffer(4));
 function atomicWrite(file, data, { platform = process.platform, wait = ms => Atomics.wait(writeWait, 0, 0, ms) } = {}) {
   const retry = operation => {
@@ -81,8 +82,9 @@ function atomicWrite(file, data, { platform = process.platform, wait = ms => Ato
     fs.writeFileSync(tmp, data, { mode: 0o600 });
     try { retry(() => fs.renameSync(tmp, file)); }
     catch (error) {
-      if (platform !== 'win32' || !WINDOWS_LOCK_ERRORS.has(error.code)) throw error;
-      // Readers can deny replacement while still permitting an in-place write on Windows.
+      if (!REPLACE_FALLBACK_ERRORS.has(error.code) &&
+          !(platform === 'win32' && WINDOWS_LOCK_ERRORS.has(error.code))) throw error;
+      // Some mounts deny replacement but permit writing the existing inode.
       retry(() => fs.writeFileSync(file, data, { mode: 0o600 }));
     }
   } finally {
@@ -149,7 +151,10 @@ class HubStore {
       else if (content.startsWith('plain:') || content.trimStart().startsWith('{')) {
         keys = parseJson(content.startsWith('plain:') ? content.slice(6) : content);
       } else {
-        try { keys = parseJson(this.encryption.decryptString(raw)); }
+        try {
+          if (this.encryption.getSelectedStorageBackend?.() === 'basic_text') throw new Error('Unprotected keyring');
+          keys = parseJson(this.encryption.decryptString(raw));
+        }
         catch {
           // Keep the unreadable OS vault intact. New credentials use a separate
           // local vault and are merged when the OS key becomes available again.

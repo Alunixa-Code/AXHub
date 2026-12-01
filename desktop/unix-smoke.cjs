@@ -12,7 +12,31 @@ async function verifyDesktop({app,BrowserWindow},report,{store,gateway}){
     const vaultHome=path.join(path.dirname(report),'vault');
     const vault=new HubStore(vaultHome,{isEncryptionAvailable:()=>false});
     vault.saveProvider({id:'smoke',name:'Local smoke',protocol:'responses',base_url:'http://127.0.0.1:1/v1',api_key:'local-smoke-fixture'});
-    result.localVault=new HubStore(vaultHome,{isEncryptionAvailable:()=>false}).keys.smoke==='local-smoke-fixture';
+    vault.saveModel({id:'smoke-model',name:'Smoke model',model:'mock-image',provider_id:'smoke',kernel:'codex'});
+    vault.saveBackground({overlay_opacity:37,blur:4});
+    const reopened=new HubStore(vaultHome,{isEncryptionAvailable:()=>false});
+    result.localVault=reopened.keys.smoke==='local-smoke-fixture'
+      && reopened.state().providers.some(provider=>provider.id==='smoke'&&provider.has_key)
+      && reopened.state().models.some(model=>model.id==='smoke-model')
+      && reopened.state().background.overlay_opacity===37 && reopened.state().background.blur===4;
+    const {ping}=require('./usage.cjs'), http=require('node:http');
+    let received;
+    const server=http.createServer(async (request,response)=>{
+      let body='';
+      for await(const chunk of request)body+=chunk;
+      if(request.method==='POST'&&request.url==='/api/ping'){
+        received=JSON.parse(body);
+        response.writeHead(204).end();
+      }else response.writeHead(404).end();
+    });
+    await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+    try {
+      await ping({directory:vaultHome,version:app.getVersion(),fetchImpl:(url,options)=>
+        fetch(`http://127.0.0.1:${server.address().port}${new URL(url).pathname}`,options)});
+      result.usagePing=received?.platform===process.platform && /^[a-f0-9]{64}$/.test(received.hwid);
+    } finally {
+      await new Promise(resolve=>{server.close(resolve);server.closeAllConnections();});
+    }
     await gateway.start();
     result.gateway=gateway.state().state==='running';
     await gateway.stop();
@@ -34,6 +58,17 @@ async function verifyDesktop({app,BrowserWindow},report,{store,gateway}){
         const ready=await window.webContents.executeJavaScript('Boolean(document.getElementById("root")?.textContent.trim()&&document.querySelector(\'[contenteditable="true"],textarea\')&&window.axhubBridge)').catch(()=>false);
         if(!ready)continue;
         result.workspace=true;
+        // Exercise the real packaged preload IPC and the actual chosen vault,
+        // then construct a fresh store to verify what was committed to disk.
+        await window.webContents.executeJavaScript(`(async () => {
+          await axhubBridge.invoke('save-provider', {id:'desktop-smoke',name:'Desktop smoke',protocol:'responses',base_url:'http://127.0.0.1:1/v1',api_key:'local-smoke-fixture'});
+          await axhubBridge.invoke('save-model', {id:'desktop-smoke-model',name:'Desktop smoke model',model:'fixture',provider_id:'desktop-smoke',kernel:'codex'});
+          await axhubBridge.invoke('save-background', {overlay_opacity:41,blur:6});
+        })()`);
+        const disk=new HubStore(store.home,store.encryption);
+        result.settingsRoundTrip=disk.keys['desktop-smoke']==='local-smoke-fixture'
+          && disk.state().models.some(model=>model.id==='desktop-smoke-model')
+          && disk.state().background.overlay_opacity===41 && disk.state().background.blur===6;
         if(process.platform==='linux'){
           const id=window.getNativeWindowHandle().readUInt32LE().toString(16);
           const value=require('node:child_process').execFileSync('xprop',['-id',`0x${id}`,'WM_CLASS'],{encoding:'utf8'});
@@ -41,7 +76,7 @@ async function verifyDesktop({app,BrowserWindow},report,{store,gateway}){
           if(!result.windowClass)throw Error('Linux window class is not isolated');
         }
         fs.writeFileSync(path.join(path.dirname(report),'desktop.png'),(await window.capturePage()).toPNG());
-        result.ok=result.sqlite===42&&result.pty&&result.emptyInstall&&result.localVault&&result.gateway;
+        result.ok=result.sqlite===42&&result.pty&&result.emptyInstall&&result.localVault&&result.gateway&&result.usagePing&&result.settingsRoundTrip;
         return;
       }
       await new Promise(resolve=>setTimeout(resolve,200));

@@ -377,6 +377,28 @@ for (const platform of platforms) {
   });
 }
 
+test('failed machine identity and corrupt legacy fallback still send a stable Unix installation hash', async t => {
+  const dir = directory(t);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'axhub-installation-id'), '');
+  const {ping} = require('../desktop/usage.cjs');
+  const bodies = [], diagnostics = [];
+  for (const platform of ['darwin', 'linux']) {
+    await ping({directory:dir,version:'1.2.3',platform,readIdentity:()=>{throw new Error('fixture');},
+      fetchImpl:async (_url, options)=>{
+        bodies.push(JSON.parse(options.body));
+        return {ok:false,status:503};
+      },
+      log:message=>diagnostics.push(message),
+    });
+  }
+  assert.deepEqual(bodies.map(body=>body.platform), ['darwin','linux']);
+  assert.match(bodies[0].hwid,/^[a-f0-9]{64}$/);
+  assert.equal(bodies[0].hwid,bodies[1].hwid);
+  assert.deepEqual(diagnostics,['usage ping HTTP 503','usage ping HTTP 503']);
+  assert.equal(fs.readFileSync(path.join(dir,'axhub-installation-id'),'utf8'),'');
+});
+
 test('bootstrap statically separates Electron userData, sessionData and IPC identity from the shared home', () => {
   const source = fs.readFileSync(new URL('../desktop/bootstrap.cjs', import.meta.url), 'utf8');
   assert.match(source, /const\s+runtimeHome\s*=\s*process\.env\.AXHUB_USER_DATA\s*\|\|\s*path\.join\(app\.getPath\(['"]appData['"]\),\s*['"]AXHub['"]\)/);
