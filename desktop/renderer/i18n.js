@@ -833,3 +833,15 @@ const languagePreferenceLabels = {
 };
 for (const [locale, values] of Object.entries(languagePreferenceLabels))
   ['englishEffortLabels', 'englishEffortLabelsHint', 'interfaceSaveFailed'].forEach((key, index) => { dictionaries[locale][key] = values[index]; });
+
+const workflowHints = {
+  en: 'Ask for confirmation before coding. Automatically suspended while the chat has a goal.',
+  'zh-CN': '开发前先分析并征求确认；对话设置目标时自动停用。',
+  'zh-TW': '開發前先分析並徵求確認；對話設定目標時自動停用。',
+  ja: '実装前に分析し、確認を求めます。会話にゴールがある間は自動で無効になります。',
+  ko: '개발 전에 분석하고 확인을 요청합니다. 대화에 목표가 있으면 자동으로 중지됩니다.',
+  es: 'Analiza y pide confirmación antes de programar. Se suspende mientras el chat tenga un objetivo.',
+  fr: 'Analyse et demande une confirmation avant de coder. Suspendu quand la conversation a un objectif.',
+  de: 'Analysiert und fragt vor der Umsetzung nach Bestätigung. Solange der Chat ein Ziel hat, wird der Ablauf ausgesetzt.',
+};
+for (const [locale, hint] of Object.entries(workflowHints)) dictionaries[locale].workflowOptInHint = hint;

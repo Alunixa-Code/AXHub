@@ -28,7 +28,9 @@ pub(crate) async fn stream(
         else { axhub_native::kernels::prompt(&route, &prompt.base_instructions.text, &cwd) };
     if !structured && !route.model.image_generation {
         instructions.push_str("\n\n");
-        instructions.push_str(&axhub_native::workflow::instructions(thread_id).await);
+        instructions.push_str(&axhub_native::workflow::instructions(
+            thread_id, axhub_native::config::analyze_confirm_develop_enabled(),
+        ).await);
     }
     let mut tools = codex_tools::create_tools_json_for_responses_api(&prompt.tools)?;
     if !structured && !matches!(route.model.kernel, axhub_native::Kernel::Codex | axhub_native::Kernel::Custom) {

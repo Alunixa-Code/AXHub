@@ -132,7 +132,10 @@ class HubStore {
     this.data.image_generation.extra_json ??= {};
     this.data.background = { ...BACKGROUND_DEFAULTS, ...(this.data.background ?? {}) };
     this.data.startup_animation = { ...STARTUP_DEFAULTS, ...(this.data.startup_animation ?? {}) };
-    this.data.ui_preferences = { reasoning_labels_english: this.data.ui_preferences?.reasoning_labels_english === true };
+    this.data.ui_preferences = {
+      reasoning_labels_english: this.data.ui_preferences?.reasoning_labels_english === true,
+      analyze_confirm_develop: this.data.ui_preferences?.analyze_confirm_develop === true,
+    };
     this.draftThreads = new Set();
     for (const model of this.data.models) delete model.reasoning_effort;
     for (const provider of this.data.providers) provider.base_url = endpoint(provider.base_url, provider.protocol);
@@ -330,9 +333,13 @@ class HubStore {
     return { ...structuredClone(this.data.image_generation), api_key: this.keys.imagegen ?? '' };
   }
   saveUiPreferences(input = {}) {
-    check(typeof input.reasoning_labels_english === 'boolean', 'Invalid reasoning label language');
-    this.data.ui_preferences = { reasoning_labels_english: input.reasoning_labels_english };
-    this.save({ catalog: false });
+    const previous = this.data.ui_preferences;
+    const changes = Object.entries(input);
+    check(changes.length > 0 && changes.every(([key, value]) =>
+      Object.hasOwn(previous, key) && typeof value === 'boolean'), 'Invalid interface preference');
+    this.data.ui_preferences = { ...previous, ...input };
+    try { this.save({ catalog: false }); }
+    catch (error) { this.data.ui_preferences = previous; throw error; }
     return this.state();
   }
   saveImageGeneration(input = {}) {

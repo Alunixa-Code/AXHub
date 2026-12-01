@@ -246,7 +246,7 @@ fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
 for(const file of ['bootstrap.cjs','runtime-log.cjs','winsock-diagnostics.cjs','unix-smoke.cjs','builtin-providers.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','shared-history.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
 fs.cpSync(path.join(root,'desktop/assets/sponsor'),path.join(assets,'axhub-sponsor'),{recursive:true});
 fs.cpSync(path.join(root,'desktop/assets'),path.join(unpacked,'desktop/assets'),{recursive:true});
-fs.cpSync(path.join(root,'backend/native/assets/analyze-confirm-develop'),path.join(unpacked,'desktop/assets/skills/analyze-confirm-develop'),{recursive:true});
+fs.cpSync(path.join(root,'backend/native/assets/analyze-confirm-develop'),path.join(unpacked,'desktop/assets/builtin-workflows/analyze-confirm-develop'),{recursive:true});
 // Keep the application dependencies separate from upstream node_modules.
 fs.cpSync(path.join(root,'node_modules/smol-toml'),path.join(unpacked,'desktop/node_modules/smol-toml'),{recursive:true});
 const streams=[];

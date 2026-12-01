@@ -1,3 +1,11 @@
+# AXHub 0.1.22
+
+- Make the opt-in analyze-confirm-develop workflow disabled by default, persist its setting in AXHub preferences, and keep it suspended while a chat has a Goal. Store it as a bundled workflow prompt so workspace Skill scanners do not load it automatically.
+- Permit Guardian-reviewed AXHub imagegen calls under managed permission profiles; preserve host MCP namespaces and retry explicitly unsupported Chat Completions review schemas in JSON mode.
+- Add Unix configuration round-trip, durable cross-platform usage fallback and packaged smoke checks for Linux and macOS.
+
+---
+
 # Unreleased
 
 - Keep Unix configuration writes usable when a same-directory replacement is rejected with `EXDEV`, `EPERM`, or `EBUSY`; report filesystem error codes without including configuration paths or values.

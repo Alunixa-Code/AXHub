@@ -5,7 +5,8 @@ pub type GoalFuture = Pin<Box<dyn Future<Output = Result<bool>> + Send>>;
 type GoalReader = Arc<dyn Fn(String) -> GoalFuture + Send + Sync>;
 static GOAL_READER: OnceLock<RwLock<Option<GoalReader>>> = OnceLock::new();
 
-const SKILL: &str = include_str!("../assets/analyze-confirm-develop/SKILL.md");
+// Vendored prompt data, not an installed workspace Skill.
+const SKILL: &str = include_str!("../assets/analyze-confirm-develop/workflow.md");
 const GOAL_MODE: &str = "This chat currently has a goal. Follow its goal execution instructions without an additional analysis-only or development-confirmation gate. Earlier analysis/confirmation workflow gates are suspended until the goal is cleared.";
 
 /// The host supplies its real, process-local GoalStore, not renderer state or text matching.
@@ -14,7 +15,10 @@ pub fn install_goal_reader(reader: impl Fn(String) -> GoalFuture + Send + Sync +
         .unwrap_or_else(|error| error.into_inner()) = Some(Arc::new(reader));
 }
 
-pub async fn instructions(thread: &str) -> String {
+pub async fn instructions(thread: &str, enabled: bool) -> String {
+    if !enabled {
+        return String::new();
+    }
     let thread = crate::config::runtime_parent(thread);
     let reader = GOAL_READER.get_or_init(Default::default).read()
         .unwrap_or_else(|error| error.into_inner()).clone();
@@ -55,17 +59,19 @@ mod tests {
             let state = Arc::clone(&state);
             Box::pin(async move { Ok(state.read().unwrap().contains(&thread)) })
         });
-        let normal = instructions("first").await;
+        assert!(instructions("first", false).await.is_empty());
+        let normal = instructions("first", true).await;
         assert!(normal.contains("<builtin_skill name=\"analyze-confirm-develop\">"));
         assert!(normal.contains("## Phase 5: Obtain explicit development authorization"));
         goals.write().unwrap().insert("first".to_owned());
-        assert!(!instructions("first").await.contains("<builtin_skill"));
-        assert!(instructions("first").await.contains("currently has a goal"));
-        assert!(instructions("second").await.contains("<builtin_skill"));
+        assert!(!instructions("first", true).await.contains("<builtin_skill"));
+        assert!(instructions("first", true).await.contains("currently has a goal"));
+        assert!(instructions("first", false).await.is_empty());
+        assert!(instructions("second", true).await.contains("<builtin_skill"));
         goals.write().unwrap().remove("first");
-        assert_eq!(instructions("first").await, normal);
+        assert_eq!(instructions("first", true).await, normal);
         install_goal_reader(|_| Box::pin(async { anyhow::bail!("Goal store unavailable") }));
-        assert!(instructions("first").await.is_empty());
+        assert!(instructions("first", true).await.is_empty());
     }
 
     #[test]

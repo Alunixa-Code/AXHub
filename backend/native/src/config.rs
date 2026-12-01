@@ -325,6 +325,28 @@ fn read_config() -> Option<ConfigFile> {
     Some(config)
 }
 
+pub fn analyze_confirm_develop_enabled() -> bool {
+    std::fs::read_to_string(config_path())
+        .ok()
+        .is_some_and(|text| workflow_opt_in(&text))
+}
+
+fn workflow_opt_in(text: &str) -> bool {
+    toml::from_str::<toml::Value>(text.trim_start_matches('\u{feff}'))
+        .ok()
+        .and_then(|config| config.get("axhub")?.get("ui_preferences")?
+            .get("analyze_confirm_develop")?.as_bool())
+        .unwrap_or(false)
+}
+
+#[test]
+fn workflow_preference_is_explicit_and_defaults_off() {
+    assert!(!workflow_opt_in(""));
+    assert!(!workflow_opt_in("[axhub.ui_preferences]\nanalyze_confirm_develop = \"true\""));
+    assert!(!workflow_opt_in("[axhub.ui_preferences]\nanalyze_confirm_develop = false"));
+    assert!(workflow_opt_in("[axhub.ui_preferences]\nanalyze_confirm_develop = true"));
+}
+
 fn merge_thread_routes(config: &mut HubConfig, path: &std::path::Path) {
     #[derive(Deserialize)]
     struct Routes {

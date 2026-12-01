@@ -605,6 +605,23 @@ fn gemini_image_config(size: Option<&str>, ratio: Option<&str>) -> Value {
 }
 
 async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfig) -> Result<Value> {
+    imagegen_with_policy(args, cwd, config, None).await
+}
+
+pub async fn managed_imagegen(
+    args: &Value,
+    cwd: &Path,
+    may_write: &(dyn Fn(&Path) -> bool + Sync),
+) -> Result<Value> {
+    imagegen_with_policy(args, cwd, config::image_generation().await?, Some(may_write)).await
+}
+
+async fn imagegen_with_policy(
+    args: &Value,
+    cwd: &Path,
+    config: ImageGenerationConfig,
+    may_write: Option<&(dyn Fn(&Path) -> bool + Sync)>,
+) -> Result<Value> {
     if !config.enabled {
         bail!("Image generation is disabled in AXHub settings");
     }
@@ -636,6 +653,18 @@ async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfi
     let quality = args["quality"].as_str().unwrap_or(&config.quality).to_owned();
     let count = args["n"].as_u64().unwrap_or(config.count as u64).clamp(1, 8) as u32;
     let references = args["reference_images"].as_array().cloned().unwrap_or_default();
+    let mut output_directory = image_output_directory(&config, cwd);
+    if let Some(may_write) = may_write {
+        config::validate_endpoint(&base)?;
+        if !references.is_empty() {
+            bail!("Local reference uploads are unavailable in the managed image tool");
+        }
+        output_directory = tokio::fs::canonicalize(&output_directory).await
+            .context("Select an existing writable output directory for managed image generation")?;
+        if !may_write(&output_directory) {
+            bail!("Image output directory is outside the active write permissions");
+        }
+    }
     if !references.is_empty() && !config.supports_reference_images {
         bail!("The configured image model does not accept reference images");
     }
@@ -701,10 +730,14 @@ async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfi
         }
     };
     let mut images = Vec::new();
-    let output_directory = image_output_directory(&config, cwd);
-    tokio::fs::create_dir_all(&output_directory).await?;
+    if may_write.is_none() {
+        tokio::fs::create_dir_all(&output_directory).await?;
+    }
     for (index, (bytes, source)) in response_images(&response).into_iter().enumerate() {
         let (bytes, mime) = if bytes.is_empty() {
+            if may_write.is_some() {
+                bail!("Managed image generation requires inline image data from the configured provider");
+            }
             fetch_image_bytes(&client, &source).await?
         } else {
             (bytes, source)
@@ -718,7 +751,16 @@ async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfi
         };
         let filename = format!("axhub-image-{}-{}-{}.{}", chrono_like_timestamp(), uuid::Uuid::new_v4().simple(), index + 1, extension);
         let path = output_directory.join(filename);
-        tokio::fs::write(&path, &bytes).await?;
+        if let Some(may_write) = may_write {
+            use tokio::io::AsyncWriteExt;
+            if !may_write(&path) {
+                bail!("Generated image destination is outside the active write permissions");
+            }
+            let mut file = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&path).await?;
+            file.write_all(&bytes).await?;
+        } else {
+            tokio::fs::write(&path, &bytes).await?;
+        }
         images.push(json!({
             "path":path,
             "mime_type":mime,
@@ -1056,6 +1098,25 @@ mod tests {
         let chinese = direct_image_args(&[json!({"type":"message","role":"user","content":"画一张1536X864的风景图"})]).unwrap();
         assert_eq!(chinese["size"], "1536X864");
         assert!(direct_image_args(&[]).is_err());
+    }
+
+    #[tokio::test]
+    async fn managed_image_generation_checks_output_before_request_and_writes_inline_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        let (base_url, request) = image_endpoint().await;
+        let config = ImageGenerationConfig {
+            enabled: true, base_url, model_id: "fixture-image".into(),
+            save_directory: cwd.to_string_lossy().into_owned(), ..Default::default()
+        };
+        let args = json!({"prompt":"Draw a lake"});
+        let denied = imagegen_with_policy(&args, &cwd, config.clone(), Some(&|_| false)).await;
+        assert!(denied.unwrap_err().to_string().contains("outside the active write permissions"));
+        let result = imagegen_with_policy(&args, &cwd, config, Some(&|p| p.starts_with(&cwd))).await.unwrap();
+        let (_, sent) = request.await.unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&sent).unwrap()["prompt"], args["prompt"]);
+        assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 1);
+        assert_eq!(result["axhub_imagegen"], true);
     }
 
     async fn image_endpoint() -> (String, tokio::task::JoinHandle<(String, Vec<u8>)>) {

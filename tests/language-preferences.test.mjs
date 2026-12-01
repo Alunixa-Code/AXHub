@@ -22,6 +22,21 @@ function source(prefix) {
   assert(name, prefix);
   return readEntry(name);
 }
+test('built-in workflow is off by default and persists independently from label language', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-workflow-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const open = () => new HubStore(dir, {isEncryptionAvailable:()=>false});
+  const store = open();
+  assert.equal(store.state().ui_preferences.analyze_confirm_develop, false);
+  store.saveUiPreferences({ analyze_confirm_develop: true });
+  store.saveUiPreferences({ reasoning_labels_english: true });
+  assert.deepEqual(open().state().ui_preferences, {reasoning_labels_english:true, analyze_confirm_develop:true});
+  assert.throws(() => store.saveUiPreferences({ analyze_confirm_develop: 'false' }));
+  store.saveUiPreferences({ analyze_confirm_develop: false });
+  assert.equal(open().state().ui_preferences.analyze_confirm_develop, false);
+  assert(!fs.existsSync(new URL('../backend/native/assets/analyze-confirm-develop/SKILL.md', import.meta.url)));
+});
+
 function functionText(source, name) {
   const start = source.indexOf(`function ${name}(`);
   assert(start >= 0, name);

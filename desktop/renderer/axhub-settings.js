@@ -238,7 +238,7 @@ function Records({ kind, state, tr, run, navigate }) {
   );
 }
 
-function Instructions({ tr, run }) {
+function Instructions({ state, tr, run }) {
   const [scope, setScope] = useState('global'), [content, setContent] = useState(''), [saved, setSaved] = useState('');
   useEffect(() => {
     let current = true;
@@ -250,6 +250,11 @@ function Instructions({ tr, run }) {
     setScope(next);
   }
   return h(Group, null, h(Group.Header, { title: tr('instructions'), subtitle: tr('instructionsSub') }),
+    h(Block, null, h(Row, { label: 'analyze-confirm-develop', description: tr('workflowOptInHint'),
+      control: accessibility => h(Switch, { ...accessibility,
+        checked: state.ui_preferences?.analyze_confirm_develop === true,
+        onChange: value => run('save-ui-preferences', { analyze_confirm_develop: value }).catch(() => {}),
+      }) })),
     h(Block, null, h(Row, { label: tr('scope'), control: choice([['global', tr('global')], ...kernels], scope, changeScope) }),
       h(Field, { label: tr('markdown'), name: 'instructions', value: content, setValue: setContent, type: 'textarea' })),
     actions(button(tr('save'), async () => { await run('save-instructions', { scope, content }); setSaved(content); }),
@@ -356,7 +361,7 @@ export function AxhubSettings() {
       page === 'imageGeneration' ? h(ImageGeneration, { state, tr, run }) :
       page === 'builtins' ? h(BuiltinProviderSettings, { tr }) :
       page === 'about' ? h(About, { state, tr }) :
-        page === 'instructions' ? h(Instructions, { tr, run }) : page === 'accounts' ? h(Accounts, { state, tr, run }) : h(Runtime, { state, tr, run })),
+        page === 'instructions' ? h(Instructions, { state, tr, run }) : page === 'accounts' ? h(Accounts, { state, tr, run }) : h(Runtime, { state, tr, run })),
     h('div', { key: 'version', className: 'flex items-center gap-1 text-xs text-secondary' },
       h('span', { ref: version }, `AXHub ${state?.version ?? ''}`), ' · ',
       h('a', { href: 'https://github.com/Alunixa-Code/AXHub', className: 'underline hover:text-primary',

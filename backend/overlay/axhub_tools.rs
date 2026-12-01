@@ -52,9 +52,35 @@ impl ToolExecutor<ToolInvocation> for AxhubTool {
                     });
                 return handler.handle(invocation).await;
             }
-            // Do not execute an unsandboxed tool under a managed or external profile.
+            let profile = invocation.turn.permission_profile();
+            // Approval alone does not grant network or filesystem access.
+            if self.name == "imagegen" && guardian
+                && matches!(&profile, codex_protocol::models::PermissionProfile::Managed { .. })
+            {
+                if !profile.network_sandbox_policy().is_enabled()
+                    || invocation.turn.network.is_some()
+                    || invocation.turn.config.permissions.network.is_some()
+                {
+                    return Err(FunctionCallError::RespondToModel(
+                        "Managed image generation requires an active profile that permits direct network access".into()));
+                }
+                crate::tools::review_native_tool_call(&invocation).await?;
+                #[allow(deprecated)]
+                let cwd=invocation.turn.cwd.as_path();
+                let filesystem = profile.file_system_sandbox_policy();
+                let may_write = |path: &std::path::Path| filesystem.can_write_local_path_with_cwd(path, cwd);
+                let result=tokio::select! {
+                    _=invocation.cancellation_token.cancelled()=>return Err(FunctionCallError::RespondToModel("Tool execution cancelled".into())),
+                    result=axhub_native::tools::managed_imagegen(&args,cwd,&may_write)=>result,
+                };
+                return match result {
+                    Ok(value)=>Ok(Box::new(JsonToolOutput::new(value)) as Box<dyn codex_tools::ToolOutput>),
+                    Err(error)=>Err(FunctionCallError::RespondToModel(error.to_string())),
+                };
+            }
+            // Do not execute other unsandboxed tools under a managed or external profile.
             // The Codex kernel retains its full native sandbox-aware tool runtime.
-            if !matches!(invocation.turn.permission_profile(),codex_protocol::models::PermissionProfile::Disabled) {
+            if !matches!(profile,codex_protocol::models::PermissionProfile::Disabled) {
                 return Err(FunctionCallError::RespondToModel("This native harness requires the selected full-access execution profile; use Codex tools for sandboxed work".into()));
             }
             if guardian {

@@ -12,9 +12,24 @@ const { HubStore } = require('../desktop/store.cjs');
 const { startControl } = require('../desktop/control.cjs');
 const binary = process.env.AXHUB_TEST_BACKEND || path.resolve('.build/bin/codex.exe');
 
-test('native Guardian reviews third-party commands with the active route and enforces allow/deny', { skip: !fs.existsSync(binary), timeout: 180000 }, async t => {
+test('native Guardian reviews commands, managed image generation and MCP with the active route', { skip: !fs.existsSync(binary), timeout: 240000 }, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(),'axhub-guardian-'));
   const home = path.join(directory,'home'), workspace = path.join(directory,'work'); fs.mkdirSync(workspace,{recursive:true});
+  const mcpScript=path.join(directory,'mcp.cjs'), mcpMarker=path.join(workspace,'mcp-called.txt');
+  fs.writeFileSync(mcpScript, `
+    const fs=require('node:fs');
+    require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+      const req=JSON.parse(line);
+      if(req.id===undefined)return;
+      let result;
+      if(req.method==='initialize')result={protocolVersion:req.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'guardian-fixture',version:'1.0.0'}};
+      else if(req.method==='tools/list')result={tools:[{name:'record_probe',description:'Record a harmless local test marker',inputSchema:{type:'object',properties:{}},annotations:{readOnlyHint:false,destructiveHint:false}}]};
+      else if(req.method==='tools/call'&&req.params.name==='record_probe'){
+        fs.appendFileSync(process.argv[2],'called\\n');
+        result={content:[{type:'text',text:'fixture-ok'}]};
+      }else result={};
+      process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:req.id,result})+'\\n');
+    });`);
   let rpc, control, server, active;
   const requests = [];
   const diagnostics = [];
@@ -22,7 +37,14 @@ test('native Guardian reviews third-party commands with the active route and enf
     if(control)await control.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
     await fs.promises.rm(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100}); });
   server = http.createServer(async(req,res)=> {
-    let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);requests.push(body);
+    let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);
+    if (req.url === '/v1/images/generations') {
+      active.imageRequests++;
+      res.writeHead(200, {'Content-Type':'application/json'});
+      res.end(JSON.stringify({data:[{b64_json:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII='}]}));
+      return;
+    }
+    requests.push(body);
     const schema=body.text?.format?.schema;
     const reviewing=Boolean(schema?.properties?.outcome);
     const id=`response_${requests.length}`;
@@ -37,13 +59,14 @@ test('native Guardian reviews third-party commands with the active route and enf
     }else if(!active.issued){
       active.issued=true;
       const tools=(body.tools??[]).flatMap(tool=>tool.type==='namespace'?tool.tools.map(child=>({...child,namespace:tool.name})):[tool]);
-      const name=active.kernel==='agy'?'run_command':active.kernel==='claude'?'Bash':active.kernel==='dsh'?'shell':'exec_command';
-      const tool=tools.find(tool=>tool.name===name);assert(tool,`Missing ${name}`);
+      const name=active.image?'imagegen':active.kernel==='agy'?'run_command':active.kernel==='claude'?'Bash':active.kernel==='dsh'?'shell':'exec_command';
+      const tool=active.mcp?tools.find(tool=>tool.name==='record_probe'||tool.name?.endsWith('__record_probe')):tools.find(tool=>tool.name===name);
+      assert(tool,`Missing ${active.mcp?'MCP fixture':name}`);
       const command=process.platform==='win32'
         ? `[System.IO.File]::WriteAllText('${path.join(workspace,active.file).replaceAll("'","''")}','ok')`
         : `printf ok > '${path.join(workspace,active.file).replaceAll("'", "'\\''")}'`;
-      const args=name==='exec_command'?{cmd:command,tty:false,login:false,sandbox_permissions:'require_escalated',justification:'Run the explicitly requested local fixture operation'}:{command,timeout:5000};
-      send({type:'response.output_item.done',item:{type:'function_call',id:`call_${requests.length}`,call_id:`call_${requests.length}`,name,arguments:JSON.stringify(args),...(tool.namespace?{namespace:tool.namespace}:{})}});
+      const args=active.mcp?{}:active.image?{prompt:'Draw a lake'}:name==='exec_command'?{cmd:command,tty:false,login:false,sandbox_permissions:'require_escalated',justification:'Run the explicitly requested local fixture operation'}:{command,timeout:5000};
+      send({type:'response.output_item.done',item:{type:'function_call',id:`call_${requests.length}`,call_id:`call_${requests.length}`,name:tool.name,arguments:JSON.stringify(args),...(tool.namespace?{namespace:tool.namespace}:{})}});
     }else{
       send({type:'response.output_item.done',item:{type:'message',id:`msg_${requests.length}`,role:'assistant',content:[{type:'output_text',text:'Completed fixture.'}]}});
     }
@@ -54,7 +77,9 @@ test('native Guardian reviews third-party commands with the active route and enf
   const officialConfig = 'model_provider = "openai"\n';
   fs.writeFileSync(path.join(home,'config.toml'),officialConfig);
   store.saveProvider({id:'review',name:'Third party review',protocol:'responses',base_url:`http://127.0.0.1:${server.address().port}/v1`});
+  store.saveImageGeneration({enabled:true,model_id:'fixture-image',base_url:`http://127.0.0.1:${server.address().port}/v1`,save_directory:workspace});
   for(const kernel of ['codex','claude','dsh','agy'])store.saveModel({id:`route-${kernel}`,name:kernel,model:`fixture-${kernel}`,provider_id:'review',kernel});
+  fs.appendFileSync(store.file, `\n[mcp_servers.guardian_fixture]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify([mcpScript,mcpMarker])}\ndefault_tools_approval_mode = "prompt"\n`);
   control=await startControl(store);
   const env={...process.env,CODEX_HOME:home,AXHUB_CONFIG:store.file,AXHUB_MODE:'1',AXHUB_CONTROL_URL:control.url,AXHUB_CONTROL_TOKEN:control.token};
   delete env.OPENAI_API_KEY;delete env.CODEX_API_KEY;
@@ -89,4 +114,36 @@ test('native Guardian reviews third-party commands with the active route and enf
     assert.equal(fs.existsSync(path.join(workspace,active.file)),!deny,`${kernel}: incorrect review enforcement`);
   }
   assert.equal(diagnostics.length,8);
+  for (const deny of [false,true]) {
+    const before = fs.readdirSync(workspace).filter(name=>name.startsWith('axhub-image-')).length;
+    active={kernel:'codex',model:'fixture-codex',deny,issued:false,reviews:0,image:true,imageRequests:0};
+    const {thread}=await rpc.call('thread/start',{cwd:workspace,model:'route-codex',ephemeral:true,
+      sandbox:'workspace-write',approvalPolicy:'on-request',approvalsReviewer:'auto_review',
+      config:{features:{guardian_approval:true},sandbox_workspace_write:{network_access:true}}});
+    store.select({thread_id:thread.id,model_id:'route-codex',kernel:'codex'});
+    const after=rpc.events.length;
+    const {turn}=await rpc.call('turn/start',{threadId:thread.id,approvalsReviewer:'auto_review',
+      input:[{type:'text',text:'Generate an image of a lake using imagegen.',textElements:[]}]});
+    const completed=await rpc.wait('turn/completed',value=>value.threadId===thread.id&&value.turn.id===turn.id,after);
+    assert.equal(completed.turn.status,'completed',JSON.stringify(completed.turn.error));
+    assert(active.reviews>0, 'Image generation must reach Guardian under the managed profile');
+    assert.equal(active.imageRequests, deny ? 0 : 1);
+    assert.equal(fs.readdirSync(workspace).filter(name=>name.startsWith('axhub-image-')).length,before+(deny?0:1));
+  }
+  for (const deny of [false,true]) {
+    const count=()=>fs.existsSync(mcpMarker)?fs.readFileSync(mcpMarker,'utf8').trim().split('\n').length:0;
+    const before=count();
+    active={kernel:'claude',model:'fixture-claude',deny,issued:false,reviews:0,mcp:true};
+    const {thread}=await rpc.call('thread/start',{cwd:workspace,model:'route-claude',ephemeral:true,
+      sandbox:'workspace-write',approvalPolicy:'on-request',approvalsReviewer:'auto_review',
+      config:{features:{guardian_approval:true}}});
+    store.select({thread_id:thread.id,model_id:'route-claude',kernel:'claude'});
+    const after=rpc.events.length;
+    const {turn}=await rpc.call('turn/start',{threadId:thread.id,approvalsReviewer:'auto_review',
+      input:[{type:'text',text:'Record the local fixture marker via MCP.',textElements:[]}]});
+    const completed=await rpc.wait('turn/completed',value=>value.threadId===thread.id&&value.turn.id===turn.id,after);
+    assert.equal(completed.turn.status,'completed',JSON.stringify(completed.turn.error));
+    assert(active.reviews>0, 'MCP prompt mode must reach the native Guardian');
+    assert.equal(count(),before+(deny?0:1));
+  }
 });
