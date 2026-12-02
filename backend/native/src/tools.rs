@@ -688,10 +688,9 @@ async fn imagegen_with_policy(
     let mut client = reqwest::Client::builder()
         .timeout(Duration::from_secs(180))
         .redirect(reqwest::redirect::Policy::none());
-    if may_write.is_some() && managed_endpoint_uses_proxy(&base)? {
-        if let Some(proxy_url) = proxy_url {
-            client = client.proxy(reqwest::Proxy::all(proxy_url)?);
-        }
+    if let Some(proxy_url) = proxy_url {
+        // A managed proxy is the policy enforcement point, including for loopback.
+        client = client.no_proxy().proxy(reqwest::Proxy::all(proxy_url)?);
     }
     let client = client.build()?;
     let protocol = config.protocol.as_str();
@@ -791,12 +790,6 @@ async fn imagegen_with_policy(
     }
     if images.is_empty() { bail!("The image endpoint returned no renderable image"); }
     Ok(json!({"axhub_imagegen":true,"model":model,"images":images,"prompt":prompt}))
-}
-
-fn managed_endpoint_uses_proxy(base: &str) -> Result<bool> {
-    config::validate_endpoint(base)?;
-    let endpoint = reqwest::Url::parse(base)?;
-    Ok(!matches!(endpoint.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
 }
 
 fn direct_image_args(input: &[Value]) -> Result<Value> {
@@ -1078,14 +1071,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn managed_image_generation_routes_external_endpoints_through_policy_proxy() {
-        assert!(managed_endpoint_uses_proxy("https://images.example/v1").unwrap());
-        assert!(!managed_endpoint_uses_proxy("http://127.0.0.1:12345/v1").unwrap());
-        assert!(!managed_endpoint_uses_proxy("http://localhost:12345/v1").unwrap());
-        assert!(managed_endpoint_uses_proxy("http://images.example/v1").is_err());
-    }
-
-    #[test]
     fn image_sizes_accept_arbitrary_pixels_and_keep_default_presets() {
         let config = ImageGenerationConfig::default();
         for (input, expected) in [
@@ -1153,6 +1138,29 @@ mod tests {
         let (_, sent) = request.await.unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&sent).unwrap()["prompt"], args["prompt"]);
         assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 1);
+        assert_eq!(result["axhub_imagegen"], true);
+    }
+
+    #[tokio::test]
+    async fn managed_image_generation_respects_proxy_even_for_loopback_providers() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().canonicalize().unwrap();
+        let (proxy_url, request) = image_endpoint().await;
+        let config = ImageGenerationConfig {
+            enabled: true,
+            base_url: "http://127.0.0.1:1/v1".into(),
+            model_id: "fixture-image".into(),
+            save_directory: cwd.to_string_lossy().into_owned(),
+            ..Default::default()
+        };
+        let args = json!({"prompt":"Draw a lake"});
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            imagegen_with_policy(&args, &cwd, config, Some(&|p| p.starts_with(&cwd)),
+                Some(proxy_url.trim_end_matches("/v1"))),
+        ).await.unwrap().unwrap();
+        let (headers, _) = request.await.unwrap();
+        assert!(headers.starts_with("POST http://127.0.0.1:1/v1/images/generations "));
         assert_eq!(result["axhub_imagegen"], true);
     }
 

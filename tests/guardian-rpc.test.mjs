@@ -58,10 +58,11 @@ test('native Guardian reviews commands, managed image generation and MCP with th
       send({type:'response.output_item.done',item:{type:'message',id:`msg_${requests.length}`,role:'assistant',content:[{type:'output_text',text}]}});
     }else if(!active.issued){
       active.issued=true;
-      const tools=(body.tools??[]).flatMap(function flatten(tool,namespace=null){
+      function flatten(tool, namespace = null) {
         if(tool.type==='namespace')return (tool.tools??[]).flatMap(child=>flatten(child,tool.name));
         return [{...tool,...(namespace?{namespace}:{})}];
-      });
+      }
+      const tools=(body.tools??[]).flatMap(tool=>flatten(tool));
       const name=active.image?'imagegen':active.kernel==='agy'?'run_command':active.kernel==='claude'?'Bash':active.kernel==='dsh'?'shell':'exec_command';
       const tool=active.mcp?tools.find(tool=>tool.name==='record_probe'||tool.name?.endsWith('__record_probe')):tools.find(tool=>tool.name===name);
       assert(tool,`Missing ${active.mcp?'MCP fixture':name}; available tool names: ${tools.map(tool=>`${tool.namespace?`${tool.namespace}__`:''}${tool.name}`).join(', ')}`);
@@ -85,7 +86,8 @@ test('native Guardian reviews commands, managed image generation and MCP with th
   store.saveProvider({id:'review',name:'Third party review',protocol:'responses',base_url:`http://127.0.0.1:${server.address().port}/v1`});
   store.saveImageGeneration({enabled:true,model_id:'fixture-image',base_url:`http://127.0.0.1:${server.address().port}/v1`,save_directory:workspace});
   for(const kernel of ['codex','claude','dsh','agy'])store.saveModel({id:`route-${kernel}`,name:kernel,model:`fixture-${kernel}`,provider_id:'review',kernel});
-  fs.appendFileSync(store.file, `\n[mcp_servers.guardian_fixture]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify([mcpScript,mcpMarker])}\ndefault_tools_approval_mode = "prompt"\n`);
+  // Exercise Guardian's review of a directly exposed MCP tool, not tool discovery.
+  fs.appendFileSync(store.file, `\n[mcp_servers.guardian_fixture]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify([mcpScript,mcpMarker])}\ndefault_tools_approval_mode = "prompt"\nomit_tools_from = ["deferred"]\n`);
   control=await startControl(store);
   const env={...process.env,CODEX_HOME:home,AXHUB_CONFIG:store.file,AXHUB_MODE:'1',AXHUB_CONTROL_URL:control.url,AXHUB_CONTROL_TOKEN:control.token};
   delete env.OPENAI_API_KEY;delete env.CODEX_API_KEY;
@@ -111,7 +113,7 @@ test('native Guardian reviews commands, managed image generation and MCP with th
     const completed=await rpc.wait('turn/completed',value=>value.threadId===thread.id&&value.turn.id===turn.id,after);
     assert.equal(completed.turn.status,'completed',JSON.stringify(completed.turn.error));
     diagnostics.push({kernel,deny,reviews:active.reviews});
-    assert(active.reviews>0,`${kernel}: no Guardian inference; ${JSON.stringify(rpc.events.slice(after))}`);
+    assert(active.reviews>0,`${kernel}: no Guardian inference; saw ${rpc.events.slice(after).filter(event=>event.method==='error').length} RPC error event(s)`);
     if (!deny) {
       const deadline=Date.now()+10000;
       while(!fs.existsSync(path.join(workspace,active.file))&&Date.now()<deadline)
@@ -125,15 +127,20 @@ test('native Guardian reviews commands, managed image generation and MCP with th
     active={kernel:'codex',model:'fixture-codex',deny,issued:false,reviews:0,image:true,imageRequests:0};
     const {thread}=await rpc.call('thread/start',{cwd:workspace,model:'route-codex',ephemeral:true,
       sandbox:'workspace-write',approvalPolicy:'on-request',approvalsReviewer:'auto_review',
-      config:{features:{guardian_approval:true},sandbox_workspace_write:{network_access:true}}});
+      config:{features:{guardian_approval:true}}});
     store.select({thread_id:thread.id,model_id:'route-codex',kernel:'codex'});
     const after=rpc.events.length;
     const {turn}=await rpc.call('turn/start',{threadId:thread.id,approvalsReviewer:'auto_review',
+      sandboxPolicy:{type:'workspaceWrite',networkAccess:true},
       input:[{type:'text',text:'Generate an image of a lake using imagegen.',textElements:[]}]});
     const completed=await rpc.wait('turn/completed',value=>value.threadId===thread.id&&value.turn.id===turn.id,after);
     assert.equal(completed.turn.status,'completed',JSON.stringify(completed.turn.error));
-    assert(active.reviews>0, 'Image generation must reach Guardian under the managed profile');
-    assert.equal(active.imageRequests, deny ? 0 : 1);
+    const results = requests.flatMap(request => request.input ?? [])
+      .filter(item => item.type === 'function_call_output')
+      .map(item => JSON.stringify(item.output)).filter(Boolean);
+    const policyReason = results.flatMap(result => result.match(/Managed image generation (?:requires an active profile that permits direct network access|cannot apply the configured network policy)|Image output directory is outside the active write permissions|Select an existing writable output directory|Fixture rejects this operation|Fixture permits this operation|review denied|error sending request/gi) ?? []).at(-1);
+    assert(active.reviews>0, `Image generation must reach Guardian under the managed profile${policyReason ? `: ${policyReason}` : ''}`);
+    assert.equal(active.imageRequests, deny ? 0 : 1, policyReason ?? 'Unexpected image endpoint request count');
     assert.equal(fs.readdirSync(workspace).filter(name=>name.startsWith('axhub-image-')).length,before+(deny?0:1));
   }
   for (const deny of [false,true]) {
@@ -145,7 +152,7 @@ test('native Guardian reviews commands, managed image generation and MCP with th
       config:{features:{guardian_approval:true}}});
     const mcpStatus=await rpc.call('mcpServerStatus/list',{threadId:thread.id,serverName:'guardian_fixture',detail:'full'});
     const listedTools=Object.values(mcpStatus.data?.[0]?.tools??{}).map(tool=>tool.name);
-    assert(listedTools.includes('record_probe'),`MCP fixture did not initialize; status: ${JSON.stringify(mcpStatus)}`);
+    assert(listedTools.includes('record_probe'),'MCP fixture did not expose record_probe in the runtime catalog');
     store.select({thread_id:thread.id,model_id:'route-claude',kernel:'claude'});
     const after=rpc.events.length;
     const {turn}=await rpc.call('turn/start',{threadId:thread.id,approvalsReviewer:'auto_review',

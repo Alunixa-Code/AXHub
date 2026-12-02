@@ -63,7 +63,9 @@ impl ToolExecutor<ToolInvocation> for AxhubTool {
                 }
                 let proxy_url = invocation.turn.network.as_ref()
                     .map(|network| format!("http://{}", network.http_addr()));
-                if invocation.turn.config.permissions.network.is_some() && proxy_url.is_none() {
+                if invocation.turn.config.permissions.network.as_ref().is_some_and(|network| network.enabled())
+                    && proxy_url.is_none()
+                {
                     return Err(FunctionCallError::RespondToModel(
                         "Managed image generation cannot apply the configured network policy".into()));
                 }
@@ -71,7 +73,9 @@ impl ToolExecutor<ToolInvocation> for AxhubTool {
                 #[allow(deprecated)]
                 let cwd=invocation.turn.cwd.as_path();
                 let filesystem = profile.file_system_sandbox_policy();
-                let may_write = |path: &std::path::Path| filesystem.can_write_local_path_with_cwd(path, cwd);
+                let may_write = |path: &std::path::Path| {
+                    filesystem.can_write_local_path_with_cwd(dunce::simplified(path), cwd)
+                };
                 let result=tokio::select! {
                     _=invocation.cancellation_token.cancelled()=>return Err(FunctionCallError::RespondToModel("Tool execution cancelled".into())),
                     result=axhub_native::tools::managed_imagegen_with_proxy(&args,cwd,&may_write,proxy_url.as_deref())=>result,
