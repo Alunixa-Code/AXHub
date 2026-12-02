@@ -605,7 +605,7 @@ fn gemini_image_config(size: Option<&str>, ratio: Option<&str>) -> Value {
 }
 
 async fn imagegen_execute(args: &Value, cwd: &Path, config: ImageGenerationConfig) -> Result<Value> {
-    imagegen_with_policy(args, cwd, config, None).await
+    imagegen_with_policy(args, cwd, config, None, None).await
 }
 
 pub async fn managed_imagegen(
@@ -613,7 +613,23 @@ pub async fn managed_imagegen(
     cwd: &Path,
     may_write: &(dyn Fn(&Path) -> bool + Sync),
 ) -> Result<Value> {
-    imagegen_with_policy(args, cwd, config::image_generation().await?, Some(may_write)).await
+    managed_imagegen_with_proxy(args, cwd, may_write, None).await
+}
+
+pub async fn managed_imagegen_with_proxy(
+    args: &Value,
+    cwd: &Path,
+    may_write: &(dyn Fn(&Path) -> bool + Sync),
+    proxy_url: Option<&str>,
+) -> Result<Value> {
+    imagegen_with_policy(
+        args,
+        cwd,
+        config::image_generation().await?,
+        Some(may_write),
+        proxy_url,
+    )
+    .await
 }
 
 async fn imagegen_with_policy(
@@ -621,6 +637,7 @@ async fn imagegen_with_policy(
     cwd: &Path,
     config: ImageGenerationConfig,
     may_write: Option<&(dyn Fn(&Path) -> bool + Sync)>,
+    proxy_url: Option<&str>,
 ) -> Result<Value> {
     if !config.enabled {
         bail!("Image generation is disabled in AXHub settings");
@@ -668,10 +685,15 @@ async fn imagegen_with_policy(
     if !references.is_empty() && !config.supports_reference_images {
         bail!("The configured image model does not accept reference images");
     }
-    let client = reqwest::Client::builder()
+    let mut client = reqwest::Client::builder()
         .timeout(Duration::from_secs(180))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()?;
+        .redirect(reqwest::redirect::Policy::none());
+    if may_write.is_some() && managed_endpoint_uses_proxy(&base)? {
+        if let Some(proxy_url) = proxy_url {
+            client = client.proxy(reqwest::Proxy::all(proxy_url)?);
+        }
+    }
+    let client = client.build()?;
     let protocol = config.protocol.as_str();
     let response = if protocol == "gemini_images" {
         let mut parts = vec![json!({"text":prompt})];
@@ -769,6 +791,12 @@ async fn imagegen_with_policy(
     }
     if images.is_empty() { bail!("The image endpoint returned no renderable image"); }
     Ok(json!({"axhub_imagegen":true,"model":model,"images":images,"prompt":prompt}))
+}
+
+fn managed_endpoint_uses_proxy(base: &str) -> Result<bool> {
+    config::validate_endpoint(base)?;
+    let endpoint = reqwest::Url::parse(base)?;
+    Ok(!matches!(endpoint.host_str(), Some("127.0.0.1" | "localhost" | "[::1]")))
 }
 
 fn direct_image_args(input: &[Value]) -> Result<Value> {
@@ -1048,6 +1076,15 @@ pub async fn execute(name: &str, args: &Value, cwd: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_image_generation_routes_external_endpoints_through_policy_proxy() {
+        assert!(managed_endpoint_uses_proxy("https://images.example/v1").unwrap());
+        assert!(!managed_endpoint_uses_proxy("http://127.0.0.1:12345/v1").unwrap());
+        assert!(!managed_endpoint_uses_proxy("http://localhost:12345/v1").unwrap());
+        assert!(managed_endpoint_uses_proxy("http://images.example/v1").is_err());
+    }
+
     #[test]
     fn image_sizes_accept_arbitrary_pixels_and_keep_default_presets() {
         let config = ImageGenerationConfig::default();
@@ -1110,9 +1147,9 @@ mod tests {
             save_directory: cwd.to_string_lossy().into_owned(), ..Default::default()
         };
         let args = json!({"prompt":"Draw a lake"});
-        let denied = imagegen_with_policy(&args, &cwd, config.clone(), Some(&|_| false)).await;
+        let denied = imagegen_with_policy(&args, &cwd, config.clone(), Some(&|_| false), None).await;
         assert!(denied.unwrap_err().to_string().contains("outside the active write permissions"));
-        let result = imagegen_with_policy(&args, &cwd, config, Some(&|p| p.starts_with(&cwd))).await.unwrap();
+        let result = imagegen_with_policy(&args, &cwd, config, Some(&|p| p.starts_with(&cwd)), None).await.unwrap();
         let (_, sent) = request.await.unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&sent).unwrap()["prompt"], args["prompt"]);
         assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 1);

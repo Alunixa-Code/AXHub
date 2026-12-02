@@ -57,12 +57,15 @@ impl ToolExecutor<ToolInvocation> for AxhubTool {
             if self.name == "imagegen" && guardian
                 && matches!(&profile, codex_protocol::models::PermissionProfile::Managed { .. })
             {
-                if !profile.network_sandbox_policy().is_enabled()
-                    || invocation.turn.network.is_some()
-                    || invocation.turn.config.permissions.network.is_some()
-                {
+                if !profile.network_sandbox_policy().is_enabled() {
                     return Err(FunctionCallError::RespondToModel(
                         "Managed image generation requires an active profile that permits direct network access".into()));
+                }
+                let proxy_url = invocation.turn.network.as_ref()
+                    .map(|network| format!("http://{}", network.http_addr()));
+                if invocation.turn.config.permissions.network.is_some() && proxy_url.is_none() {
+                    return Err(FunctionCallError::RespondToModel(
+                        "Managed image generation cannot apply the configured network policy".into()));
                 }
                 crate::tools::review_native_tool_call(&invocation).await?;
                 #[allow(deprecated)]
@@ -71,7 +74,7 @@ impl ToolExecutor<ToolInvocation> for AxhubTool {
                 let may_write = |path: &std::path::Path| filesystem.can_write_local_path_with_cwd(path, cwd);
                 let result=tokio::select! {
                     _=invocation.cancellation_token.cancelled()=>return Err(FunctionCallError::RespondToModel("Tool execution cancelled".into())),
-                    result=axhub_native::tools::managed_imagegen(&args,cwd,&may_write)=>result,
+                    result=axhub_native::tools::managed_imagegen_with_proxy(&args,cwd,&may_write,proxy_url.as_deref())=>result,
                 };
                 return match result {
                     Ok(value)=>Ok(Box::new(JsonToolOutput::new(value)) as Box<dyn codex_tools::ToolOutput>),

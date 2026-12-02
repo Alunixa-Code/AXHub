@@ -58,10 +58,13 @@ test('native Guardian reviews commands, managed image generation and MCP with th
       send({type:'response.output_item.done',item:{type:'message',id:`msg_${requests.length}`,role:'assistant',content:[{type:'output_text',text}]}});
     }else if(!active.issued){
       active.issued=true;
-      const tools=(body.tools??[]).flatMap(tool=>tool.type==='namespace'?tool.tools.map(child=>({...child,namespace:tool.name})):[tool]);
+      const tools=(body.tools??[]).flatMap(function flatten(tool,namespace=null){
+        if(tool.type==='namespace')return (tool.tools??[]).flatMap(child=>flatten(child,tool.name));
+        return [{...tool,...(namespace?{namespace}:{})}];
+      });
       const name=active.image?'imagegen':active.kernel==='agy'?'run_command':active.kernel==='claude'?'Bash':active.kernel==='dsh'?'shell':'exec_command';
       const tool=active.mcp?tools.find(tool=>tool.name==='record_probe'||tool.name?.endsWith('__record_probe')):tools.find(tool=>tool.name===name);
-      assert(tool,`Missing ${active.mcp?'MCP fixture':name}`);
+      assert(tool,`Missing ${active.mcp?'MCP fixture':name}; available tool names: ${tools.map(tool=>`${tool.namespace?`${tool.namespace}__`:''}${tool.name}`).join(', ')}`);
       const targetPath = active.file ? path.join(workspace, active.file) : null;
       const command = targetPath && process.platform === 'win32'
         ? `[System.IO.File]::WriteAllText('${targetPath.replaceAll("'","''")}','ok')`
@@ -140,6 +143,9 @@ test('native Guardian reviews commands, managed image generation and MCP with th
     const {thread}=await rpc.call('thread/start',{cwd:workspace,model:'route-claude',ephemeral:true,
       sandbox:'workspace-write',approvalPolicy:'on-request',approvalsReviewer:'auto_review',
       config:{features:{guardian_approval:true}}});
+    const mcpStatus=await rpc.call('mcpServerStatus/list',{threadId:thread.id,serverName:'guardian_fixture',detail:'full'});
+    const listedTools=Object.values(mcpStatus.data?.[0]?.tools??{}).map(tool=>tool.name);
+    assert(listedTools.includes('record_probe'),`MCP fixture did not initialize; status: ${JSON.stringify(mcpStatus)}`);
     store.select({thread_id:thread.id,model_id:'route-claude',kernel:'claude'});
     const after=rpc.events.length;
     const {turn}=await rpc.call('turn/start',{threadId:thread.id,approvalsReviewer:'auto_review',
