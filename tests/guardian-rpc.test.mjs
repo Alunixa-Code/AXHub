@@ -13,7 +13,9 @@ const { startControl } = require('../desktop/control.cjs');
 const binary = process.env.AXHUB_TEST_BACKEND || path.resolve('.build/bin/codex.exe');
 
 test('native Guardian reviews commands, managed image generation and MCP with the active route', { skip: !fs.existsSync(binary), timeout: 240000 }, async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(),'axhub-guardian-'));
+  // Use the same physical path for the sandbox grant and for imagegen's
+  // canonical output check, even when TEMP is a Windows short-path alias.
+  const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(),'axhub-guardian-')));
   const home = path.join(directory,'home'), workspace = path.join(directory,'work'); fs.mkdirSync(workspace,{recursive:true});
   const mcpScript=path.join(directory,'mcp.cjs'), mcpMarker=path.join(workspace,'mcp-called.txt');
   fs.writeFileSync(mcpScript, `
