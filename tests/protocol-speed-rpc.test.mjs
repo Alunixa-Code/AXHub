@@ -20,7 +20,7 @@ test('actual app-server routes all four protocols and preserves the three speed 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-protocol-speed-'));
   const home = path.join(directory, 'home'), workspace = path.join(directory, 'workspace');
   fs.mkdirSync(workspace, { recursive: true });
-  let rpc, control, server, ordinal = 0;
+  let rpc, control, server, ordinal = 0, listFixture = false;
   const captured = [];
   t.after(async () => {
     if (rpc) {
@@ -65,7 +65,11 @@ test('actual app-server routes all four protocols and preserves the three speed 
       send({ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 5 } });
       send({ type: 'message_stop' });
     } else {
-      send({ responseId: id, candidates: [{ index: 0, content: { role: 'model', parts: [{ text: 'Hi from the fixture.' }] }, finishReason: 'STOP' }],
+      const returned = body.contents.flatMap(message => message.parts).some(part => part.functionResponse);
+      const parts = listFixture && !returned
+        ? [{ functionCall: { name: 'list_directory', args: { path: '.' } }, thoughtSignature: 'fixture-signature' }]
+        : [{ text: 'Hi from the fixture.' }];
+      send({ responseId: id, candidates: [{ index: 0, content: { role: 'model', parts }, finishReason: 'STOP' }],
         usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 } });
     }
     response.end();
@@ -97,15 +101,35 @@ test('actual app-server routes all four protocols and preserves the three speed 
     assert.deepEqual(entry.serviceTiers.map(tier => tier.id), ['priority', 'ultrafast']);
     const { thread } = await rpc.call('thread/start', { cwd: workspace, model: modelId, ephemeral: true,
       sandbox: 'danger-full-access', approvalPolicy: 'never', config: { features: { fast_mode: false, ultrafast_mode: false } } });
-    for (const tier of [null, 'priority', 'ultrafast', null]) {
+    for (const [tier, effort] of [[null, 'low'], ['priority', 'xhigh'], ['ultrafast', 'max'], [null, 'medium']]) {
       const after = rpc.events.length, count = captured.length;
-      const { turn } = await rpc.call('turn/start', { threadId: thread.id, effort: 'high', serviceTier: tier,
+      const { turn } = await rpc.call('turn/start', { threadId: thread.id, effort, serviceTier: tier,
         input: [{ type: 'text', text: 'hi', textElements: [] }] });
       const completed = await rpc.wait('turn/completed', value => value.threadId === thread.id && value.turn.id === turn.id, after);
       assert.equal(completed.turn.status, 'completed', JSON.stringify(completed.turn.error));
       assert.equal(captured.length, count + 1);
       const sent = captured.at(-1);
       assert.equal(sent.url, endpoint);
+      const expected = {
+        responses: { low:'low', xhigh:'xhigh', max:'xhigh', medium:'medium' },
+        chat_completions: { low:'low', xhigh:'high', max:'max', medium:'high' },
+        anthropic_messages: { low:'low', xhigh:'high', max:'high', medium:'medium' },
+        gemini_native: { low:'low', xhigh:'high', max:'high', medium:'high' },
+      };
+      const outbound = sent.body.reasoning?.effort ?? sent.body.reasoning_effort ??
+        sent.body.output_config?.effort ?? sent.body.generationConfig?.thinkingConfig?.thinkingLevel;
+      assert.equal(outbound, expected[protocol][effort], `${protocol}/${kernel}: ${effort}`);
+      const exposed = (sent.body.tools ?? []).flatMap(tool =>
+        (tool.functionDeclarations ?? tool.tools ?? [tool.function ?? tool]).map(declaration => declaration.name));
+      const expectedTools = {
+        codex: ['exec_command', 'imagegen'],
+        claude: ['Read', 'Write', 'Grep', 'Bash', 'imagegen'],
+        dsh: ['read_file', 'write_file', 'shell', 'imagegen'],
+        agy: ['view_file', 'write_to_file', 'replace_file_content', 'list_directory', 'grep_search', 'run_command', 'imagegen'],
+      };
+      for (const name of expectedTools[kernel]) {
+        assert(exposed.some(wire => wire === name || wire?.endsWith(`__${name}`)), `${protocol}/${kernel}: ${name} missing`);
+      }
       if (protocol !== 'gemini_native') assert.equal(sent.body.model, model);
       if (tier === null) {
         for (const field of ['service_tier', 'speed', 'serviceTier']) assert(!Object.hasOwn(sent.body, field), `${protocol}: disabled ${field}`);
@@ -119,6 +143,22 @@ test('actual app-server routes all four protocols and preserves the three speed 
       results.push({ protocol, kernel, tier: tier ?? 'off', endpoint, completed: true });
     }
   }
+  fs.writeFileSync(path.join(workspace, 'agy-list-probe.txt'), 'fixture');
+  const { thread: agy } = await rpc.call('thread/start', {
+    cwd: workspace, model: 'gemini_native-agy', ephemeral: true,
+    sandbox: 'danger-full-access', approvalPolicy: 'never',
+  });
+  const after = rpc.events.length, count = captured.length;
+  listFixture = true;
+  const { turn: agyTurn } = await rpc.call('turn/start', { threadId: agy.id,
+    input: [{ type: 'text', text: 'List the workspace files', textElements: [] }] });
+  const agyCompleted = await rpc.wait('turn/completed', value => value.threadId === agy.id && value.turn.id === agyTurn.id, after);
+  assert.equal(agyCompleted.turn.status, 'completed');
+  assert.equal(captured[count].body.toolConfig.functionCallingConfig.mode, 'AUTO');
+  const responses = captured.slice(count).flatMap(request => request.body.contents ?? [])
+    .flatMap(message => message.parts).filter(part => part.functionResponse);
+  assert(responses.some(part => part.functionResponse.name === 'list_directory'
+    && JSON.stringify(part.functionResponse.response).includes('agy-list-probe.txt')));
   const evidence = path.join(root, '.artifacts/protocol-speed');
   fs.mkdirSync(evidence, { recursive: true });
   fs.writeFileSync(path.join(evidence, 'rpc.json'), JSON.stringify({ binary, results,

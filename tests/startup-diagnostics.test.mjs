@@ -5,7 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { createRuntimeLog } from '../desktop/runtime-log.cjs';
+import { createRuntimeLog, diagnostic } from '../desktop/runtime-log.cjs';
+
+test('reasoning diagnostics accept only known protocol fields and values', () => {
+  const record = 'AXHUB_EFFORT ui=ultra resolved=ultra protocol=anthropic outbound=thinking.type=adaptive,output_config.effort=max';
+  assert.equal(diagnostic(record), record);
+  assert.equal(diagnostic(record + ',prompt=private-fixture'), 'unclassified stderr');
+  assert.equal(diagnostic(record.replace('ui=ultra', 'ui=private-fixture')), 'unclassified stderr');
+});
 import { HubStore } from '../desktop/store.cjs';
 import { accessViolation, astrillCatalogEntry, detectAstrill, astrillHint } from '../desktop/winsock-diagnostics.cjs';
 

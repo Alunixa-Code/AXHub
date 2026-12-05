@@ -1,3 +1,12 @@
+# AXHub 0.1.23
+
+- Preserve the selected reasoning level until provider-specific translation and record only the selected level, resolved level, protocol and outbound reasoning fields in the rotating diagnostics.
+- Preserve supported upper effort levels for DeepSeek V4 and Claude Opus 4.6, and retain Gemini Flash's distinct minimal level. Fall back to supported wire values where there is no exact equivalent.
+- Sanitize incomplete historical function calls and tool results after context recovery for Chat Completions, Anthropic and Gemini, without changing stored conversations.
+- Explicitly enable Gemini function calling when local tools are attached. Cover all four execution kernels and verify an AGY local file listing through a Gemini function call and result.
+
+---
+
 # AXHub 0.1.22
 
 - Make the opt-in analyze-confirm-develop workflow disabled by default, persist its setting in AXHub preferences, and keep it suspended while a chat has a Goal. Store it as a bundled workflow prompt so workspace Skill scanners do not load it automatically.
