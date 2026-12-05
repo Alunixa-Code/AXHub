@@ -62,7 +62,7 @@ fn claude_highest_levels_use_adaptive_thinking_without_budget_or_ultra() {
     for effort in ["xhigh", "extra high", "max", "ultra"] {
         let body = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, "claude-opus-4-6", effort);
         assert_eq!(body["thinking"], json!({"type":"adaptive"}));
-        assert_eq!(body["output_config"], json!({"effort":"high"}));
+        assert_eq!(body["output_config"], json!({"effort":if matches!(effort, "max" | "ultra") {"max"} else {"high"}}));
         assert!(!body.to_string().contains("ultra"));
     }
     let low = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, "claude-sonnet-4-6", "low");
@@ -71,6 +71,24 @@ fn claude_highest_levels_use_adaptive_thinking_without_budget_or_ultra() {
     assert_eq!(disabled["thinking"]["type"], "disabled");
     let legacy = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, "claude-sonnet-4", "low");
     assert_eq!(legacy["thinking"]["budget_tokens"], 2048);
+}
+
+#[test]
+fn all_picker_stops_resolve_per_protocol() {
+    for (selected, gpt, deepseek, claude, gemini) in [
+        ("minimal", "low", "low", "low", "minimal"),
+        ("low", "low", "low", "low", "low"),
+        ("medium", "medium", "high", "medium", "medium"),
+        ("high", "high", "high", "high", "high"),
+        ("xhigh", "xhigh", "high", "high", "high"),
+        ("max", "xhigh", "max", "max", "high"),
+        ("ultra", "xhigh", "max", "max", "high"),
+    ] {
+        assert_eq!(payload(NativeProtocol::Responses, Kernel::Codex, "gpt-5.4", selected)["reasoning"]["effort"], gpt);
+        assert_eq!(payload(NativeProtocol::ChatCompletions, Kernel::Dsh, "deepseek-v4-pro", selected)["reasoning_effort"], deepseek);
+        assert_eq!(payload(NativeProtocol::AnthropicMessages, Kernel::Claude, "claude-opus-4-6", selected)["output_config"]["effort"], claude);
+        assert_eq!(payload(NativeProtocol::GeminiNative, Kernel::Agy, "gemini-3-flash-preview", selected)["generationConfig"]["thinkingConfig"]["thinkingLevel"], gemini);
+    }
 }
 
 #[test]

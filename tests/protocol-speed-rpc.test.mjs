@@ -97,15 +97,24 @@ test('actual app-server routes all four protocols and preserves the three speed 
     assert.deepEqual(entry.serviceTiers.map(tier => tier.id), ['priority', 'ultrafast']);
     const { thread } = await rpc.call('thread/start', { cwd: workspace, model: modelId, ephemeral: true,
       sandbox: 'danger-full-access', approvalPolicy: 'never', config: { features: { fast_mode: false, ultrafast_mode: false } } });
-    for (const tier of [null, 'priority', 'ultrafast', null]) {
+    for (const [tier, effort] of [[null, 'low'], ['priority', 'xhigh'], ['ultrafast', 'max'], [null, 'medium']]) {
       const after = rpc.events.length, count = captured.length;
-      const { turn } = await rpc.call('turn/start', { threadId: thread.id, effort: 'high', serviceTier: tier,
+      const { turn } = await rpc.call('turn/start', { threadId: thread.id, effort, serviceTier: tier,
         input: [{ type: 'text', text: 'hi', textElements: [] }] });
       const completed = await rpc.wait('turn/completed', value => value.threadId === thread.id && value.turn.id === turn.id, after);
       assert.equal(completed.turn.status, 'completed', JSON.stringify(completed.turn.error));
       assert.equal(captured.length, count + 1);
       const sent = captured.at(-1);
       assert.equal(sent.url, endpoint);
+      const expected = {
+        responses: { low:'low', xhigh:'xhigh', max:'xhigh', medium:'medium' },
+        chat_completions: { low:'low', xhigh:'high', max:'max', medium:'high' },
+        anthropic_messages: { low:'low', xhigh:'high', max:'high', medium:'medium' },
+        gemini_native: { low:'low', xhigh:'high', max:'high', medium:'high' },
+      };
+      const outbound = sent.body.reasoning?.effort ?? sent.body.reasoning_effort ??
+        sent.body.output_config?.effort ?? sent.body.generationConfig?.thinkingConfig?.thinkingLevel;
+      assert.equal(outbound, expected[protocol][effort], `${protocol}/${kernel}: ${effort}`);
       if (protocol !== 'gemini_native') assert.equal(sent.body.model, model);
       if (tier === null) {
         for (const field of ['service_tier', 'speed', 'serviceTier']) assert(!Object.hasOwn(sent.body, field), `${protocol}: disabled ${field}`);

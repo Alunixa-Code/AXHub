@@ -134,6 +134,78 @@ fn output_content(item: &Value) -> Value {
     }
 }
 
+fn tool_output_text(item: &Value) -> String {
+    let value = output_content(item);
+    let text = text_content(&value);
+    if text.is_empty() && !value.is_string() { value.to_string() } else { text }
+}
+
+// Only replay complete, contiguous tool exchanges. An interrupted exchange
+// must not pretend that a tool ran; retain its visible information as text.
+fn repair_tool_history(input: &mut [Value]) {
+    fn call(item: &Value) -> bool {
+        matches!(item["type"].as_str(), Some("function_call" | "custom_tool_call"))
+    }
+    fn output(item: &Value) -> bool {
+        matches!(item["type"].as_str(), Some("function_call_output" | "custom_tool_call_output"))
+    }
+    fn id(item: &Value) -> Option<&str> {
+        item["call_id"].as_str().filter(|id| !id.trim().is_empty())
+    }
+    for item in input.iter_mut() {
+        if item["type"] == "message" && item["role"] == "tool" {
+            let text = text_content(&item["content"]);
+            *item = json!({"type":"message","role":"assistant","content":[
+                {"type":"output_text","text":format!("Historical tool output (unpaired):\n{text}")}
+            ]});
+        }
+    }
+    let mut seen = std::collections::HashSet::<String>::new();
+    let mut start = 0;
+    while start < input.len() {
+        if !call(&input[start]) && !output(&input[start]) {
+            start += 1;
+            continue;
+        }
+        let middle = start + input[start..].iter().take_while(|item| call(item)).count();
+        let output_end = middle + input[middle..].iter().take_while(|item| output(item)).count();
+        // A trailing orphan must not invalidate an already completed batch.
+        let end = if middle > start {
+            output_end.min(middle + (middle - start))
+        } else {
+            output_end
+        };
+        let calls = &input[start..middle];
+        let outputs = &input[middle..end];
+        let mut pending = BTreeMap::new();
+        let complete = !calls.is_empty() && calls.len() == outputs.len()
+            && calls.iter().all(|item| {
+                id(item).is_some_and(|id| {
+                    item["name"].as_str().is_some_and(|name| !name.trim().is_empty())
+                        && !seen.contains(id)
+                        && pending.insert(id, item["type"] == "custom_tool_call").is_none()
+                })
+            })
+            && outputs.iter().all(|item| {
+                id(item).and_then(|id| pending.remove(id))
+                    == Some(item["type"] == "custom_tool_call_output")
+            });
+        if complete {
+            seen.extend(calls.iter().filter_map(id).map(str::to_owned));
+        } else {
+            for item in &mut input[start..end] {
+                let text = if call(item) {
+                    format!("Historical tool request (unpaired): {}", item["name"].as_str().unwrap_or("unknown"))
+                } else {
+                    format!("Historical tool output (unpaired):\n{}", tool_output_text(item))
+                };
+                *item = json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]});
+            }
+        }
+        start = end;
+    }
+}
+
 fn meta(item: &Value, protocol: &str) -> Option<Value> {
     let raw = item["encrypted_content"]
         .as_str()?
@@ -235,7 +307,7 @@ fn chat_messages(request: &NativeRequest) -> Result<Vec<Value>> {
                     messages.push(message);
                 }
             }
-            "function_call_output"|"custom_tool_call_output" => messages.push(json!({"role":"tool","tool_call_id":item["call_id"],"content":text_content(&output_content(item))})),
+            "function_call_output"|"custom_tool_call_output" => messages.push(json!({"role":"tool","tool_call_id":item["call_id"],"content":tool_output_text(item)})),
             "compaction" => messages.push(json!({"role":"system","content":item["summary"].as_str().unwrap_or("")})),
             _=>{}
         }
@@ -285,12 +357,7 @@ fn anthropic_messages(request: &NativeRequest) -> Result<Vec<Value>> {
                 append_message(&mut messages, "assistant", parts, "content");
             }
             "function_call_output" | "custom_tool_call_output" => {
-                let output = output_content(item);
-                let content = if output.is_string() {
-                    output
-                } else {
-                    json!(text_content(&output))
-                };
+                let content = tool_output_text(item);
                 append_message(
                     &mut messages,
                     "user",
@@ -432,9 +499,51 @@ fn effort_level(value: &str) -> Option<&'static str> {
         "low" => Some("low"),
         "medium" | "standard" => Some("medium"),
         "high" | "extended" => Some("high"),
-        "xhigh" | "extrahigh" | "max" | "ultra" | "persistent" => Some("xhigh"),
+        "xhigh" | "extrahigh" => Some("xhigh"),
+        "max" => Some("max"),
+        "ultra" | "persistent" => Some("ultra"),
         _ => None,
     }
+}
+
+fn openai_effort(model: &str, effort: &'static str) -> &'static str {
+    let family = model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase();
+    let modern = family.starts_with("gpt-5.") || family.starts_with("gpt-6");
+    match effort {
+        "minimal" if modern => "low",
+        "max" | "ultra" | "xhigh" if modern => "xhigh",
+        "max" | "ultra" | "xhigh" => "high",
+        value => value,
+    }
+}
+
+fn log_effort(request: &NativeRequest, body: &Value) {
+    let selected = request.route.model.reasoning_effort.as_deref();
+    let resolved = selected.and_then(effort_level).unwrap_or("unset");
+    let ui = selected.filter(|value| matches!(*value,
+        "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+    )).unwrap_or(if selected.is_some() { "unknown" } else { "unset" });
+    let (protocol, fields): (&str, &[(&str, &str)]) = match request.route.provider.protocol {
+        NativeProtocol::Responses => ("responses", &[("reasoning.effort", "/reasoning/effort")]),
+        NativeProtocol::ChatCompletions => ("chat", &[("reasoning_effort", "/reasoning_effort"), ("thinking.type", "/thinking/type")]),
+        NativeProtocol::AnthropicMessages => ("anthropic", &[("thinking.type", "/thinking/type"), ("output_config.effort", "/output_config/effort"), ("thinking.budget_tokens", "/thinking/budget_tokens")]),
+        NativeProtocol::GeminiNative => ("gemini", &[("thinkingLevel", "/generationConfig/thinkingConfig/thinkingLevel"), ("thinkingBudget", "/generationConfig/thinkingConfig/thinkingBudget")]),
+    };
+    let outbound: Vec<_> = fields.iter().filter_map(|(field, pointer)| {
+        let value = body.pointer(pointer)?;
+        let value = if let Some(number) = value.as_u64() {
+            number.to_string()
+        } else {
+            let level = value.as_str()?;
+            if effort_level(level) != Some(level) && !matches!(level, "enabled" | "disabled" | "adaptive") {
+                return None;
+            }
+            level.to_owned()
+        };
+        Some(format!("{field}={value}"))
+    }).collect();
+    let outbound = if outbound.is_empty() { "unset".into() } else { outbound.join(",") };
+    eprintln!("AXHUB_EFFORT ui={ui} resolved={resolved} protocol={protocol} outbound={outbound}");
 }
 
 fn thinking_budget(effort: &str, max: u32) -> Option<u32> {
@@ -493,21 +602,34 @@ fn responses_item(item: &Value) -> Value {
 }
 
 pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
+    prepare_with_home(request, &crate::config::home())
+}
+
+fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<PreparedRequest> {
     validate_endpoint(&request.route.provider.base_url)?;
-    let restored;
-    let request = if request
+    let compaction = request
         .input
         .iter()
-        .any(crate::portable_history::is_compaction)
-    {
-        restored = NativeRequest {
-            input: crate::portable_history::for_route(
-                &crate::config::home(),
+        .any(crate::portable_history::is_compaction);
+    let non_responses = request.route.provider.protocol != NativeProtocol::Responses;
+    let mut restored;
+    let has_tool_history = non_responses && request.input.iter().any(|item| {
+        matches!(item["type"].as_str(),
+            Some("function_call" | "custom_tool_call" | "function_call_output" | "custom_tool_call_output")
+        ) || (item["type"] == "message" && item["role"] == "tool")
+    });
+    let request = if compaction || has_tool_history {
+        restored = request.clone();
+        if compaction {
+            restored.input = crate::portable_history::for_route(
+                home,
                 &request.route,
                 &request.input,
-            )?,
-            ..request.clone()
-        };
+            )?;
+        }
+        if non_responses {
+            repair_tool_history(&mut restored.input);
+        }
         &restored
     } else {
         request
@@ -528,15 +650,7 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
         NativeProtocol::Responses => {
             let mut body = json!({"model":model,"instructions":request.instructions,"input":responses_input(&request.input),"tools":request.tools,"stream":true,"store":false,"parallel_tool_calls":true,"max_output_tokens":max,"include":["reasoning.encrypted_content"]});
             if let Some(effort) = effort {
-                let effort = if effort == "xhigh" {
-                    if model.starts_with("gpt-5.") || model.starts_with("gpt-6") {
-                        "xhigh"
-                    } else {
-                        "high"
-                    }
-                } else {
-                    effort
-                };
+                let effort = openai_effort(model, effort);
                 body["reasoning"] = json!({"effort":effort,"summary":"auto"});
             }
             (format!("{base}/responses"), body)
@@ -562,13 +676,22 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
                 body["tools"] = json!(tools);
             }
             if let Some(effort) = effort {
-                // This protocol's common denominator is low / medium / high.
-                let effort = match effort {
+                let effort = if family.starts_with("gpt-5.") || family.starts_with("gpt-6") {
+                    Some(openai_effort(model, effort))
+                } else if family.starts_with("deepseek-v4") {
+                    body["thinking"] = json!({"type": if effort == "none" { "disabled" } else { "enabled" }});
+                    match effort {
+                        "none" => None,
+                        "max" | "ultra" => Some("max"),
+                        "minimal" | "low" => Some("low"),
+                        _ => Some("high"),
+                    }
+                } else { match effort {
                     "none" => None,
                     "minimal" | "low" => Some("low"),
                     "medium" => Some("medium"),
                     _ => Some("high"),
-                };
+                }};
                 if let Some(effort) = effort {
                     body["reasoning_effort"] = json!(effort);
                 }
@@ -592,6 +715,7 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
                 body["output_config"] = json!({"effort": match effort {
                     Some("minimal" | "low") => "low",
                     Some("medium") => "medium",
+                    Some("max" | "ultra") if model.contains("claude-opus-4-6") => "max",
                     _ => "high",
                 }});
             } else if effort == Some("none") {
@@ -626,6 +750,7 @@ pub fn prepare(request: &NativeRequest) -> Result<PreparedRequest> {
             if let Some(effort) = effort {
                 if model.contains("gemini-3") || model.contains("gemini-4") {
                     let level = match effort {
+                        "none" | "minimal" if model.contains("flash") => "minimal",
                         "none" | "minimal" | "low" => "low",
                         "medium" if model.contains("flash") => "medium",
                         _ => "high",
@@ -1340,6 +1465,7 @@ async fn stream_inner(
     tx: &mpsc::Sender<Result<NativeEvent>>,
 ) -> Result<()> {
     let mut prepared = prepare(request)?;
+    log_effort(request, &prepared.body);
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(300))
@@ -1452,6 +1578,72 @@ pub fn decode_opaque(data: &str) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::config::{Kernel, Model, Provider};
+
+    #[test]
+    fn malformed_long_tool_history_is_only_repaired_on_the_wire() {
+        let mut history = vec![json!({"type":"message","role":"user","content":[{"type":"input_text","text":"Continue"}]})];
+        for index in 0..250 {
+            let id = format!("call_{index}");
+            history.push(json!({"type":"function_call","name":"lookup","call_id":id,"arguments":"{}"}));
+            history.push(json!({"type":"function_call_output","call_id":id,"output":"Valid result"}));
+        }
+        history.extend([
+            json!({"type":"function_call_output","output":"Missing ID"}),
+            json!({"type":"function_call","name":"unfinished","call_id":"pending","arguments":"{}"}),
+            json!({"type":"function_call_output","call_id":"orphan","output":"Orphaned result"}),
+            json!({"type":"function_call_output","call_id":"","output":"Empty ID"}),
+            json!({"type":"message","role":"tool","content":"Legacy raw tool message"}),
+        ]);
+        for protocol in [NativeProtocol::ChatCompletions, NativeProtocol::AnthropicMessages, NativeProtocol::GeminiNative] {
+            let mut req = request(protocol);
+            req.input = history.clone();
+            let body = prepare(&req).unwrap().body;
+            let count = match protocol {
+                NativeProtocol::ChatCompletions => {
+                    let mut ids = std::collections::HashSet::new();
+                    let mut count = 0;
+                    for message in body["messages"].as_array().unwrap() {
+                        for call in message["tool_calls"].as_array().into_iter().flatten() {
+                            assert!(ids.insert(call["id"].as_str().unwrap()));
+                        }
+                        if message["role"] == "tool" {
+                            assert!(ids.remove(message["tool_call_id"].as_str().unwrap()));
+                            count += 1;
+                        }
+                    }
+                    assert!(ids.is_empty());
+                    count
+                }
+                NativeProtocol::AnthropicMessages => body["messages"].as_array().unwrap().iter()
+                    .flat_map(|message| message["content"].as_array().unwrap())
+                    .filter(|block| block["type"] == "tool_result").count(),
+                NativeProtocol::GeminiNative => body["contents"].as_array().unwrap().iter()
+                    .flat_map(|message| message["parts"].as_array().unwrap())
+                    .filter(|block| block.get("functionResponse").is_some()).count(),
+                _ => unreachable!(),
+            };
+            assert_eq!(count, 250);
+            assert!(body.to_string().contains("Orphaned result"));
+            assert!(body.to_string().contains("Legacy raw tool message"));
+            assert_eq!(req.input, history);
+        }
+    }
+
+    #[test]
+    fn recovered_cross_protocol_history_repairs_unpaired_output_before_chat_encoding() {
+        let home = tempfile::tempdir().unwrap();
+        let origin = request(NativeProtocol::Responses);
+        let mut original = origin.input.clone();
+        original.push(json!({"type":"function_call_output","output":"Recovered orphan"}));
+        let compacted = vec![json!({"type":"compaction","encrypted_content":"fixture-opaque-checkpoint"})];
+        crate::portable_history::save(home.path(), &origin.route, &original, &compacted).unwrap();
+        let mut destination = request(NativeProtocol::ChatCompletions);
+        destination.route.model.kernel = Kernel::Dsh;
+        destination.input = compacted;
+        let messages = prepare_with_home(&destination, home.path()).unwrap().body["messages"].clone();
+        assert!(messages.as_array().unwrap().iter().all(|message| message["role"] != "tool"));
+        assert!(messages.to_string().contains("Recovered orphan"));
+    }
 
     #[test]
     fn guardian_relay_fallback_preserves_the_policy_and_requires_json() {
