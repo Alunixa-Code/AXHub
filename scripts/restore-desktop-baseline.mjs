@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {sha256} from './lib/build-inputs.mjs';
-import {verifyDesktopArchives} from './lib/desktop-archives.mjs';
+import {decodeMsixPaths,verifyDesktopArchives} from './lib/desktop-archives.mjs';
 const build=path.resolve('.build'),directory=path.join(build,'baseline-download');
 fs.mkdirSync(directory,{recursive:true});
 execFileSync('gh',['release','download','windows-build-inputs-0.1.14','--repo',process.env.GITHUB_REPOSITORY,'--pattern','*windows-build-inputs.zip','--dir',directory],{stdio:'inherit'});
@@ -48,6 +48,7 @@ if(process.platform==='win32'){
   if(fs.statSync(msix).size!==773610133)throw Error('Pinned official Windows package size changed');
   fs.mkdirSync(official,{recursive:true});
   execFileSync(path.join(process.env.SystemRoot,'System32/tar.exe'),['-xf',msix,'-C',official],{stdio:'inherit'});
+  decodeMsixPaths(official);
   const source=path.join(official,'app');
   const archives=await verifyDesktopArchives(path.join(source,'resources'),{
     version:lock.version,appSha256:lock.windowsX64Sha256,webviewSha256:lock.windowsX64WebviewSha256,

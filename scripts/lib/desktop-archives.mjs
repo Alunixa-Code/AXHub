@@ -3,6 +3,27 @@ import path from 'node:path';
 import * as asar from '@electron/asar';
 import { sha256 } from './build-inputs.mjs';
 
+// MSIX ZIP part names are URI-encoded. Plain tar preserves those escapes,
+// whereas Windows deployment decodes them before the ASAR resolves native files.
+export function decodeMsixPaths(directory) {
+  const root = fs.realpathSync(directory);
+  function visit(parent) {
+    for (const entry of fs.readdirSync(parent, { withFileTypes: true })) {
+      const name = decodeURIComponent(entry.name);
+      if (!name || name === '.' || name === '..' || /[\\/:\0]/.test(name))
+        throw new Error('Invalid decoded MSIX path component');
+      const source = path.join(parent, entry.name), target = path.join(parent, name);
+      if (path.dirname(target) !== parent) throw new Error('MSIX path escapes its directory');
+      if (source !== target) {
+        if (fs.existsSync(target)) throw new Error('Decoded MSIX path already exists');
+        fs.renameSync(source, target);
+      }
+      if (entry.isDirectory()) visit(target);
+    }
+  }
+  visit(root);
+}
+
 export async function verifyDesktopArchives(resources, { version, appSha256, webviewSha256 }) {
   const archive = path.join(resources, 'app.asar');
   const webviewArchive = path.join(resources, 'webview.asar');
