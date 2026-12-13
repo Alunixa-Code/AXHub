@@ -152,13 +152,30 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));window.mount
     'C:/Program Files/Google/Chrome/Application/chrome.exe'].find(file => fs.existsSync(file));
   assert(executablePath, 'A local Chromium browser is required');
   browser = await chromium.launch({ headless: true, executablePath });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
-  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce', locale: 'en-US' });
+  const errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (/Content Security Policy|Not allowed to load local resource/i.test(message.text())) errors.push(message.text()); });
+  page.on('response', response => {
+    const pathname = new URL(response.url()).pathname;
+    if (pathname.startsWith('/fixture/')) requests.push({ action: pathname.slice('/fixture/'.length), status: response.status() });
+  });
+  page.on('requestfailed', request => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.startsWith('/fixture/') || pathname.endsWith('.js'))
+      requests.push({ action: pathname.startsWith('/fixture/') ? pathname.slice('/fixture/'.length) : 'module', failed: true });
+  });
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
-  await page.getByRole('button', { name: 'Choose media', exact: true }).first().waitFor({ timeout: 5000 }).catch(error => {
-    throw new Error(`${error.message}\n${errors.join('\n')}\n${page.url()}`);
+  // The native React root commits asynchronously after module/network readiness.
+  // Share the normal bounded Playwright budget with the remaining UI assertions.
+  await page.getByRole('button', { name: 'Choose media', exact: true }).first().waitFor({ timeout: 30_000 }).catch(async error => {
+    const state = await page.evaluate(() => ({
+      ready: document.readyState, locale: document.documentElement.lang,
+      mounted: document.querySelector('#settings')?.childElementCount ?? 0,
+      buttons: document.querySelectorAll('#settings button').length,
+      alerts: document.querySelectorAll('#settings [role=alert]').length,
+    })).catch(() => ({ unavailable: true }));
+    throw new Error(`${error.message}\n${errors.join('\n')}\n${JSON.stringify({ state, requests })}`);
   });
   const surfaces = () => page.evaluate(() => Object.fromEntries(
     ['html', 'body', '#root', '[data-region=titlebar]', '[data-region=sidebar]', '[data-region=chat]', '[data-region=composer]', '[data-region=diff]', '[data-region=settings]']

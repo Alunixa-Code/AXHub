@@ -1,3 +1,13 @@
+# AXHub 0.1.28
+
+- Give the initial native Appearance render the same bounded wait as other browser assertions, pin the fixture locale, and report DOM readiness and fixture request status on failure.
+- Reuse fingerprint-verified native backend artifacts from the 0.1.27 build across release refs.
+- Fix Windows startup remaining behind the Splash screen when the official app sunset flag is enabled, with fresh and existing configuration startup gates.
+- Preserve native typography for model names in the composer and reasoning picker without changing their text.
+- Send Adaptive Thinking and exact effort tiers for Claude 5/5.5 and future models, omit thinking for none, and retain token budgets only for known legacy models.
+
+---
+
 # AXHub 0.1.27
 
 - Fix Windows startup remaining behind the Splash screen when the official app sunset flag is enabled; keep AXHub on its independent release lifecycle.

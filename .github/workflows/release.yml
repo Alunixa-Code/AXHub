@@ -90,7 +90,7 @@ jobs:
           LINUX_RUN: ${{ inputs.linux_backend_run }}
           # Reuse source-equivalent native artifacts across branch/tag cache
           # scopes; both the fingerprint and artifact presence are checked below.
-          REPAIR_BACKEND_RUN: ${{ github.ref == 'refs/tags/v0.1.21' && '46442543897' || '49079180626' }}
+          REPAIR_BACKEND_RUN: ${{ github.ref == 'refs/tags/v0.1.21' && '46442543897' || '49101131797' }}
         run: |
           node --input-type=module -e '
             import fs from "node:fs";
