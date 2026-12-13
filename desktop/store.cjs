@@ -706,8 +706,7 @@ class HubStore {
     return this.state();
   }
   providerKey(provider) {
-    // Keep the managed key available while the configured gateway is starting,
-    // so its first native request does not race the readiness probe.
+    // Release the managed credential only after authenticated gateway readiness.
     const base = `http://127.0.0.1:${Number(this.data.proxy.port) || 8317}`;
     const local = provider.base_url === `${base}/v1` || provider.base_url === `${base}/v1beta`;
     if (local && this.data.proxy.enabled)
@@ -904,7 +903,7 @@ class HubStore {
       && (provider.base_url === `${gatewayBase}/v1` || provider.base_url === `${gatewayBase}/v1beta`);
     check(!managedGateway || this.gatewayReady, 'The embedded gateway is not ready; wait for its authenticated health check before sending.');
     check(api_key || !this.lockedVault || !managedGateway, this.credentialWarning);
-    return { provider, model: { ...model, kernel }, api_key, instructions: `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
+    return { provider, model: { ...model, kernel }, api_key, instructions: model.image_generation ? '' : `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
   }
   proxyConfig(content) {
     const file = path.join(this.home, 'axhub-proxy', 'settings.json');

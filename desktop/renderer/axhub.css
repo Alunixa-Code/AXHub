@@ -144,7 +144,7 @@ body>[data-floating-ui-portal]{
   z-index:2147483000!important;
 }
 body :is(.axhub-menu-content,[role=menu],[role=listbox],[role=tooltip],[role=dialog],[role=alertdialog]){
-  background-color:color-mix(in srgb,var(--color-background-panel,#202024) 72%,#202024 28%)!important;
+  background-color:color-mix(in srgb,var(--color-background-panel,#202024) 80%,transparent)!important;
   color:var(--app-color-text-foreground,var(--color-text));
   border:1px solid var(--color-border,var(--app-color-border-default,#ffffff30))!important;
   backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);

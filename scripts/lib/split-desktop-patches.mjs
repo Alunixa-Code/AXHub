@@ -106,6 +106,8 @@ export function patchSplitDesktop({ main, assets, record }) {
     record(file, id, source);
   };
   const once = (source, from, to) => replaceOnce(source, from, to, from.slice(0, 80));
+  edit(path.join(main, 'app-server-host.js'), 'split-private-app-server-control', source =>
+    `require("../../desktop/app-server-host.cjs");\n${source}`);
   edit(path.join(main, 'early-bootstrap.js'), 'split-host-startup-and-updater', source => {
     const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'script' });
     const methods = new Set(['shouldIncludeSparkle', 'shouldIncludeWindowsUpdater', 'shouldIncludeLinuxPackageUpdater', 'shouldIncludeWindowsMsixUpdater', 'shouldIncludeUpdater']);

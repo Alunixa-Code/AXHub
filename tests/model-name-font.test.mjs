@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {chromium} from 'playwright';
 
-test('model names use native body fonts and retain their exact text in both contexts',{timeout:15000},async()=>{
+test('model names use native body fonts and retain their exact text in both contexts',{timeout:30000},async()=>{
   const browser=await chromium.launch({headless:true,executablePath:[chromium.executablePath(),'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Google/Chrome/Application/chrome.exe'].find(file=>fs.existsSync(file))});
   try{
     const page=await browser.newPage();

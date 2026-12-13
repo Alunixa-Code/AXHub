@@ -141,6 +141,15 @@ childProcess.spawn = function (file, args, options) {
   }
   return child;
 };
+const originalUtilityFork = electron.utilityProcess?.fork;
+if (originalUtilityFork) electron.utilityProcess.fork = function (modulePath, args, options) {
+  const child = originalUtilityFork.call(this, modulePath, args, options);
+  if (control && typeof modulePath === 'string' && path.basename(modulePath) === 'app-server-host.js') {
+    child.postMessage({ type:'axhub-private-control', endpoint:control.url, token:control.token,
+      binary:process.env.CODEX_CLI_PATH, home, config:path.join(home,'axhub.config.toml') });
+  }
+  return child;
+};
 const notify = () => {
   for (const window of BrowserWindow.getAllWindows()) {
     if (!window.isDestroyed()) window.webContents.send('axhub:changed');

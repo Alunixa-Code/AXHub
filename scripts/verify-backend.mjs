@@ -245,7 +245,7 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
     delete env.OPENAI_API_KEY;delete env.CODEX_API_KEY;
     rpc=new Rpc(binary,env,workspace,path.join(directory,'backend.stderr.log'));
     const init=await rpc.init();
-    assert.equal(path.normalize(init.codexHome).toLowerCase(),path.normalize(home).toLowerCase());
+    assert.equal(fs.realpathSync.native(init.codexHome).toLowerCase(),fs.realpathSync.native(home).toLowerCase());
     const account=await rpc.call('account/read',{refreshToken:false});
     assert.equal(account.requiresOpenaiAuth,false);
     result.accountFree=true;
