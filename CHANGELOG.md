@@ -1,4 +1,4 @@
-# AXHub 0.1.25
+# AXHub 0.1.26
 
 - Preserve exact Responses reasoning effort values, including `max` and `persistent`, while translating other protocols to supported tiers.
 - Support the Windows 26.1209.21633 split desktop archives with native settings, body portals, language preferences and startup ordering.
