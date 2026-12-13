@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 test('desktop-only baseline restore validates every digest and discards stale backend binaries', t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-baseline-'));
+  const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-baseline-')));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const write = (name, data) => {
     const target = path.join(directory, name);
