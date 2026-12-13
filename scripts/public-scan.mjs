@@ -15,7 +15,10 @@ const issues=[];
 const nonSecretConstantHashes=new Set(['b151f5a22ad80e5b94f6d04b38bcd73daf214a3591a14d4939a29c12c1f41276',
   // Official Windows sandbox service merges FedRAMP key-format prefixes with
   // refresh-token error identifiers. This exact linker constant is not a key.
-  '50e2c161098486ef7c9c4627785f99b6df0c8c432d9470b558c030cad2dcc171']);
+  '50e2c161098486ef7c9c4627785f99b6df0c8c432d9470b558c030cad2dcc171',
+  // Current native Rust links the two FedRAMP key prefixes from api_key.rs
+  // directly to the login crate label. Exact constant verified against source.
+  '5045032a4c9a448e9c399db2c8f116502ee0c1bc8cff3f6c56b50cfceb653be0']);
 async function scan(file,label){
   if(forbiddenName(path.basename(file)))issues.push({file:label,kind:'private-file'});
   let tail=Buffer.alloc(0);
