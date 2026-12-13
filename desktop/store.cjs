@@ -573,7 +573,7 @@ class HubStore {
     for (const key of ['aspect_ratio','resolution','quality'])
       if (Object.hasOwn(input, key)) next[key] = text(input[key], key, 48) || 'auto';
     const ratios=['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3','21:9'];
-    const resolutions=kind==='image'?['auto','1K','2K','4K']:['auto','480p','720p','1080p'];
+    const resolutions=kind==='image'?['auto','1K','2K','4K']:['auto','480p','720p','1080p','4k'];
     check(ratios.includes(next.aspect_ratio), 'Unsupported aspect ratio');
     check(resolutions.includes(next.resolution), 'Unsupported resolution');
     check(['auto','standard','high','hd'].includes(next.quality), 'Unsupported quality');

@@ -79,6 +79,7 @@ test('media providers, independent options and model order survive UTF-8 no-BOM 
   assert.deepEqual(ids(),['chat-model','img-1','img-2','vid-1']);
   store.saveMediaOptions({kind:'image',aspect_ratio:'16:9'});
   store.saveMediaOptions({kind:'image',resolution:'2K'});
+  store.saveMediaOptions({kind:'video',resolution:'4k'});
   store.reorderModels(['vid-1','img-1','chat-model','img-2']);
   assert.deepEqual(JSON.parse(fs.readFileSync(store.catalogFile,'utf8')).models.map(model=>model.slug),
     ['vid-1','img-1','chat-model','img-2'],'Persisted model order is projected to the native model catalogue');
@@ -93,6 +94,7 @@ test('media providers, independent options and model order survive UTF-8 no-BOM 
   assert.equal(store.mediaRuntime('image','img-1').resolution,'2K');
   assert.equal(store.mediaRuntime('video','vid-1').mode,'base64');
   assert.equal(store.mediaRuntime('video','vid-1').aspect_ratio,'auto');
+  assert.equal(store.mediaRuntime('video','vid-1').resolution,'4k');
   assert(!JSON.stringify(store.state()).includes(fixtureKey));
   for(const file of [store.file,store.catalogFile]){
     const bytes=fs.readFileSync(file);
