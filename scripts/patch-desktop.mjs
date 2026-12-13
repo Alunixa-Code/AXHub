@@ -279,7 +279,7 @@ await import('./axhub-entry.js');
   record(htmlPath,'split-renderer-bootstrap',document);
 }
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
-for(const file of ['bootstrap.cjs','runtime-log.cjs','winsock-diagnostics.cjs','unix-smoke.cjs','builtin-providers.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','shared-history.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+for(const file of ['bootstrap.cjs','runtime-log.cjs','winsock-diagnostics.cjs','startup-check.cjs','unix-smoke.cjs','builtin-providers.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','shared-history.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
 fs.cpSync(path.join(root,'desktop/assets/sponsor'),path.join(assets,'axhub-sponsor'),{recursive:true});
 fs.cpSync(path.join(root,'desktop/assets'),path.join(unpacked,'desktop/assets'),{recursive:true});
 fs.cpSync(path.join(root,'backend/native/assets/analyze-confirm-develop'),path.join(unpacked,'desktop/assets/builtin-workflows/analyze-confirm-develop'),{recursive:true});

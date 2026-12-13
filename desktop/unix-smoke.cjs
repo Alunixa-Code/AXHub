@@ -2,13 +2,17 @@
 const fs=require('node:fs');
 const path=require('node:path');
 
-async function verifyDesktop({app,BrowserWindow},report,{store,gateway}){
+async function verifyDesktop({app,BrowserWindow},report,{store,gateway,startupChecks}){
   const result={ok:false,platform:process.platform,arch:process.arch,electron:process.versions.electron};
-  const observed=new WeakSet();
+  const {rendererSnapshot}=require('./startup-check.cjs');
+  const existing=process.env.AXHUB_SMOKE_CONFIGURATION==='existing';
+  result.configuration=existing?'existing':'fresh';
+  result.rendererFailures=startupChecks?.failures??[];
   try{
     result.emptyInstall=store.state().models.length===0&&store.state().providers.length===0
       &&JSON.parse(fs.readFileSync(store.catalogFile)).models[0]?.slug==='axhub-setup';
-    if(!result.emptyInstall)throw Error('Fresh HOME did not initialize the setup model');
+    result.configurationValid=existing?store.state().models.length>0:result.emptyInstall;
+    if(!result.configurationValid)throw Error('Startup configuration fixture is invalid');
     const {HubStore}=require('./store.cjs');
     const vaultHome=path.join(path.dirname(report),'vault');
     const vault=new HubStore(vaultHome,{isEncryptionAvailable:()=>false});
@@ -52,24 +56,21 @@ async function verifyDesktop({app,BrowserWindow},report,{store,gateway}){
       pty.onExit(()=>{clearTimeout(timeout);resolve();});
     });
     result.pty=output.includes('axhub-pty-ready');
-    const deadline=Date.now()+65000;
+    const deadline=Date.now()+40000;
     while(Date.now()<deadline){
       for(const window of BrowserWindow.getAllWindows()){
         if(window.isDestroyed())continue;
-        if(!observed.has(window)){
-          observed.add(window);
-          result.rendererMessages??=[];
-          window.webContents.on('console-message',(_event,details)=>{
-            if(details.level==='error'&&result.rendererMessages.length<8)result.rendererMessages.push(String(details.message).slice(0,700));
-          });
-        }
         const snapshot=await Promise.race([
-          window.webContents.executeJavaScript('({ready:Boolean(document.getElementById("root")?.textContent.trim()&&document.querySelector(\'[contenteditable="true"],textarea\')&&window.axhubBridge),text:document.getElementById("root")?.textContent.slice(0,400),bridge:Boolean(window.axhubBridge)})').catch(error=>({error:error.message})),
-          new Promise(resolve=>setTimeout(()=>resolve({error:'Renderer evaluation timed out'}),3000)),
+          window.webContents.executeJavaScript(`(${rendererSnapshot.toString()})()`).catch(()=>({ready:false})),
+          new Promise(resolve=>setTimeout(()=>resolve({ready:false}),2000)),
         ]);
         result.renderer=snapshot;
         const ready=snapshot.ready;
+        if(result.rendererFailures.length)throw Error('Renderer startup failed');
         if(!ready)continue;
+        await new Promise(resolve=>setTimeout(resolve,400));
+        if(result.rendererFailures.length)throw Error('Renderer initialization raised an exception');
+        result.pastSplash=true;
         result.workspace=true;
         if(fs.existsSync(path.join(process.resourcesPath,'webview.asar'))){
           result.nativeSettings=await window.webContents.executeJavaScript(`(async()=>{
@@ -99,7 +100,7 @@ async function verifyDesktop({app,BrowserWindow},report,{store,gateway}){
           if(!result.windowClass)throw Error('Linux window class is not isolated');
         }
         fs.writeFileSync(path.join(path.dirname(report),'desktop.png'),(await window.capturePage()).toPNG());
-        result.ok=result.sqlite===42&&result.pty&&result.emptyInstall&&result.localVault&&result.gateway&&result.usagePing&&result.settingsRoundTrip;
+        result.ok=result.sqlite===42&&result.pty&&result.configurationValid&&result.pastSplash&&!result.rendererFailures.length&&result.localVault&&result.gateway&&result.usagePing&&result.settingsRoundTrip;
         return;
       }
       await new Promise(resolve=>setTimeout(resolve,200));

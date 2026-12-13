@@ -185,7 +185,7 @@ jobs:
           fi
           export AXHUB_TEST_BACKEND="$(node -p 'require("./.artifacts/stage-manifest.json").resources')/bin/codex$(if [ "$RUNNER_OS" = Windows ]; then echo .exe; fi)"
           npm test
-      - name: Empty HOME real startup, local vault and gateway smoke
+      - name: Fresh and existing HOME startup, local vault and gateway smoke
         timeout-minutes: 5
         run: |
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node scripts/verify-unix-desktop.mjs; else node scripts/verify-unix-desktop.mjs; fi

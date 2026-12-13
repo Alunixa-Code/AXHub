@@ -362,3 +362,31 @@ async fn truncated_stream_is_an_error_not_a_successful_turn() {
     );
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn claude_five_adaptive_wire_body_has_exact_effort_and_no_budget() {
+    for (selected, expected) in [("minimal", Some("low")), ("low", Some("low")),
+        ("medium", Some("medium")), ("high", Some("high")), ("xhigh", Some("xhigh")),
+        ("max", Some("max")), ("persistent", Some("max")), ("none", None)] {
+        let frames = concat!(
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"a1\",\"usage\":{\"input_tokens\":1}}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+        );
+        let (mut request, server) = fixture(NativeProtocol::AnthropicMessages, frames).await;
+        request.route.model.model = "claude-opus-5-5".into();
+        request.route.model.reasoning_effort = Some(selected.into());
+        request.route.model.thinking_budget = Some(4096);
+        let events = collect(request).await;
+        assert!(events.iter().all(Result::is_ok));
+        let (headers, body) = server.await.unwrap();
+        assert!(headers.starts_with("POST /v1/messages "));
+        assert!(!body.to_string().contains("budget_tokens"));
+        if let Some(effort) = expected {
+            assert_eq!(body["thinking"], json!({"type":"adaptive"}));
+            assert_eq!(body["output_config"], json!({"effort":effort}));
+        } else {
+            assert!(body.get("thinking").is_none());
+            assert!(body.get("output_config").is_none());
+        }
+    }
+}

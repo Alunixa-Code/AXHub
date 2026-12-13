@@ -1,3 +1,13 @@
+# AXHub 0.1.27
+
+- Fix Windows startup remaining behind the Splash screen when the official app sunset flag is enabled; keep AXHub on its independent release lifecycle.
+- Preserve native body typography for model names in the composer and reasoning picker without changing their text.
+- Require real React workspace DOM, a dismissed Splash screen and clean renderer diagnostics for both fresh and existing configurations during packaged startup verification.
+- Send Adaptive Thinking and exact effort tiers for Claude 5/5.5 and future models, omit thinking for none, and retain token budgets only for known legacy models.
+- Cover Claude Opus 5.5 requests with unit tests and real app-server wire assertions against a local Messages upstream.
+
+---
+
 # AXHub 0.1.26
 
 - Preserve exact Responses reasoning effort values, including `max` and `persistent`, while translating other protocols to supported tiers.

@@ -93,6 +93,8 @@ if (!desktopOnly) {
 if (!backendOnly && stage.patchedWebviewArchiveSha256) {
   execFileSync(process.execPath,[path.join(root,'scripts/verify-unix-desktop.mjs')],{cwd:root,stdio:'inherit',windowsHide:true,timeout:115000});
   report.desktop=read(path.join(artifacts,'unix-startup.json'));
+  assert.equal(report.desktop.configurations?.length,2,'Verify fresh and existing configurations');
+  assert(report.desktop.configurations.every(value=>value.ok&&value.pastSplash&&value.renderer.react&&!value.renderer.splash&&!value.rendererFailures.length));
 } else if (!backendOnly) {
   const home=report.backend?.threadId ? path.join(testDir,'backend','home') : path.join(testDir,'home');
   const profile=path.join(testDir,'profile');

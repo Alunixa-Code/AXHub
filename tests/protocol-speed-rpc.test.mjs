@@ -75,7 +75,7 @@ test('actual app-server routes all four protocols and preserves the three speed 
   const cases = [
     ['responses', 'gpt-5.4', '/v1/responses'],
     ['chat_completions', 'deepseek-v4.1-flash', '/v1/chat/completions'],
-    ['anthropic_messages', 'claude-sonnet-5-5', '/v1/messages'],
+    ['anthropic_messages', 'claude-opus-5-5', '/v1/messages'],
     ['gemini_native', 'gemini-4-hydrogen', '/v1/models/gemini-4-hydrogen:streamGenerateContent?alt=sse'],
   ];
   for (const [protocol, model] of cases) {
@@ -97,7 +97,7 @@ test('actual app-server routes all four protocols and preserves the three speed 
     assert.deepEqual(entry.serviceTiers.map(tier => tier.id), ['priority', 'ultrafast']);
     const { thread } = await rpc.call('thread/start', { cwd: workspace, model: modelId, ephemeral: true,
       sandbox: 'danger-full-access', approvalPolicy: 'never', config: { features: { fast_mode: false, ultrafast_mode: false } } });
-    for (const [tier, effort] of [[null, 'low'], ['priority', 'xhigh'], ['ultrafast', 'max'], [null, 'persistent'], [null, 'medium'], [null, 'high']]) {
+    for (const [tier, effort] of [[null, 'low'], ['priority', 'xhigh'], ['ultrafast', 'max'], [null, 'persistent'], [null, 'medium'], [null, 'high'], ...(protocol==='anthropic_messages'?[[null,'minimal'],[null,'none']]:[])]) {
       const after = rpc.events.length, count = captured.length;
       const { turn } = await rpc.call('turn/start', { threadId: thread.id, effort, serviceTier: tier,
         input: [{ type: 'text', text: 'hi', textElements: [] }] });
@@ -108,11 +108,23 @@ test('actual app-server routes all four protocols and preserves the three speed 
       assert.equal(sent.url, endpoint);
       const expected = {
         chat_completions: { low:'low', xhigh:'high', max:'max', persistent:'max', medium:'high', high:'high' },
-        anthropic_messages: { low:'low', xhigh:'high', max:'high', persistent:'high', medium:'medium', high:'high' },
+        anthropic_messages: { low:'low', xhigh:'xhigh', max:'max', persistent:'max', medium:'medium', high:'high', minimal:'low' },
         gemini_native: { low:'low', xhigh:'high', max:'high', persistent:'high', medium:'high', high:'high' },
       };
       const outbound = sent.body.reasoning?.effort ?? sent.body.reasoning_effort ??
         sent.body.output_config?.effort ?? sent.body.generationConfig?.thinkingConfig?.thinkingLevel;
+      if (protocol === 'anthropic_messages') {
+        assert(!JSON.stringify(sent.body).includes('budget_tokens'));
+        if (effort === 'none') {
+          assert(!Object.hasOwn(sent.body, 'thinking'));
+          assert(!Object.hasOwn(sent.body, 'output_config'));
+        } else assert.deepEqual(sent.body.thinking, { type:'adaptive' });
+      }
+      if (effort === 'none') {
+        assert.equal(sent.body.model,model);
+        results.push({protocol,kernel,effort,outbound:'omitted',tier:'off',endpoint,completed:true});
+        continue;
+      }
       if (protocol === 'responses') assert.equal(sent.body.reasoning?.effort, effort, `${protocol}/${kernel}: ${effort}`);
       else assert.equal(outbound, expected[protocol][effort], `${protocol}/${kernel}: ${effort}`);
       if (protocol !== 'gemini_native') assert.equal(sent.body.model, model);

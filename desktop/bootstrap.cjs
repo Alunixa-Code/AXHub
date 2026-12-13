@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const smokeReport = process.argv.includes('--axhub-unix-smoke') && process.env.AXHUB_HOME
   && process.env.AXHUB_USER_DATA && process.env.AXHUB_UNIX_SMOKE_REPORT;
+const startupChecks=smokeReport?require('./startup-check.cjs').observeRenderers(electron):null;
 function traceStartup(phase) {
   diagnostics?.write(`startup ${phase}`);
   if (smokeReport) fs.appendFileSync(`${smokeReport}.phases`, `${phase}\n`);
@@ -616,7 +617,7 @@ try {
     traceStartup('startup-complete');
     if(process.argv.includes('--axhub-unix-smoke')&&process.env.AXHUB_UNIX_SMOKE_REPORT&&process.env.AXHUB_HOME&&process.env.AXHUB_USER_DATA){
       await app.whenReady();
-      await require('./unix-smoke.cjs').verifyDesktop(electron,process.env.AXHUB_UNIX_SMOKE_REPORT,{store,gateway});
+      await require('./unix-smoke.cjs').verifyDesktop(electron,process.env.AXHUB_UNIX_SMOKE_REPORT,{store,gateway,startupChecks});
       return;
     }
     const benchmark = process.argv.includes('--axhub-diff-benchmark') && process.env.AXHUB_DIFF_BENCHMARK_REPORT

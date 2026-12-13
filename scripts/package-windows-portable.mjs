@@ -38,7 +38,7 @@ if(installerZip){
   const sevenZip=require('7zip-bin').path7za;
   execFileSync(sevenZip,['t','-bd',archive.file],{windowsHide:true,stdio:'pipe'});
   const listing=execFileSync(sevenZip,['l','-slt',archive.file],{windowsHide:true,encoding:'utf8',maxBuffer:8*1024*1024}).replaceAll('\\','/');
-  for(const name of ['AXHub.exe','resources/app.asar','resources/bin/codex.exe','resources/axhub.ico'])
+  for(const name of ['AXHub.exe','resources/app.asar','resources/bin/codex.exe','resources/bin/CLIProxyAPI.exe','resources/axhub.ico',...(manifest.patchedWebviewArchiveSha256?['resources/webview.asar']:[])])
     if(!listing.split(/\r?\n/).includes(`Path = ${name}`))throw new Error(`ZIP payload is missing ${name}`);
 }
 const report={version:metadata.version,acceptance:'User requested manual desktop acceptance; npm/cargo tests only.',...manifest,

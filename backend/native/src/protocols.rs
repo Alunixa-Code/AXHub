@@ -576,17 +576,30 @@ fn system_instructions(request: &NativeRequest) -> String {
     parts.join("\n\n")
 }
 
-fn supports_adaptive_thinking(model: &str) -> bool {
+fn claude_version(model: &str) -> (Option<u32>, Option<u32>) {
     let model = model.to_ascii_lowercase();
-    let mut version = model
-        .trim_start_matches("anthropic/")
-        .trim_start_matches("claude-")
-        .split(['-', '.'])
+    let mut version = model.rsplit('/').next().unwrap_or(&model)
+        .trim_start_matches("claude-").split(['-', '.'])
         .filter_map(|part| part.parse::<u32>().ok());
-    match (version.next(), version.next()) {
-        (Some(major), _) if major >= 5 => true,
-        (Some(4), Some(minor)) => (6..100).contains(&minor),
-        _ => false,
+    (version.next(), version.next())
+}
+
+fn supports_adaptive_thinking(model: &str) -> bool {
+    // Only known legacy generations use token budgets. Future/aliased models
+    // default to adaptive rather than sending a rejected legacy enabled block.
+    !matches!(claude_version(model),
+        (Some(0..=3), _) | (Some(4), None | Some(0..=5 | 100..)))
+}
+
+fn adaptive_effort(model: &str, effort: &str) -> &'static str {
+    match effort {
+        "minimal" | "low" => "low",
+        "medium" => "medium",
+        "high" => "high",
+        "xhigh" if claude_version(model).0 != Some(4) => "xhigh",
+        "max" | "ultra" | "persistent" if claude_version(model).0 != Some(4)
+            || model.to_ascii_lowercase().replace('.', "-").contains("claude-opus-4-6") => "max",
+        _ => "high",
     }
 }
 
@@ -714,31 +727,20 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
                 body["tools"].as_array_mut().unwrap().last_mut().unwrap()["cache_control"] =
                     json!({"type":"ephemeral"});
             }
-            if effort.is_some_and(|value| value != "none") && supports_adaptive_thinking(model) {
-                body["thinking"] = json!({"type":"adaptive"});
-                body["output_config"] = json!({"effort": match effort {
-                    Some("minimal" | "low") => "low",
-                    Some("medium") => "medium",
-                    Some("max" | "ultra" | "persistent") if model.contains("claude-opus-4-6") => "max",
-                    _ => "high",
-                }});
-            } else if effort == Some("none") {
-                body["thinking"] = json!({"type":"disabled"});
-            } else if let Some(budget) = effort
-                .and_then(|value| thinking_budget(value, max))
-                .or_else(|| {
-                    effort
-                        .is_none()
-                        .then_some(route.model.thinking_budget)
-                        .flatten()
-                })
-            {
-                if budget < 1024 || budget >= max {
-                    bail!(
-                        "Anthropic thinking budget must be at least 1024 and below max output tokens"
-                    );
+            if effort != Some("none") && supports_adaptive_thinking(model) {
+                if let Some(selected) = effort.or_else(||
+                    route.model.thinking_budget.filter(|value| *value > 0).map(|_| "medium")) {
+                    body["thinking"] = json!({"type":"adaptive"});
+                    body["output_config"] = json!({"effort":adaptive_effort(model, selected)});
                 }
-                body["thinking"] = json!({"type":"enabled","budget_tokens":budget});
+            } else if effort != Some("none") {
+                if let Some(budget) = effort.and_then(|value| thinking_budget(value, max))
+                    .or_else(|| effort.is_none().then_some(route.model.thinking_budget).flatten()) {
+                    if budget < 1024 || budget >= max {
+                        bail!("Anthropic thinking budget must be at least 1024 and below max output tokens");
+                    }
+                    body["thinking"] = json!({"type":"enabled","budget_tokens":budget});
+                }
             }
             (format!("{base}/messages"), body)
         }

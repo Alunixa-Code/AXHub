@@ -69,7 +69,8 @@ fn claude_highest_levels_use_adaptive_thinking_without_budget_or_ultra() {
     let low = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, "claude-sonnet-4-6", "low");
     assert_eq!(low["output_config"]["effort"], "low");
     let disabled = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, "claude-sonnet-4-6", "none");
-    assert_eq!(disabled["thinking"]["type"], "disabled");
+    assert!(disabled.get("thinking").is_none());
+    assert!(disabled.get("output_config").is_none());
     let legacy = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, "claude-sonnet-4", "low");
     assert_eq!(legacy["thinking"]["budget_tokens"], 2048);
 }
@@ -123,4 +124,28 @@ fn legacy_model_configuration_cannot_override_the_composer() {
         ..Default::default()
     };
     assert!(axhub_native::config::select(&cfg, "", "m").unwrap().model.reasoning_effort.is_none());
+}
+
+#[test]
+fn claude_five_and_future_models_never_emit_legacy_thinking_budgets() {
+    for model in ["claude-opus-5-5", "claude-sonnet-5", "claude-haiku-5-5",
+        "claude-fable-5", "anthropic/claude-mythos-5.5", "claude-future-latest"] {
+        for (selected, expected) in [("minimal", "low"), ("low", "low"), ("medium", "medium"),
+            ("high", "high"), ("xhigh", "xhigh"), ("max", "max"), ("persistent", "max")] {
+            let body = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, model, selected);
+            assert_eq!(body["thinking"], json!({"type":"adaptive"}), "{model}/{selected}");
+            assert_eq!(body["output_config"], json!({"effort":expected}), "{model}/{selected}");
+            assert!(!body.to_string().contains("budget_tokens"));
+        }
+        let default_budget = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, model, "");
+        assert_eq!(default_budget["thinking"], json!({"type":"adaptive"}));
+        assert_eq!(default_budget["output_config"]["effort"], "medium");
+        let body = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, model, "none");
+        assert!(body.get("thinking").is_none());
+        assert!(body.get("output_config").is_none());
+    }
+    for model in ["claude-3-7-sonnet-20250219", "claude-opus-4-20250514", "claude-sonnet-4-5"] {
+        let body = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, model, "low");
+        assert_eq!(body["thinking"], json!({"type":"enabled", "budget_tokens":2048}));
+    }
 }

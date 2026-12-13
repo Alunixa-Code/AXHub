@@ -168,12 +168,14 @@ export function patchSplitDesktop({ main, assets, record }) {
   chunk('610328.76ea21ce4f.js', 'split-native-settings-navigation-icon', source => once(source,
     'n=(0,eL.y)(e.slug,ee)', 'n=(0,eL.y)(e.slug==="axhub"?"mcp-settings":e.slug,ee)'));
   chunk('925098.35be929f0b.js', 'split-native-settings-route-and-thread', source => {
+    source = once(source, 'if((0,eU.Zj)("2929582856")){',
+      'if(!globalThis.axhubBridge&&(0,eU.Zj)("2929582856")){');
     source = once(source, 'c={"native-companion":o,',
       'c={axhub:(0,i.e)(async()=>(await import("../axhub-settings.js")).AxhubSettings),"native-companion":o,');
     source = once(source, 'personalization:(0,i.e)(async()=>',
       'personalization:globalThis.axhubBridge?(0,i.e)(async()=>(await import("../axhub-local-rules.js")).LocalRules):(0,i.e)(async()=>');
     source = once(source, '{conversationId:s}=(0,R.g)();if(a[0]',
-      '{conversationId:s}=(0,R.g)();if(globalThis.axhubBridge)document.documentElement.dataset.axhubThread=s??"";if(a[0]');
+      '{conversationId:s}=(0,R.g)();if(globalThis.axhubBridge&&document.documentElement.dataset.axhubThread!==(s??""))document.documentElement.dataset.axhubThread=s??"";if(a[0]');
     return once(source, 'return i||r?"login":e.isLoading?', 'return globalThis.axhubBridge?"app":i||r?"login":e.isLoading?');
   });
   chunk('526419.962d13c712.js', 'split-native-reasoning-language-setting', source => {
@@ -188,6 +190,9 @@ export function patchSplitDesktop({ main, assets, record }) {
     return once(source, 'let o=await _(e,l,t);return o&&e!==B',
       'let o=await _(e,l,t);if(o&&globalThis.axhubBridge&&P==="local")window.dispatchEvent(new Event("axhub:model-selected"));return o&&e!==B');
   });
+  chunk('970561.2d4105351c.js', 'split-native-model-name-font', source => once(source,
+    'l=(0,d.A)(x,p),f[6]=p',
+    'l=(0,d.A)(x,p,globalThis.axhubBridge&&"axhub-model-name"),f[6]=p'));
   chunk('31059.61f719d37f.js', 'split-renderer-module-readiness', source => {
     source = once(source, 'let{initializeApp:e}=await Promise.all(',
       'let{initializeApp:e}=await (globalThis.__axhubRendererChunksReady=Promise.all(');
