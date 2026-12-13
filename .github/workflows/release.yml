@@ -174,10 +174,12 @@ jobs:
         run: |
           node scripts/verify-platform-payload.mjs
       - run: npx playwright install chromium
-      - name: Node tests against exact staged ASAR and native backend
+      - name: Renderer regressions and exact staged backend tests
         run: |
           if [ "$RUNNER_OS" = Windows ]; then
-            export AXHUB_TEST_ASAR="$PWD/.build/upstream/runtime/resources/app.asar"
+            # Vite regressions use the immutable host fixture with current source
+            # modules; the actual split stage is exercised by native smoke below.
+            unset AXHUB_TEST_ASAR
           else
             export AXHUB_TEST_ASAR="$(node -p 'require("./.artifacts/stage-manifest.json").resources')/app.asar"
           fi
