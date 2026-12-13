@@ -652,8 +652,8 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
             let mut body = json!({"model":model,"instructions":request.instructions,"input":responses_input(&request.input),"tools":request.tools,"stream":true,"store":false,"parallel_tool_calls":true,"max_output_tokens":max,"include":["reasoning.encrypted_content"]});
             if let Some(effort) = effort {
                 let effort = match effort {
-                    "persistent" => "persistent",
-                    value => openai_effort(model, value),
+                    "minimal" | "ultra" => openai_effort(model, effort),
+                    value => value,
                 };
                 body["reasoning"] = json!({"effort":effort,"summary":"auto"});
             }

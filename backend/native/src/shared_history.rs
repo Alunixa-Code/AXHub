@@ -51,7 +51,7 @@ pub fn official_defaults(home: &Path) -> SharedIdentity {
 
 fn compatible_effort(effort: &str) -> String {
     match effort {
-        "max" | "ultra" | "persistent" => "xhigh",
+        "ultra" => "xhigh",
         value => value,
     }
     .to_owned()

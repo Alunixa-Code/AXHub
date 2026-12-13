@@ -82,7 +82,7 @@ fn all_picker_stops_resolve_per_protocol() {
         ("medium", "medium", "high", "medium", "medium"),
         ("high", "high", "high", "high", "high"),
         ("xhigh", "xhigh", "high", "high", "high"),
-        ("max", "xhigh", "max", "max", "high"),
+        ("max", "max", "max", "max", "high"),
         ("ultra", "xhigh", "max", "max", "high"),
         ("persistent", "persistent", "max", "max", "high"),
     ] {
@@ -94,14 +94,14 @@ fn all_picker_stops_resolve_per_protocol() {
 }
 
 #[test]
-fn responses_and_gemini_translate_highest_effort_to_supported_wire_values() {
-    for effort in ["max", "ultra"] {
-        let gpt = payload(NativeProtocol::Responses, Kernel::Codex, "gpt-5.4", effort);
-        assert_eq!(gpt["reasoning"]["effort"], "xhigh");
+fn responses_preserves_picker_effort_even_for_custom_models() {
+    for effort in ["low", "medium", "high", "xhigh", "max", "persistent"] {
         let compatible = payload(NativeProtocol::Responses, Kernel::Dsh, "deepseek-reasoner", effort);
-        assert_eq!(compatible["reasoning"]["effort"], "high");
-        let gemini = payload(NativeProtocol::GeminiNative, Kernel::Codex, "gemini-3-pro", effort);
-        assert_eq!(gemini["generationConfig"]["thinkingConfig"]["thinkingLevel"], "high");
+        assert_eq!(compatible["reasoning"]["effort"], effort);
+    }
+    for effort in ["max", "persistent"] {
+        let chat = payload(NativeProtocol::ChatCompletions, Kernel::Codex, "gpt-5.4", effort);
+        assert_eq!(chat["reasoning_effort"], "xhigh");
     }
 }
 

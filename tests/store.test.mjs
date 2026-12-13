@@ -50,8 +50,6 @@ test('fresh and cleared configurations boot the unchanged native app-server and 
   const stop=async()=>{
     if(!rpc)return;
     await rpc.stop();
-    if(rpc.child.exitCode===null)await new Promise(resolve=>rpc.child.once('close',resolve));
-    if(!rpc.log.closed)await new Promise(resolve=>rpc.log.once('close',resolve));
     rpc=null;
   };
   try{

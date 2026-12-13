@@ -91,7 +91,8 @@ function fixtureStream(kind,text,ordinal) {
 
 export class Rpc {
   constructor(binary,env,workspace,stderrFile) {
-    this.child=spawn(binary,['app-server','--listen','stdio://'],{cwd:workspace,env,windowsHide:true,stdio:['pipe','pipe','pipe']});
+    // These local fixtures must not start the curated marketplace's git sync.
+    this.child=spawn(binary,['app-server','--listen','stdio://','-c','features.plugins=false'],{cwd:workspace,env,windowsHide:true,stdio:['pipe','pipe','pipe']});
     this.seq=0;
     this.pending=new Map();
     this.events=[];
@@ -144,11 +145,22 @@ export class Rpc {
     return result;
   }
   async stop(){
-    if(this.child.exitCode!==null||this.child.signalCode!==null)return;
-    const exited=new Promise(resolve=>this.child.once('exit',resolve));
-    this.child.stdin.end();
-    await Promise.race([exited,delay(2500)]);
-    if(this.child.exitCode===null)this.child.kill();
+    if(this.child.exitCode===null&&this.child.signalCode===null&&this.child.pid){
+      const exited=new Promise(resolve=>this.child.once('exit',resolve));
+      this.child.stdin.end();
+      const timer=setTimeout(()=>this.child.kill(),2500);
+      try { await exited; } finally { clearTimeout(timer); }
+    }
+    // A plugin sync subprocess may inherit the pipe handles on Windows. Once
+    // app-server has exited, drain queued writes without waiting on its children.
+    this.child.stdout.destroy();
+    this.child.stderr.unpipe(this.log);
+    this.child.stderr.destroy();
+    if(!this.log.closed){
+      const closed=new Promise(resolve=>this.log.once('close',resolve));
+      this.log.end();
+      await closed;
+    }
   }
 }
 
