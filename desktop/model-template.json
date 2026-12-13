@@ -61,8 +61,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Maximum reasoning with automatic task delegation"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -233,8 +233,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Maximum reasoning with automatic task delegation"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -410,7 +410,7 @@
         },
         {
           "description": "Maximum reasoning with automatic task delegation",
-          "effort": "ultra"
+          "effort": "persistent"
         }
       ],
       "shell_type": "shell_command",
@@ -585,8 +585,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Maximum reasoning with automatic task delegation"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -756,8 +756,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Highest reasoning depth with protocol-compatible mapping"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -928,8 +928,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Maximum reasoning with automatic task delegation"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -1069,8 +1069,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Maximum reasoning with automatic task delegation"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -1210,8 +1210,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Highest reasoning depth with protocol-compatible mapping"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -1351,8 +1351,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Maximum reasoning with automatic task delegation"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -1467,8 +1467,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Maximum reasoning with automatic task delegation"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -1581,8 +1581,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Highest reasoning depth with protocol-compatible mapping"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",
@@ -1714,8 +1714,8 @@
           "description": "Maximum reasoning depth for the hardest problems"
         },
         {
-          "effort": "ultra",
-          "description": "Highest reasoning depth with protocol-compatible mapping"
+          "effort": "persistent",
+          "description": "Sustained reasoning for the most demanding tasks"
         }
       ],
       "shell_type": "shell_command",

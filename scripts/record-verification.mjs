@@ -53,8 +53,8 @@ for (const [name, evidence] of [['portable', packaged.portable], ['Setup', packa
 const options = { cwd: root, encoding: 'utf8', windowsHide: true, maxBuffer: 8 * 1024 * 1024 };
 const nodeTests = fs.readdirSync(path.join(root, 'tests')).filter(name => name.endsWith('.test.mjs')).map(name => path.join('tests', name));
 const nodeOutput = execFileSync(process.execPath, ['--test', '--test-reporter=tap', ...nodeTests], options);
-const rustOutput = execFileSync('cargo', ['+1.95.0', 'test', '--locked', '--manifest-path', 'backend/native/Cargo.toml'], options);
-execFileSync('cargo', ['+1.95.0', 'fmt', '--manifest-path', 'backend/native/Cargo.toml', '--', '--check'], options);
+const rustOutput = execFileSync('cargo', ['+1.99.1', 'test', '-j', '4', '--locked', '--manifest-path', 'backend/native/Cargo.toml'], options);
+execFileSync('cargo', ['+1.99.1', 'fmt', '--manifest-path', 'backend/native/Cargo.toml', '--', '--check'], options);
 execFileSync('git', ['diff', '--check'], options);
 const nodePassed = Number(nodeOutput.match(/# pass (\d+)/)?.[1]);
 const rustPassed = [...rustOutput.matchAll(/test result: ok\. (\d+) passed/g)].reduce((sum, match) => sum + Number(match[1]), 0);

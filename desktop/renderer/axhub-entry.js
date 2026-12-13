@@ -5,6 +5,7 @@ import { mountBackground } from './axhub-background.js';
 import { mountImagegenResults } from './axhub-media.js';
 import { mountStartupAnimation } from './startup-animation.js';
 import { mountModelSetup } from './model-setup.js';
+import { mountTurnActivity } from './turn-activity.js';
 
 let mounted = false;
 function start() {
@@ -15,6 +16,7 @@ function start() {
   const disposeComposer = mountComposerRoute();
   const disposeBackground = mountBackground();
   const disposeMedia = mountImagegenResults();
+  const disposeActivity = mountTurnActivity();
   const disposeStartup = mountStartupAnimation();
   const unsubscribe = window.axhubBridge.onOpenSettings(navigateSettings);
   window.addEventListener('pagehide', () => {
@@ -22,6 +24,7 @@ function start() {
     disposeSetup();
     disposeBackground();
     disposeMedia();
+    disposeActivity();
     disposeStartup();
     unsubscribe();
   }, { once: true });

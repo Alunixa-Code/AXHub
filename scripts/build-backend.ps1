@@ -1,4 +1,4 @@
-param([switch]$SkipPatch, [ValidateRange(1,16)][int]$Jobs = 1)
+param([switch]$SkipPatch, [ValidateRange(1,16)][int]$Jobs = 4)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $root
@@ -22,7 +22,7 @@ $env:CARGO_BUILD_JOBS = "$Jobs"
 # Preserve upstream release optimization and static MSVC runtime configuration.
 Push-Location -LiteralPath '.references\codex\codex-rs'
 try {
-    cargo +1.95.0 build --release -p codex-cli --bin codex
+    cargo +1.99.1 build --release -j $Jobs -p codex-cli --bin codex
     if ($LASTEXITCODE -ne 0) { throw "codex-rs release build failed: $LASTEXITCODE" }
 } finally { Pop-Location }
 Copy-Item -LiteralPath '.build\cargo-target\release\codex.exe' -Destination '.build\bin\codex.exe' -Force

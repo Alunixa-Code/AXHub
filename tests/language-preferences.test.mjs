@@ -30,7 +30,9 @@ test('built-in workflow is off by default and persists independently from label 
   assert.equal(store.state().ui_preferences.analyze_confirm_develop, false);
   store.saveUiPreferences({ analyze_confirm_develop: true });
   store.saveUiPreferences({ reasoning_labels_english: true });
-  assert.deepEqual(open().state().ui_preferences, {reasoning_labels_english:true, analyze_confirm_develop:true});
+  assert.deepEqual(open().state().ui_preferences, {
+    reasoning_labels_english:true, analyze_confirm_develop:true, model_selector_order:[],
+  });
   assert.throws(() => store.saveUiPreferences({ analyze_confirm_develop: 'false' }));
   store.saveUiPreferences({ analyze_confirm_develop: false });
   assert.equal(open().state().ui_preferences.analyze_confirm_develop, false);
@@ -49,13 +51,13 @@ test('reasoning label overrides preserve UI translations and all actual effort I
   assert.equal(normalizeLocale('zh-Hant-HK'), 'zh-HK');
   assert.equal(normalizeLocale('zh-Hant'), 'zh-TW');
   const messages = { 'settings.general': '通用', unrelated: '未改动' };
-  const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+  const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
   for (const locale of Object.keys(reasoningLabels)) {
     const localized = effortMessages(messages, locale, false);
     const english = effortMessages(messages, locale, true);
     efforts.forEach((effort, index) => {
       assert.equal(localized[`composer.mode.local.reasoning.${effort}.label`], reasoningLabels[locale][index]);
-      assert.equal(english[`composer.mode.local.reasoning.${effort}.label`], ['None','Minimal','Light','Med','High','XHigh','Max','Ultra'][index]);
+      assert.equal(english[`composer.mode.local.reasoning.${effort}.label`], ['None','Minimal','Light','Med','High','XHigh','Max','Ultra','Persistent'][index]);
     });
     assert.equal(english['settings.general'], '通用');
     assert.equal(english.unrelated, '未改动');
@@ -148,10 +150,12 @@ test('actual native locale provider loads Chinese even when remote i18n flags ar
     assert.equal(chinese.props.locale, 'zh-CN');
     assert.equal(chinese.props.messages[localizedKey], messages[localizedKey]);
     assert.equal(chinese.props.messages['composer.mode.local.reasoning.max.label'], '极限');
+    assert.equal(chinese.props.messages['composer.mode.local.reasoning.persistent.label'], '持续');
     english = true;
     const withEnglish = render();
     assert.equal(withEnglish.props.messages[localizedKey], messages[localizedKey]);
     assert.equal(withEnglish.props.messages['composer.mode.local.reasoning.max.label'], 'Max');
+    assert.equal(withEnglish.props.messages['composer.mode.local.reasoning.persistent.label'], 'Persistent');
     english = false;
     assert.equal(render().props.messages['composer.mode.local.reasoning.ultra.label'], '究极');
   }

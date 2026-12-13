@@ -3,7 +3,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $crate = Join-Path $root 'backend\vault'
 Push-Location -LiteralPath $crate
 try {
-    cargo +1.95.0 build --release
+    cargo +1.99.1 build --release -j 4
     if ($LASTEXITCODE -ne 0) { throw "Credential helper release build failed: $LASTEXITCODE" }
 } finally { Pop-Location }
 $bin = Join-Path $root '.build\bin'

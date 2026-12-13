@@ -7,7 +7,7 @@ import { BuiltinProviderSettings } from './builtin-providers.js';
 
 const { useState, useEffect, useRef, useCallback } = React;
 const invoke = (action, data = {}) => window.axhubBridge.invoke(action, data);
-const categories = ['providers', 'builtins', 'models', 'imageGeneration', 'instructions', 'accounts', 'runtime', 'about'];
+const categories = ['providers', 'builtins', 'models', 'imageGeneration', 'videoGeneration', 'modelOrder', 'instructions', 'accounts', 'runtime', 'about'];
 const kernels = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['agy', 'AGY (Antigravity)'], ['custom', 'Custom']];
 const protocols = [['responses', 'OpenAI Responses'], ['chat_completions', 'Chat Completions'], ['anthropic_messages', 'Anthropic Messages'], ['gemini_native', 'Gemini Native']];
 const oauthProviders = [['codex', 'providerCodex'], ['claude', 'providerClaude'], ['antigravity', 'providerAntigravity'], ['kimi', 'providerKimi'], ['kimi-ai', 'providerKimiAi'], ['xai', 'providerXai'], ['devin', 'providerDevin'], ['meta', 'providerMeta']];
@@ -46,7 +46,7 @@ function Field({ label, name, value, setValue, type = 'text', error, description
   });
 }
 
-function ImageGeneration({ state, tr, run }) {
+function LegacyImageGeneration({ state, tr, run }) {
   const source = state.image_generation ?? {};
   const [draft, setDraft] = useState(() => ({
     ...source,
@@ -80,8 +80,6 @@ function ImageGeneration({ state, tr, run }) {
       h(Field, { label: tr('imageApiKey'), name: 'image-api-key', type: 'password', value: draft.api_key, setValue: value => set('api_key', value), placeholder: draft.has_key ? tr('keySaved') : undefined }),
     ),
     h(Block, null,
-      h(Field, { label: tr('imageAspectRatios'), name: 'image-aspect-ratios', value: draft.aspect_ratios, setValue: value => set('aspect_ratios', value), placeholder: '1:1, 16:9, 9:16' }),
-      h(Field, { label: tr('imageSizes'), name: 'image-sizes', value: draft.sizes, setValue: value => set('sizes', value), placeholder: '1024x1024, 2K, 4K', description: tr('imageSizesHint') }),
       h(Row, { label: tr('imageQuality'), control: choice([['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']], draft.quality, value => set('quality', value)) }),
       h(Field, { label: tr('imageCount'), name: 'image-count', type: 'number', value: draft.count, setValue: value => set('count', value) }),
       h(Row, { label: tr('imageReferences'), control: accessibility => h(Switch, { ...accessibility, checked: Boolean(draft.supports_reference_images), onChange: value => set('supports_reference_images', value) }) }),
@@ -103,6 +101,93 @@ function ImageGeneration({ state, tr, run }) {
       button(tr('imageClear'), () => run('clear-image-generation')),
     ),
     result ? note(result) : null,
+  );
+}
+
+function MediaProviders({ kind, state, tr, run }) {
+  const section = state.media_generation ?? { providers: [], models: [] };
+  const emptyProvider = { id:'', kind, name:'', base_url:'https://api.example.com/v1',
+    adapter:kind==='image'?'openai_images':'openai_videos', api_key:'' };
+  const [draft, setDraft] = useState(emptyProvider);
+  const [modelDraft, setModelDraft] = useState(null);
+  const [result, setResult] = useState('');
+  const adapters = kind === 'image'
+    ? [['openai_images','OpenAI Images'],['gemini_images','Gemini Images'],['gateway_images','Gateway Images'],['generic_async_images','AXHub Async API']]
+    : [['openai_videos','OpenAI Videos'],['gemini_veo','Veo (Vertex AI REST)'],['generic_async','AXHub Async API']];
+  const set = (key, value) => setDraft(current => ({ ...current, [key]:value }));
+  async function saveProvider() {
+    const id = draft.id.trim().toLowerCase().replace(/[^a-z0-9_.-]+/g,'-');
+    await run('save-media-provider', { ...draft, id, kind });
+    setDraft(emptyProvider); setResult(tr('mediaProviderSaved'));
+  }
+  async function saveModel() {
+    const { provider_id, id:existingId, name, default:isDefault } = modelDraft;
+    const model = modelDraft.model.trim();
+    if (!model) { setResult(tr('mediaModelRequired')); return; }
+    const id = existingId || `${kind}-${crypto.randomUUID()}`;
+    await run('save-media-model',{ id, kind, provider_id, model, name:name.trim() || model, default:isDefault });
+    setModelDraft(null); setResult(tr('mediaModelSaved'));
+  }
+  return h(Group,null,
+    h(Group.Header,{title:tr(kind==='image'?'imageGeneration':'videoGeneration'),
+      subtitle:tr(kind==='image'?'imageGenerationSub':'videoGenerationSub')}),
+    ...section.providers.filter(provider=>provider.kind===kind).map(provider=>h(Block,{key:provider.id},
+      h(Row,{label:provider.name,description:`${provider.adapter} · ${provider.base_url}`,control:actions(
+        h(Switch,{checked:provider.enabled!==false,'aria-label':`${tr('mediaProviderEnabled')}: ${provider.name}`,
+          onChange:enabled=>run('save-media-provider',{...provider,api_key:'',enabled})}),
+        button(tr('edit'),()=>setDraft({...provider,api_key:'',existing:true})),
+        button(tr('mediaRemove'),()=>run('remove-media-provider',{id:provider.id,kind})))}),
+      ...section.models.filter(model=>model.provider_id===provider.id&&model.kind===kind).map(model=>
+        h(Row,{key:model.id,label:model.name,description:model.model,control:actions(
+          button(tr('edit'),()=>setModelDraft({...model,default:Boolean(model.default||state.default_model===model.id)})),
+          button(tr('mediaRemove'),()=>run('remove-media-model',{id:model.id})))})),
+      button(tr('mediaAddModel'),()=>setModelDraft({provider_id:provider.id,model:'',name:'',default:false}))
+    )),
+    modelDraft && h(Block,null,
+      h(Field,{label:tr('mediaModelId'),name:`${kind}-model-id`,value:modelDraft.model,setValue:model=>setModelDraft(previous=>({...previous,model}))}),
+      h(Field,{label:tr('mediaDisplayName'),name:`${kind}-model-name`,value:modelDraft.name,setValue:name=>setModelDraft(previous=>({...previous,name}))}),
+      h(Row,{label:tr('makeDefault'),control:accessibility=>h(Switch,{...accessibility,checked:modelDraft.default===true,onChange:value=>setModelDraft(previous=>({...previous,default:value}))})}),
+      actions(button(tr('save'),saveModel),button(tr('cancel'),()=>setModelDraft(null)))),
+    h(Block,null,
+      h(Group.Header,{title:tr(draft.existing?'edit':'mediaAddProvider')}),
+      h(Field,{label:tr('mediaProviderId'),name:`${kind}-provider-id`,value:draft.id,setValue:value=>set('id',value),disabled:draft.existing}),
+      h(Field,{label:tr('mediaProviderName'),name:`${kind}-provider-name`,value:draft.name,setValue:value=>set('name',value)}),
+      h(Field,{label:tr('mediaBaseUrl'),name:`${kind}-base-url`,value:draft.base_url,setValue:value=>set('base_url',value),
+        placeholder:kind==='video'&&draft.adapter==='gemini_veo'?'https://REGION-aiplatform.googleapis.com/v1/projects/PROJECT/locations/REGION/publishers/google':undefined}),
+      h(Row,{label:tr('mediaAdapter'),control:choice(adapters,draft.adapter,value=>set('adapter',value))}),
+      draft.adapter==='generic_async_images'?note(tr('mediaGenericImageHint')):
+        draft.adapter==='generic_async'?note(tr('mediaGenericVideoHint')):null,
+      h(Field,{label:tr('mediaApiKey'),name:`${kind}-api-key`,type:'password',value:draft.api_key,setValue:value=>set('api_key',value),
+        placeholder:draft.has_key?tr('keySaved'):kind==='video'&&draft.adapter==='gemini_veo'?tr('mediaVeoCredentialHint'):undefined,
+        description:kind==='video'&&draft.adapter==='gemini_veo'?tr('mediaVeoCredentialHint'):undefined}),
+      actions(button(tr('mediaSaveProvider'),saveProvider),draft.existing&&button(tr('cancel'),()=>setDraft(emptyProvider)))
+    ),
+    result?note(result):null
+  );
+}
+
+function ModelOrder({state,tr,run}) {
+  const models=state.selectable_models??state.models??[];
+  const ids=models.map(model=>model.id);
+  const order=ids;
+  async function move(index,delta){
+    const next=[...order],target=index+delta;
+    if(target<0||target>=next.length)return;
+    [next[index],next[target]]=[next[target],next[index]];
+    await run('reorder-models',{order:next});
+  }
+  return h(Group,null,h(Group.Header,{title:tr('modelOrder'),subtitle:tr('modelOrderSub')}),
+    h(Block,null,...order.map((id,index)=>{
+      const model=models.find(value=>value.id===id);
+      if(!model)return null;
+      const kind=model.image_generation?tr('mediaImage'):model.video_generation?tr('mediaVideo'):tr('mediaTextModel');
+      const provider=model.media_provider_name??state.providers.find(provider=>provider.id===model.provider_id)?.name??model.provider_id;
+      const row=h(Row,{key:id,label:`${index+1}. ${model.name??model.display_name}`,description:`${kind}${provider?` · ${provider}`:''}`,
+        control:actions(button(tr('moveUp'),()=>move(index,-1),{disabled:index===0}),button(tr('moveDown'),()=>move(index,1),{disabled:index===order.length-1}))});
+      return h('div',{key:id,draggable:true,onDragStart:event=>event.dataTransfer.setData('text/plain',id),
+        onDragOver:event=>event.preventDefault(),onDrop:event=>{event.preventDefault();const from=order.indexOf(event.dataTransfer.getData('text/plain'));if(from<0)return;const next=[...order];next.splice(index,0,next.splice(from,1)[0]);run('reorder-models',{order:next}).catch(()=>{});}},row);
+    })),
+    button(tr('modelOrderReset'),()=>run('reset-model-order'))
   );
 }
 
@@ -358,7 +443,13 @@ export function AxhubSettings() {
     error ? h('div', { key: 'error' }, note(error, true)) : null,
     h('div', { key: page, 'aria-busy': pending }, state == null ? note(tr('starting')) :
       page === 'providers' || page === 'models' ? h(Records, { kind: page, state, tr, run, navigate: setPage }) :
-      page === 'imageGeneration' ? h(ImageGeneration, { state, tr, run }) :
+      page === 'imageGeneration' ? h(React.Fragment,null,
+        h('details', { className: 'axhub-legacy-image-settings', open: state.image_generation?.enabled || undefined },
+          h('summary', { className: 'cursor-pointer text-sm text-secondary' }, tr('mediaLegacyImage')),
+          h(LegacyImageGeneration, { state, tr, run })),
+        h(MediaProviders,{kind:'image',state,tr,run})) :
+      page === 'videoGeneration' ? h(MediaProviders,{kind:'video',state,tr,run}) :
+      page === 'modelOrder' ? h(ModelOrder,{state,tr,run}) :
       page === 'builtins' ? h(BuiltinProviderSettings, { tr }) :
       page === 'about' ? h(About, { state, tr }) :
         page === 'instructions' ? h(Instructions, { state, tr, run }) : page === 'accounts' ? h(Accounts, { state, tr, run }) : h(Runtime, { state, tr, run })),

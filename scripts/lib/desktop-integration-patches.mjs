@@ -53,11 +53,24 @@ export function patchNativeDraftBindings(source) {
   );
   source = replace(source,
     'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`thread/start`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:r.thread.id});return r}',
-    'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`model/list`){let label=globalThis.__axhubSetupLabel?.();if(label)for(let model of r.data??[])if(model.id===`axhub-setup`)model.displayName=label}if(globalThis.axhubBridge&&this.hostId===`local`&&e===`thread/start`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:r.thread.id});return r}',
+    'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`model/list`){let label=globalThis.__axhubSetupLabel?.();if(label)for(let model of r.data??[])if(model.id===`axhub-setup`)model.displayName=label;if(Array.isArray(r.data))r.data=globalThis.__axhubDisplayModels?.(r.data)??r.data}if(globalThis.axhubBridge&&this.hostId===`local`&&e===`thread/start`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:r.thread.id});return r}',
   );
   return replace(source,
     'return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)',
     'if(globalThis.axhubBridge&&this.hostId===`local`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:a.thread.id});return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)');
+}
+
+export function patchNativeActivity(source) {
+  source = replace(source,
+    'onNotification(e,t,n=null,r,i=Date.now()){if(this.assertActive(),this.threadExecution==null)',
+    'onNotification(e,t,n=null,r,i=Date.now()){if(this.hostId===`local`)globalThis.__axhubActivity?.(e,t,i);if(this.assertActive(),this.threadExecution==null)',
+  );
+  source = replace(source,
+    'let r=await(e===`config/read`?this.sendConfigReadRequest',
+    'let axActivity=this.hostId===`local`&&e===`turn/start`?globalThis.__axhubActivity:void 0,axParams={threadId:t?.threadId};axActivity?.(`axhub/turn-sent`,axParams);let r;try{r=await(e===`config/read`?this.sendConfigReadRequest');
+  return replace(source,
+    'timeoutMs:Afn}:n));if(globalThis.axhubBridge&&this.hostId===`local`&&e===`model/list`)',
+    'timeoutMs:Afn}:n))}catch(error){axActivity?.(`axhub/turn-send-failed`,axParams);throw error}if(globalThis.axhubBridge&&this.hostId===`local`&&e===`model/list`)');
 }
 
 export function patchSettingsRegistry(source) {
@@ -183,11 +196,13 @@ export function patchEffortPicker(source) {
     'children:VAe}),(0,hW.jsx)(tU,{model:Ae,displayName:ke?.displayName,stripGptPrefix:!0})',
     'children:VAe}),(0,hW.jsx)(tU,{model:Ae,displayName:axhubModelName,stripGptPrefix:!0})');
   source = replace(source, `j.formatMessage(${descriptor})`, 'j.formatMessage(IH[Ze.reasoningEffort])');
+  source = replace(source, 'function $4e(e){let{reasoningEffort:t}=e;return t!==`persistent`}',
+    'function $4e(e){let{reasoningEffort:t}=e;return Boolean(globalThis.axhubBridge)||t!==`persistent`}');
   return source;
 }
 
 export function patchEffortLocale(source, locale) {
-  const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+  const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
   const labels = reasoningLabels[localeFor(locale)];
   for (const [index, effort] of efforts.entries()) {
     const key = `composer.mode.local.reasoning.${effort}.label${effort === 'low' ? '.v2' : ''}`;

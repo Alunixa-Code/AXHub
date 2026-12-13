@@ -3,7 +3,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { createBackgroundMedia } = require('./local-media.cjs');
 
-async function startControl(store) {
+async function startControl(store, emitActivity = () => {}) {
   const token = crypto.randomBytes(32).toString('hex');
   const expected = Buffer.from(`Bearer ${token}`);
   const media = createBackgroundMedia(store);
@@ -18,14 +18,59 @@ async function startControl(store) {
     if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
       response.writeHead(401); response.end('{"error":"unauthorized"}'); return;
     }
-    if (request.headers.origin || request.method !== 'GET') {
+    if (request.headers.origin) {
       response.writeHead(403); response.end('{"error":"forbidden"}'); return;
     }
     let url;
     try { url = new URL(request.url, 'http://127.0.0.1'); } catch { response.writeHead(400); response.end('{"error":"invalid_request"}'); return; }
-    if (url.pathname !== '/runtime' && url.pathname !== '/imagegen') { response.writeHead(404); response.end('{"error":"not_found"}'); return; }
+    if (url.pathname === '/media-register' && request.method === 'POST') {
+      let raw = '';
+      let bodySize = 0;
+      let tooLarge = false;
+      request.setEncoding('utf8');
+      request.on('data', chunk => {
+        bodySize += Buffer.byteLength(chunk);
+        if (bodySize > 8192) tooLarge = true;
+        else if (!tooLarge) raw += chunk;
+      });
+      request.on('end', () => {
+        try {
+          if (tooLarge) { response.writeHead(413).end(); return; }
+          const input = JSON.parse(raw);
+          void media.registerGenerated(String(input.path ?? ''), String(input.mime_type ?? ''))
+            .then(pathname => {
+              response.end(JSON.stringify({ url: `${controlUrl}${pathname}` }));
+            })
+            .catch(() => {
+              if (!response.destroyed) { response.writeHead(400); response.end('{"error":"media_unavailable"}'); }
+            });
+        } catch {
+          response.writeHead(400); response.end('{"error":"invalid_request"}');
+        }
+      });
+      return;
+    }
+    if (url.pathname === '/activity' && request.method === 'GET') {
+      const event = Object.fromEntries(url.searchParams);
+      if (!/^[a-f0-9-]{36}$/i.test(event.threadId ?? '') ||
+          !/^ax-[a-f0-9]{32}$/.test(event.id ?? '') ||
+          !['activityRequest', 'activityImage', 'activityVideo'].includes(event.kind) ||
+          !['start', 'polling', 'end'].includes(event.phase)) {
+        response.writeHead(400).end(); return;
+      }
+      const label = value => typeof value === 'string' && value.length <= 72 &&
+        /^[\p{L}\p{N}_. -]+$/u.test(value) &&
+        !/\b(?:gh[pousr]_|github_pat_|(?:sk|cf[au]t)[-_])|[a-z0-9_-]{24,}/i.test(value) ? value : '';
+      emitActivity({ threadId: event.threadId, id: event.id, kind: event.kind, phase: event.phase,
+        provider: label(event.provider), model: label(event.model) });
+      response.writeHead(204).end(); return;
+    }
+    if (request.method !== 'GET') { response.writeHead(405).end(); return; }
+    if (url.pathname !== '/runtime' && url.pathname !== '/imagegen' && url.pathname !== '/media') { response.writeHead(404); response.end('{"error":"not_found"}'); return; }
     try {
-      const result = url.pathname === '/imagegen'
+      const result = url.pathname === '/media'
+        ? store.mediaRuntime(url.searchParams.get('kind') ?? '', url.searchParams.get('model') ?? '')
+        : url.pathname === '/imagegen'
         ? store.imageGenerationRuntime()
         : store.runtime(url.searchParams.get('thread') ?? '', url.searchParams.get('model') ?? '');
       response.end(JSON.stringify(result));
@@ -38,9 +83,9 @@ async function startControl(store) {
   server.keepAliveTimeout = 1000;
   server.maxConnections = 64;
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  const url = `http://127.0.0.1:${server.address().port}`;
-  store.backgroundMediaUrl = source => `${url}${media.route(source)}`;
-  return { url, token, close: () => new Promise(resolve => {
+  const controlUrl = `http://127.0.0.1:${server.address().port}`;
+  store.backgroundMediaUrl = source => `${controlUrl}${media.route(source)}`;
+  return { url:controlUrl, token, close: () => new Promise(resolve => {
     delete store.backgroundMediaUrl;
     server.close(resolve); server.closeAllConnections();
   }) };

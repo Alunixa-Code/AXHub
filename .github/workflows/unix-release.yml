@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 180
     env:
       GH_TOKEN: ${{ github.token }}
-      AXHUB_BUILD_JOBS: ${{ matrix.platform == 'linux' && '2' || '3' }}
+      AXHUB_BUILD_JOBS: '4'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +52,7 @@ jobs:
           cache: false
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.95.0
+          toolchain: 1.99.1
       - name: Validate target release and host
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
@@ -135,7 +135,7 @@ jobs:
           node -e 'const fs=require("fs"),path=require("path");const root=process.cwd();for(const name of [".build/cargo-target",".build/v8"]){const target=path.resolve(root,name);if(!target.startsWith(root+path.sep))throw Error("Unsafe cleanup");fs.rmSync(target,{recursive:true,force:true})}'
           df -h .
       - name: Rust regression tests
-        run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml -j 3
+        run: cargo +1.99.1 test --locked --manifest-path backend/native/Cargo.toml -j 4
       - name: Patch desktop and create native stage
         run: |
           node scripts/patch-desktop.mjs

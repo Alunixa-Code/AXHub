@@ -22,6 +22,7 @@ const suffix = process.platform === 'win32' ? '.exe' : '';
 const backend = path.join(stage.resources,'bin',`codex${suffix}`);
 const proxy = path.join(stage.resources,'bin',`CLIProxyAPI${suffix}`);
 const archive = path.join(stage.resources,'app.asar');
+const webviewArchive = path.join(stage.resources,'webview.asar');
 const backendOnly = process.argv.includes('--backend-only');
 const desktopOnly = process.argv.includes('--desktop-only');
 const read = file => JSON.parse(fs.readFileSync(file,'utf8'));
@@ -39,6 +40,16 @@ assert.equal(await digest(backend),stage.backendSha256);
 assert.equal(await digest(proxy),stage.proxySha256);
 if(stage.vaultSha256)assert.equal(await digest(path.join(stage.resources,'bin/axhub-vault.exe')),stage.vaultSha256);
 assert.equal(await digest(archive),stage.patchedArchiveSha256);
+if(stage.patchedWebviewArchiveSha256){
+  assert.equal(await digest(webviewArchive),stage.patchedWebviewArchiveSha256);
+  const {webviewEntry}=JSON.parse(fs.readFileSync(path.join(artifacts,'desktop-patches.json'),'utf8'));
+  assert.equal(asar.statFile(webviewArchive,webviewEntry).size>0,true);
+  for(const file of fs.readdirSync(path.join(root,'desktop/renderer'))){
+    if(!/\.(?:js|css|json)$/.test(file))continue;
+    const bundled=asar.extractFile(webviewArchive,path.join('webview/assets',file).split(path.sep).join(path.sep));
+    assert(bundled.length>0,`Split renderer asset missing: ${file}`);
+  }
+}
 report.proxyManagement=await verifyProxyManagement(proxy);
 const fuses = await getCurrentFuseWire(stage.fuseTarget);
 assert.equal(fuses[FuseV1Options.EnableEmbeddedAsarIntegrityValidation],48);
@@ -53,6 +64,15 @@ for (const file of [
   'webview/assets/axhub-entry.js','webview/assets/axhub.css','webview/assets/i18n.js',
   'webview/assets/axhub-diff-viewport.js','webview/assets/diff-viewport.js','webview/assets/diff-limits.js',
 ]) assert(asar.extractFile(archive,path.normalize(file)).length);
+if(stage.patchedWebviewArchiveSha256){
+  const {webviewEntry}=JSON.parse(fs.readFileSync(path.join(artifacts,'desktop-patches.json'),'utf8'));
+  assert(asar.statFile(webviewArchive,webviewEntry).size>0);
+  for(const file of fs.readdirSync(path.join(root,'desktop/renderer'))){
+    if(!/\.(?:js|css|json)$/.test(file))continue;
+    const name=`webview/assets/${file}`;
+    assert.equal(asar.statFile(webviewArchive,name).size,fs.statSync(path.join(root,'desktop/renderer',file)).size,name);
+  }
+}
 for (const name of ['codex-LICENSE.txt','codex-NOTICE.txt','CLIProxyAPI-LICENSE.txt','rusty-v8-LICENSE.txt','AXHub-NOTICES.md']) {
   assert(fs.statSync(path.join(stage.resources, 'licenses', name)).size > 0, `Bundled notice is missing: ${name}`);
 }

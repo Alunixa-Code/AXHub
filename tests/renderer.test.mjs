@@ -6,14 +6,15 @@ import { reasoningLabels } from '../desktop/renderer/effort-labels.js';
 import { patchEffortLocale } from '../scripts/lib/desktop-integration-patches.mjs';
 import { parseImagegen } from '../desktop/renderer/axhub-media.js';
 
-test('native effort labels cover all eight slider stops in every supported language',()=>{
+test('native effort labels cover current and legacy levels in every supported language',()=>{
   for(const locale of Object.keys(dictionaries)){
-    assert.equal(reasoningLabels[locale].length,8);
-    assert.equal(new Set(reasoningLabels[locale]).size,8);
-    const source='"composer.mode.local.reasoning.max.label":`Max`,"composer.mode.local.reasoning.ultra.label":`Ultra`';
+    assert.equal(reasoningLabels[locale].length,9);
+    assert.equal(new Set(reasoningLabels[locale]).size,9);
+    const source='"composer.mode.local.reasoning.max.label":`Max`,"composer.mode.local.reasoning.ultra.label":`Ultra`,"composer.mode.local.reasoning.persistent.label":`Persistent`';
     const patched=patchEffortLocale(source,locale);
     assert(patched.includes(JSON.stringify(reasoningLabels[locale][6])));
     assert(patched.includes(JSON.stringify(reasoningLabels[locale][7])));
+    assert(patched.includes(JSON.stringify(reasoningLabels[locale][8])));
   }
 });
 

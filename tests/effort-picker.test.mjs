@@ -17,7 +17,8 @@ const require = createRequire(import.meta.url);
 const asar = require('@electron/asar');
 const { HubStore } = require('../desktop/store.cjs');
 const root = path.resolve(import.meta.dirname, '..');
-const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
+const pickerEfforts = ['low', 'medium', 'high', 'xhigh', 'max', 'persistent'];
 const baseline = path.join(root, '.build/upstream/runtime/resources/app.asar');
 const archive = process.env.AXHUB_TEST_ASAR || baseline;
 const binary = process.env.AXHUB_TEST_BACKEND || path.join(root, '.build/bin/codex.exe');
@@ -46,7 +47,7 @@ function project(models, { local = true, hostId = 'local', source = patched.init
     axhubBridge: local ? {} : undefined, X: {}, Ot: (_store, options) => options, wu: null,
     oHe: () => ['models'], Gli: 'enabled', Bli: 'available', ul: 'flags', Lu: 'hosts',
     wn: { FIVE_MINUTES: 300_000 },
-    kee: effort => efforts.includes(effort) || effort === 'persistent',
+    kee: effort => efforts.includes(effort),
   });
   const callback = vm.runInContext(`(${source.slice(query.start, query.end)})`, context);
   for (const name of ['Ali', 'jli']) vm.runInContext(functionSource(source, name), context);
@@ -122,7 +123,7 @@ function sliderProps(selections, selected) {
   const jsx = (type, props) => ({ type, props });
   const formatter = { formatMessage: descriptor => descriptor.defaultMessage };
   const context = vm.createContext({
-    t3e: { c: count => Array(count).fill(Symbol.for('react.memo_cache_sentinel')) },
+    axhubBridge: {}, t3e: { c: count => Array(count).fill(Symbol.for('react.memo_cache_sentinel')) },
     GH: { useId: () => 'fixture', useState: value => [value, () => {}] },
     Ve: () => formatter, KH: { jsx, jsxs: jsx, Fragment: 'fragment' },
     UH: {}, q: 'message', RH: {}, Ud: { Item: 'item' }, VH: 'slider', KR: 'fixture',
@@ -151,27 +152,27 @@ function sliderProps(selections, selected) {
   return { options: JSON.parse(JSON.stringify(slider.props.options)), next: selection };
 }
 
-test('every model template includes the complete low through ultra range', () => {
+test('every model template includes the complete low through persistent range', () => {
   const template = JSON.parse(fs.readFileSync(path.join(root, 'desktop/model-template.json'), 'utf8'));
   for (const model of template.models) {
     const levels = model.supported_reasoning_levels.map(level => level.effort);
-    for (const effort of efforts.slice(2)) assert(levels.includes(effort), `${model.slug}: ${effort}`);
+    for (const effort of pickerEfforts) assert(levels.includes(effort), `${model.slug}: ${effort}`);
   }
 });
 
-test('native model query preserves max/ultra locally despite four-stop preferences and a disabled ultra flag', { skip: !nativeAvailable }, () => {
+test('native model query preserves max/ultra/persistent locally despite four-stop preferences and a disabled ultra flag', { skip: !nativeAvailable }, () => {
   const models = [{
     model: 'fixture', displayName: 'Fixture', isDefault: true, hidden: false,
     supportedReasoningEfforts: efforts.map(reasoningEffort => ({ reasoningEffort, description: reasoningEffort })),
   }];
   const before = project(models, { source: asset('app-initial-').source });
-  if (!process.env.AXHUB_TEST_ASAR) assert.deepEqual(before.models[0].supportedReasoningEfforts.map(option => option.reasoningEffort), efforts.slice(2, 6));
+  if (!process.env.AXHUB_TEST_ASAR) assert.deepEqual(before.models[0].supportedReasoningEfforts.map(option => option.reasoningEffort), [...pickerEfforts.slice(0, 4), 'persistent']);
   const after = project(models);
   assert.deepEqual(after.models[0].supportedReasoningEfforts.map(option => option.reasoningEffort), efforts);
   assert(after.hasModelSupportingMaxReasoningEffort);
   assert(after.hasModelSupportingUltraReasoningEffort);
   const remote = project(models, { hostId: 'remote' });
-  assert.deepEqual(remote.models[0].supportedReasoningEfforts.map(option => option.reasoningEffort), efforts.slice(2, 6));
+  assert.deepEqual(remote.models[0].supportedReasoningEfforts.map(option => option.reasoningEffort), [...pickerEfforts.slice(0, 4), 'persistent']);
   const selections = nativeSelections(after.models);
   assert.deepEqual(selections.map(selection => selection.reasoningEffort), efforts);
   for (const [index, selected] of selections.entries()) {
@@ -183,7 +184,7 @@ test('native model query preserves max/ultra locally despite four-stop preferenc
       assert(!/Select effort|选择强度/.test(label));
     }
     const rendered = sliderProps(selections, selected);
-    assert.equal(rendered.options.length, 8);
+    assert.equal(rendered.options.length, efforts.length);
     assert.equal(rendered.next.reasoningEffort, efforts[Math.min(index + 1, efforts.length - 1)]);
   }
   assert.equal(patchNativeModels(patched.initial), patched.initial);
@@ -241,7 +242,7 @@ test('local third-party sessions are allowed to select speed tiers', { skip: !na
   assert.equal(allowed('local', undefined), false);
 });
 
-test('actual app-server catalogue drives the native visual slider through Max and Ultra', {
+test('actual app-server catalogue drives the native visual slider through Max and Persistent', {
   skip: process.platform !== 'win32' || !nativeAvailable || !fs.existsSync(binary), timeout: 60_000,
 }, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-native-effort-'));
@@ -278,11 +279,11 @@ test('actual app-server catalogue drives the native visual slider through Max an
   for (const kernel of ['codex', 'claude', 'dsh']) {
     const model = response.data.find(model => model.id === kernel);
     assert(model, kernel);
-    assert.deepEqual(model.supportedReasoningEfforts.map(option => option.reasoningEffort), efforts, kernel);
+    assert.deepEqual(model.supportedReasoningEfforts.map(option => option.reasoningEffort), pickerEfforts, kernel);
   }
   store.saveModel({ id: 'live', name: 'Live catalogue', provider_id: 'p', model: 'fixture-live', kernel: 'codex' });
   const refreshed = await rpc.call('model/list', { limit: 100, includeHidden: true });
-  assert.deepEqual(refreshed.data.find(model => model.id === 'live').supportedReasoningEfforts.map(option => option.reasoningEffort), efforts);
+  assert.deepEqual(refreshed.data.find(model => model.id === 'live').supportedReasoningEfforts.map(option => option.reasoningEffort), pickerEfforts);
   const models = project(response.data).models;
   const selections = nativeSelections(models).filter(selection => selection.model === 'codex');
   const selected = selections.find(selection => selection.reasoningEffort === 'medium');
@@ -327,15 +328,15 @@ client().createRoot(document.getElementById('fixture')).render(React.createEleme
   await slider.waitFor({ state: 'visible', timeout: 5000 }).catch(async error => {
     throw new Error(`${error.message}\n${(await page.locator('body').innerHTML()).slice(0, 6000)}\n${errors.join('\n')}`);
   });
-  assert.equal(await slider.getAttribute('aria-valuemax'), '7');
+  assert.equal(await slider.getAttribute('aria-valuemax'), String(pickerEfforts.length - 1));
   const renderedStops = await page.locator('[data-model-picker-power-slider] [data-selected]').count();
-  assert.equal(renderedStops, 8);
+  assert.equal(renderedStops, pickerEfforts.length);
   const track = page.locator('[data-model-picker-power-slider]').locator('[data-orientation="horizontal"]').first();
   const bounds = await track.boundingBox();
   assert(bounds?.width > 100);
   await slider.focus();
   await page.keyboard.press('End');
-  await page.waitForFunction(() => window.selectedOption.endsWith(':ultra'));
+  await page.waitForFunction(() => window.selectedOption.endsWith(':persistent'));
   await page.keyboard.press('ArrowLeft');
   await page.waitForFunction(() => window.selectedOption.endsWith(':max'));
   await page.keyboard.press('ArrowLeft');
@@ -345,15 +346,15 @@ client().createRoot(document.getElementById('fixture')).render(React.createEleme
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width - 1, bounds.y + bounds.height / 2, { steps: 8 });
   await page.mouse.up();
-  await page.waitForFunction(() => window.selectedOption.endsWith(':ultra'));
+  await page.waitForFunction(() => window.selectedOption.endsWith(':persistent'));
   assert.deepEqual(errors, []);
   const evidence = path.join(root, '.artifacts/effort-picker');
   fs.mkdirSync(evidence, { recursive: true });
   await page.screenshot({ path: path.join(evidence, 'native-slider.png') });
   fs.writeFileSync(path.join(evidence, 'verification.json'), JSON.stringify({
     archive, binary, efforts, catalogueModels: response.data.map(model => model.id),
-    liveCatalogueReload: true, nativeSliderMaximum: 7, renderedStops,
-    keyboardSelected: ['ultra', 'max', 'xhigh'], dragSelected: 'ultra',
+    liveCatalogueReload: true, nativeSliderMaximum: pickerEfforts.length - 1, renderedStops,
+    keyboardSelected: ['persistent', 'max', 'xhigh'], dragSelected: 'persistent',
     english: selections.map(selection => triggerText(selection, 'en')),
     chinese: selections.map(selection => triggerText(selection, 'zh-CN')),
   }, null, 2) + '\n');

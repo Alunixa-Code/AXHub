@@ -8,7 +8,7 @@ const root=process.cwd(),stage=JSON.parse(fs.readFileSync('.artifacts/stage-mani
 const releases=path.resolve('.artifacts/releases');
 const temporary=fs.mkdtempSync(path.resolve('.artifacts/installer-verification-'));
 async function verifyResources(resources){
-  for(const [name,hash]of [['app.asar',stage.patchedArchiveSha256],['bin/codex',stage.backendSha256],['bin/CLIProxyAPI',stage.proxySha256]])
+  for(const [name,hash]of [['app.asar',stage.patchedArchiveSha256],...(stage.patchedWebviewArchiveSha256?[['webview.asar',stage.patchedWebviewArchiveSha256]]:[]),['bin/codex',stage.backendSha256],['bin/CLIProxyAPI',stage.proxySha256]])
     if(await sha256(path.join(resources,name))!==hash)throw Error('Packaged installer differs from tested stage');
 }
 try{if(process.platform==='darwin'){

@@ -97,7 +97,7 @@ test('actual app-server routes all four protocols and preserves the three speed 
     assert.deepEqual(entry.serviceTiers.map(tier => tier.id), ['priority', 'ultrafast']);
     const { thread } = await rpc.call('thread/start', { cwd: workspace, model: modelId, ephemeral: true,
       sandbox: 'danger-full-access', approvalPolicy: 'never', config: { features: { fast_mode: false, ultrafast_mode: false } } });
-    for (const [tier, effort] of [[null, 'low'], ['priority', 'xhigh'], ['ultrafast', 'max'], [null, 'medium']]) {
+    for (const [tier, effort] of [[null, 'low'], ['priority', 'xhigh'], ['ultrafast', 'max'], [null, 'persistent'], [null, 'medium']]) {
       const after = rpc.events.length, count = captured.length;
       const { turn } = await rpc.call('turn/start', { threadId: thread.id, effort, serviceTier: tier,
         input: [{ type: 'text', text: 'hi', textElements: [] }] });
@@ -107,10 +107,10 @@ test('actual app-server routes all four protocols and preserves the three speed 
       const sent = captured.at(-1);
       assert.equal(sent.url, endpoint);
       const expected = {
-        responses: { low:'low', xhigh:'xhigh', max:'xhigh', medium:'medium' },
-        chat_completions: { low:'low', xhigh:'high', max:'max', medium:'high' },
-        anthropic_messages: { low:'low', xhigh:'high', max:'high', medium:'medium' },
-        gemini_native: { low:'low', xhigh:'high', max:'high', medium:'high' },
+        responses: { low:'low', xhigh:'xhigh', max:'xhigh', persistent:'persistent', medium:'medium' },
+        chat_completions: { low:'low', xhigh:'high', max:'max', persistent:'max', medium:'high' },
+        anthropic_messages: { low:'low', xhigh:'high', max:'high', persistent:'high', medium:'medium' },
+        gemini_native: { low:'low', xhigh:'high', max:'high', persistent:'high', medium:'high' },
       };
       const outbound = sent.body.reasoning?.effort ?? sent.body.reasoning_effort ??
         sent.body.output_config?.effort ?? sent.body.generationConfig?.thinkingConfig?.thinkingLevel;
@@ -125,7 +125,7 @@ test('actual app-server routes all four protocols and preserves the three speed 
         assert(!Object.hasOwn(sent.body, 'service_tier'));
       } else if (protocol === 'gemini_native') assert.equal(sent.body.serviceTier, 'priority');
       else assert.equal(sent.body.service_tier, tier);
-      results.push({ protocol, kernel, tier: tier ?? 'off', endpoint, completed: true });
+      results.push({ protocol, kernel, effort, outbound, tier: tier ?? 'off', endpoint, completed: true });
     }
   }
   const evidence = path.join(root, '.artifacts/protocol-speed');

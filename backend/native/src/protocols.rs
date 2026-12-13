@@ -501,7 +501,8 @@ fn effort_level(value: &str) -> Option<&'static str> {
         "high" | "extended" => Some("high"),
         "xhigh" | "extrahigh" => Some("xhigh"),
         "max" => Some("max"),
-        "ultra" | "persistent" => Some("ultra"),
+        "ultra" => Some("ultra"),
+        "persistent" => Some("persistent"),
         _ => None,
     }
 }
@@ -511,8 +512,8 @@ fn openai_effort(model: &str, effort: &'static str) -> &'static str {
     let modern = family.starts_with("gpt-5.") || family.starts_with("gpt-6");
     match effort {
         "minimal" if modern => "low",
-        "max" | "ultra" | "xhigh" if modern => "xhigh",
-        "max" | "ultra" | "xhigh" => "high",
+        "max" | "ultra" | "persistent" | "xhigh" if modern => "xhigh",
+        "max" | "ultra" | "persistent" | "xhigh" => "high",
         value => value,
     }
 }
@@ -521,7 +522,7 @@ fn log_effort(request: &NativeRequest, body: &Value) {
     let selected = request.route.model.reasoning_effort.as_deref();
     let resolved = selected.and_then(effort_level).unwrap_or("unset");
     let ui = selected.filter(|value| matches!(*value,
-        "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra"
+        "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent"
     )).unwrap_or(if selected.is_some() { "unknown" } else { "unset" });
     let (protocol, fields): (&str, &[(&str, &str)]) = match request.route.provider.protocol {
         NativeProtocol::Responses => ("responses", &[("reasoning.effort", "/reasoning/effort")]),
@@ -650,7 +651,10 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
         NativeProtocol::Responses => {
             let mut body = json!({"model":model,"instructions":request.instructions,"input":responses_input(&request.input),"tools":request.tools,"stream":true,"store":false,"parallel_tool_calls":true,"max_output_tokens":max,"include":["reasoning.encrypted_content"]});
             if let Some(effort) = effort {
-                let effort = openai_effort(model, effort);
+                let effort = match effort {
+                    "persistent" => "persistent",
+                    value => openai_effort(model, value),
+                };
                 body["reasoning"] = json!({"effort":effort,"summary":"auto"});
             }
             (format!("{base}/responses"), body)
@@ -682,7 +686,7 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
                     body["thinking"] = json!({"type": if effort == "none" { "disabled" } else { "enabled" }});
                     match effort {
                         "none" => None,
-                        "max" | "ultra" => Some("max"),
+                        "max" | "ultra" | "persistent" => Some("max"),
                         "minimal" | "low" => Some("low"),
                         _ => Some("high"),
                     }
@@ -715,7 +719,7 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
                 body["output_config"] = json!({"effort": match effort {
                     Some("minimal" | "low") => "low",
                     Some("medium") => "medium",
-                    Some("max" | "ultra") if model.contains("claude-opus-4-6") => "max",
+                    Some("max" | "ultra" | "persistent") if model.contains("claude-opus-4-6") => "max",
                     _ => "high",
                 }});
             } else if effort == Some("none") {
@@ -1369,7 +1373,7 @@ pub async fn stream_in_workspace(
     tx: mpsc::Sender<Result<NativeEvent>>,
     cwd: std::path::PathBuf,
 ) {
-    let result = if request.route.model.image_generation {
+    let result = if request.route.model.image_generation || request.route.model.video_generation {
         crate::tools::imagegen_stream(&request, &tx, &cwd).await
     } else {
         stream_inner(&request, &tx).await
@@ -1500,6 +1504,12 @@ async fn stream_inner(
             }
         }
         let detail = http_error_detail(&bytes, request);
+        if status == 400
+            && prepared.body.pointer("/reasoning/effort").and_then(Value::as_str) == Some("persistent")
+        {
+            // Keep the relay body in the user-facing error, not the persistent log.
+            eprintln!("AXHUB_UPSTREAM_REJECTED status=400 protocol=responses effort=persistent");
+        }
         if downgrade_review_format(request, &mut prepared.body, status, &detail) {
             continue;
         }

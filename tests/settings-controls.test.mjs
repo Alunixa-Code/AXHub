@@ -131,8 +131,8 @@ window.showSettings();window.disposeComposer=mountComposerRoute();`;
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
   const tr = dictionaries.en, results = [];
   const tab = name => page.locator('nav[aria-label=AXHub]').getByRole('button', { name, exact: true });
-  async function select(current, next) {
-    await page.getByRole('button', { name: current, exact: true }).click();
+  async function select(current, next, scope = page) {
+    await scope.getByRole('button', { name: current, exact: true }).click();
     const item = page.getByRole('menuitemradio', { name: next, exact: true });
     await item.waitFor({ state: 'visible', timeout: 5000 });
     await item.scrollIntoViewIfNeeded();
@@ -231,8 +231,10 @@ window.showSettings();window.disposeComposer=mountComposerRoute();`;
   await wrongForm.waitFor({ state: 'hidden' });
   assert.equal(calls.filter(call => call.action === 'confirm').length, confirmationsBefore + 1);
   await tab(tr.imageGeneration).click();
-  await select('OpenAI Images', 'Gemini Native');
-  await select('Auto', 'High');
+  await page.getByText(tr.mediaLegacyImage, { exact: true }).click();
+  const legacyImage = page.locator('details.axhub-legacy-image-settings');
+  await select('OpenAI Images', 'Gemini Native', legacyImage);
+  await select('Auto', 'High', legacyImage);
   await tab(tr.instructions).click();
   await select(tr.global, 'Claude Code');
   await page.locator('[name=instructions]').fill('Fixture instruction');

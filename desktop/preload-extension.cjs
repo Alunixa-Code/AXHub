@@ -12,6 +12,11 @@
       ipcRenderer.on('axhub:changed', listener);
       return () => ipcRenderer.removeListener('axhub:changed', listener);
     },
+    onActivity: callback => {
+      const listener = (_event, value) => callback(value);
+      ipcRenderer.on('axhub:activity', listener);
+      return () => ipcRenderer.removeListener('axhub:activity', listener);
+    },
     onOpenSettings: callback => {
       const listener = () => callback();
       ipcRenderer.on('axhub:open-settings', listener);

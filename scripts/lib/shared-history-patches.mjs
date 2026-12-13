@@ -12,7 +12,9 @@ export function patchSharedHistory({ patch, once, writeChanged, root, base, fs, 
     axhub_home: PathBuf,
     axhub_thread: String,
 `);
-    s = once(s, '        let state = match params {', `        let (axhub_thread, axhub_path) = match &params {
+    const recorderState = /^        let (?:mut )?state = match params \{$/m.exec(s)?.[0];
+    if (!recorderState) throw new Error('Missing rollout recorder state');
+    s = once(s, recorderState, `        let (axhub_thread, axhub_path) = match &params {
             RolloutRecorderParams::Create { conversation_id, .. } => (conversation_id.to_string(), None),
             RolloutRecorderParams::Resume { path } => {
                 let meta = crate::read_session_meta_line(path).await?;
@@ -22,7 +24,7 @@ export function patchSharedHistory({ patch, once, writeChanged, root, base, fs, 
         let axhub_identity = if std::env::var_os("AXHUB_MODE").is_some() {
             Some(crate::axhub_shared_history::identity(config.codex_home(), &axhub_thread, axhub_path)?)
         } else { None };
-        let state = match params {`);
+${recorderState}`);
     s = once(s, 'model_provider: Some(config.model_provider_id().to_string()),', `model_provider: Some(axhub_identity.as_ref().map(|i| i.model_provider.clone())
                         .unwrap_or_else(|| config.model_provider_id().to_string())),`);
     s = once(s, '        Ok(Self {\n            tx,\n            writer_task,\n            rollout_path,\n', `        Ok(Self {
@@ -163,7 +165,7 @@ fn merge_persisted_resume_metadata(
             }
             if let Some(effort) = resumed_history.history.iter().rev().find_map(|item| match item {
                 RolloutItem::TurnContext(context) => Some(context.effort.clone()),
-                RolloutItem::EventMsg(EventMsg::ThreadSettingsApplied(event))
+                RolloutItem::EventMsg { event: EventMsg::ThreadSettingsApplied(event), .. }
                     if event.thread_id == Some(resumed_history.conversation_id) =>
                         Some(event.thread_settings.reasoning_effort.clone()),
                 _ => None,

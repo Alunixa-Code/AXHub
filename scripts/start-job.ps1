@@ -8,7 +8,7 @@ New-Item -ItemType Directory -Force -Path '.build\jobs' | Out-Null
 $commands = @{
     dependencies = "Set-Location -LiteralPath '$root'; & npm.cmd install --no-audit --no-fund; exit `$LASTEXITCODE"
     proxy = "& '$root\scripts\build-proxy.ps1'"
-    'cargo-fetch' = "Set-Location -LiteralPath '$root\.references\codex\codex-rs'; & cargo +1.95.0 fetch; exit `$LASTEXITCODE"
+    'cargo-fetch' = "Set-Location -LiteralPath '$root\.references\codex\codex-rs'; & cargo +1.99.1 fetch; exit `$LASTEXITCODE"
     backend = "& '$root\scripts\build-backend.ps1'"
 }
 $jobScript = Join-Path $root ".build\jobs\$Job.ps1"

@@ -57,7 +57,7 @@ patch('cloud-config/src/bundle_loader.rs',s=>{
 patch('login/src/auth/storage.rs',s=>once(s,'    let commit_home = codex_home.clone();',
   '    let mode = if std::env::var_os("AXHUB_MODE").is_some() { AuthCredentialsStoreMode::Ephemeral } else { mode };\n    let commit_home = codex_home.clone();'));
 patch('core/src/guardian/reviewer_config.rs', s => once(s,
-  '    let turn = context.turn();\n    // Check before resolving:',
+  '    let turn = context.turn();\n    let (review_model, model_info) = resolve_catalog_review_model(',
   `    let turn = context.turn();
     if std::env::var_os("AXHUB_MODE").is_some() {
         return (codex_guardian_reviewer::ReviewModel {
@@ -66,7 +66,7 @@ patch('core/src/guardian/reviewer_config.rs', s => once(s,
             model_overridden: false, model_override: None,
         }, Arc::clone(&context.model_info));
     }
-    // Check before resolving:`));
+    let (review_model, model_info) = resolve_catalog_review_model(`));
 patch('core/src/guardian/review_session_setup.rs', s => once(s,
   '        let session = Arc::clone(&thread.session);',
   `        let session = Arc::clone(&thread.session);
@@ -96,7 +96,22 @@ for(const [source,dest] of [['axhub.rs','core/src/axhub.rs'],['axhub_compact.rs'
 }
 patch('core/Cargo.toml',s=>once(s,'[dependencies]','[dependencies]\naxhub-native = { path = "../axhub-native" }'));
 patch('core/src/lib.rs',s=>once(s,'mod client;','mod client;\nmod axhub;\nmod axhub_compact;'));
-patch('core/src/client.rs',s=>once(s,'        let wire_api = self.client.state.provider.info().wire_api;','        if std::env::var_os("AXHUB_MODE").is_some() {\n            return crate::axhub::stream(&self.client.state.thread_id.to_string(), &model_info.slug, prompt, effort, service_tier).await;\n        }\n        let wire_api = self.client.state.provider.info().wire_api;'));
+patch('core/src/client.rs',s=>once(s,'        let wire_api = self.client.state.provider.info().wire_api;',`        if std::env::var_os("AXHUB_MODE").is_some() {
+            let stream = crate::axhub::stream(
+                &self.client.state.thread_id.to_string(), &model_info.slug, prompt,
+                sampling.reasoning_effort, sampling.service_tier,
+            ).await?;
+            return Ok(OpenedModelResponse {
+                stream,
+                wait_for_output: false,
+                telemetry: session_telemetry.clone(),
+                trace: inference_trace.start_attempt(),
+                client: Arc::clone(&self.client.state),
+                interceptors: Vec::new(),
+                continuation: None,
+            });
+        }
+        let wire_api = self.client.state.provider.info().wire_api;`));
 patch('core/src/session/mod.rs',s=>once(s,'    let service_tier = configured_service_tier?;',
   '    let service_tier = configured_service_tier?;\n    if std::env::var_os("AXHUB_MODE").is_some() && matches!(service_tier.as_str(), "priority" | "ultrafast" | "default") {\n        return Some(service_tier);\n    }'));
 // The isolated host provider is a placeholder. Dispatch compaction from the
@@ -152,10 +167,8 @@ patch('core/src/session/async_compaction.rs',s=>once(s,
   '    std::env::var_os("AXHUB_MODE").is_none() && features.enabled(Feature::AsyncCompaction)',
 ));
 patch('core/src/compact.rs',s=>once(s,
-  `) -> CodexResult<String> {
-    let compaction_item = TurnItem::ContextCompaction(ContextCompactionItem::new());`,
-  `) -> CodexResult<String> {
-    if std::env::var_os("AXHUB_MODE").is_some()
+  '    let compaction_item = TurnItem::ContextCompaction(ContextCompactionItem::new());',
+  `    if std::env::var_os("AXHUB_MODE").is_some()
         && let Some(summary) = crate::axhub_compact::try_compact(
             &sess, &turn_context, &replacement_step_context, &world_state,
         ).await?

@@ -23,13 +23,30 @@ function byteRange(header, size) {
 function createBackgroundMedia(store) {
   const capability = crypto.randomBytes(32).toString('hex');
   const route = source => `/axhub-media/${capability}/${crypto.createHash('sha256').update(source).digest('hex')}`;
+  async function registerGenerated(source, mime) {
+    if (!path.isAbsolute(source) || !['video/mp4', 'video/webm', 'video/quicktime'].includes(mime))
+      throw new Error('Invalid generated media registration');
+    store.registerGeneratedMedia(source,mime);
+    const canonical = path.resolve(source);
+    const extension = path.extname(canonical).toLowerCase();
+    if (!['.mp4', '.webm', '.mov'].includes(extension) || MEDIA_TYPES[extension] !== mime)
+      throw new Error('Generated video type does not match its saved file');
+    const file = await fs.promises.open(canonical, 'r');
+    try { if (!(await file.stat()).isFile()) throw new Error('Generated video file is unavailable'); }
+    finally { await file.close(); }
+    return route(canonical);
+  }
   return {
     route,
+    registerGenerated,
     async serve(request, response) {
-      const source = [store.data.background?.source_path, store.data.startup_animation?.source_path]
-        .filter(Boolean).find(source => new URL(request.url, 'http://127.0.0.1').pathname === route(source));
-      const type = source && MEDIA_TYPES[path.extname(source).toLowerCase()];
       const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
+      const source = [
+        ...[store.data.background?.source_path, store.data.startup_animation?.source_path].filter(Boolean),
+        ...[...store.generatedMedia].reverse().map(item=>item.path),
+      ].find(source => pathname === route(source));
+      const type = source && (store.generatedMedia.find(item=>item.path===source)?.mime_type
+        ??MEDIA_TYPES[path.extname(source).toLowerCase()]);
       if (!source || !type || pathname !== route(source)) {
         response.writeHead(404).end(); return;
       }

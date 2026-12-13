@@ -11,6 +11,14 @@ async fn fixture(
     protocol: NativeProtocol,
     frames: &str,
 ) -> (NativeRequest, tokio::task::JoinHandle<(String, Value)>) {
+    fixture_with_status(protocol, frames, 200).await
+}
+
+async fn fixture_with_status(
+    protocol: NativeProtocol,
+    frames: &str,
+    status: u16,
+) -> (NativeRequest, tokio::task::JoinHandle<(String, Value)>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let stream = frames.to_owned();
@@ -45,7 +53,7 @@ async fn fixture(
         let body = serde_json::from_slice(&bytes[end..end + length]).unwrap();
         socket
             .write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                format!("HTTP/1.1 {status} Fixture\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").as_bytes(),
             )
             .await
             .unwrap();
@@ -197,6 +205,23 @@ async fn http_failure_preserves_message_model_path_and_retry_classification() {
         assert!(typed.endpoint.ends_with("/v1/chat/completions"));
         server.await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn responses_persistent_rejection_keeps_body_and_never_downgrades() {
+    use axhub_native::protocols::{ProviderHttpError, retryable_error};
+    let body = r#"{"error":{"message":"persistent is unsupported","param":"reasoning.effort"}}"#;
+    let (mut req, server) = fixture_with_status(NativeProtocol::Responses, body, 400).await;
+    req.route.model.reasoning_effort = Some("persistent".into());
+    let mut results = collect(req).await.into_iter();
+    let error = results.next().unwrap().unwrap_err();
+    assert!(results.next().is_none());
+    assert!(!retryable_error(&error));
+    let rejection = error.downcast_ref::<ProviderHttpError>().unwrap();
+    assert_eq!(rejection.status, 400);
+    assert_eq!(rejection.detail, body);
+    let (_, sent) = server.await.unwrap();
+    assert_eq!(sent["reasoning"]["effort"], "persistent");
 }
 
 #[tokio::test]

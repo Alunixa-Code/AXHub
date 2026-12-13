@@ -4,20 +4,34 @@ import path from 'node:path';
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 export function latestWindowsApp(windowsApps) {
   if (!fs.existsSync(windowsApps)) return null;
-  return fs.readdirSync(windowsApps, { withFileTypes: true })
+  const candidates=fs.readdirSync(windowsApps, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && /^OpenAI\.Codex_\d/.test(entry.name))
     .map(entry => ({ name: entry.name, version: entry.name.match(/_(\d+(?:\.\d+){3})_/)[1].split('.').map(Number) }))
     .sort((a, b) => {
       for (let i = 0; i < 4; i++) if (a.version[i] !== b.version[i]) return b.version[i] - a.version[i];
       return a.name.localeCompare(b.name);
     })
-    .map(entry => path.join(windowsApps, entry.name, 'app'))
-    .find(app => fs.existsSync(path.join(app, 'resources/app.asar'))) ?? null;
+    .map(entry => path.join(windowsApps, entry.name, 'app'));
+  return candidates.find(app=>{
+    const resources=path.join(app,'resources');
+    const appArchive=path.join(resources,'app.asar'),webviewArchive=path.join(resources,'webview.asar');
+    if(!fs.existsSync(appArchive))return false;
+    if(!fs.existsSync(webviewArchive))return true;
+    try{return JSON.parse(fs.readFileSync(path.join(resources,'app.asar','package.json'),'utf8')).version!==undefined}
+    catch{return false}
+  })??null;
 }
 export function resolveDesktopBaseline(root, windowsApps = 'C:\\Program Files\\WindowsApps') {
   const cache = path.join(root, '.build/upstream');
   const provenanceFile = path.join(cache, 'provenance.json');
   const previous = fs.existsSync(provenanceFile) ? json(provenanceFile) : {};
+  if(previous.archive&&fs.existsSync(previous.archive)&&previous.source&&fs.existsSync(previous.source)){
+    const newer=latestWindowsApp(windowsApps);
+    if(!newer||fs.realpathSync(previous.source)===fs.realpathSync(newer))return previous;
+    const cachedVersion=previous.version??'0.0.0';
+    const installedVersion=json(path.join(newer,'resources/app.asar/package.json')).version??'0.0.0';
+    if(installedVersion===cachedVersion)return previous;
+  }
   if (process.platform !== 'win32' && previous.platform === process.platform && previous.archive && fs.existsSync(previous.archive) && previous.source && fs.existsSync(previous.source)) return previous;
   const runtime = path.join(cache, 'runtime');
   const cachedSource = process.platform === 'darwin' ? path.join(runtime, 'Electron.app') : runtime;

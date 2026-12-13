@@ -1,14 +1,38 @@
 import { localeFor, translator } from './i18n.js';
 
 export function parseImagegen(text) {
-  const start = text.indexOf('{"axhub_imagegen"');
+  const start = text.indexOf('{"axhub_');
   if (start < 0) return null;
-  try { return JSON.parse(text.slice(start, text.lastIndexOf('}') + 1)); } catch { return null; }
+  const end = text.lastIndexOf('}');
+  if (end < start) return null;
+  try {
+    const result = JSON.parse(text.slice(start, end + 1));
+    return result.axhub_imagegen || result.axhub_videogen ? result : null;
+  } catch { return null; }
 }
 
 function card(result, tr) {
   const wrapper = document.createElement('div');
-  wrapper.className = 'axhub-imagegen-card';
+  wrapper.className = result.axhub_videogen ? 'axhub-imagegen-card axhub-videogen-card' : 'axhub-imagegen-card';
+  if(result.axhub_videogen)for(const video of result.videos??[]){
+    const figure=document.createElement('figure');
+    const player=document.createElement('video');
+    player.className='axhub-videogen-preview';
+    player.controls=true;player.preload='metadata';
+    player.src=video.url||'';
+    player.setAttribute('aria-label',result.prompt||tr('videoGenerated'));
+    const save=document.createElement('a');
+    save.download=video.path?.split(/[\\/]/).pop()||'axhub-video.mp4';
+    save.textContent=tr('videoSave');
+    const refreshPlayback=()=>window.axhubBridge.invoke('generated-media-url',{path:video.path})
+      .then(url=>{if(url){player.src=url;save.href=url;}}).catch(()=>{});
+    player.addEventListener('error',refreshPlayback,{once:true});
+    if(video.path)refreshPlayback();
+    const actions=document.createElement('div');actions.className='axhub-imagegen-actions';
+    const open=document.createElement('button');open.type='button';open.textContent=tr('imageOpen');
+    open.addEventListener('click',()=>window.axhubBridge.invoke('open-path',{path:video.path}).catch(()=>{open.textContent=tr('imageOpenFailed');}));
+    actions.append(open,save);figure.append(player,actions);wrapper.append(figure);
+  }
   for (const image of result.images ?? []) {
     const figure = document.createElement('figure');
     const preview = document.createElement('img');
@@ -64,7 +88,7 @@ export function mountImagegenResults() {
       const result = parseImagegen(text);
       previous?.card.remove();
       previews.delete(element);
-      if (!result?.images?.length) {
+      if (!result?.images?.length && !result?.videos?.length) {
         if (previous) { element.hidden = false; delete element.dataset.axhubImagegen; }
         continue;
       }

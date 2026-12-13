@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
+import { prepareSplitDesktopRenderer } from './lib/split-desktop-patches.mjs';
 import { patchNativeModels, patchBrandStrings, patchSidebarBrand } from './lib/desktop-ui-patches.mjs';
 import { patchNativeLocaleProvider, patchNativeLanguageSettings, selectNativeLanguageBundle } from './lib/language-patches.mjs';
 import {
@@ -14,6 +15,7 @@ import {
   patchLocalPlugins, patchLocalPluginSwitch, patchLocalFeatureSwitches,
   patchEffortLocale,
   patchNativeDraftBindings,
+  patchNativeActivity,
   patchNativeFloatingLayers,
   patchLocalConfiguration,
 } from './lib/desktop-integration-patches.mjs';
@@ -31,15 +33,43 @@ async function fileDigest(file) {
   return hash.digest('hex');
 }
 const digest=data=>createHash('sha256').update(data).digest('hex');
+function splitWebviewStreams(directory){
+  const streams=[];
+  function visit(folder){
+    for(const item of fs.readdirSync(folder,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){
+      const file=path.join(folder,item.name),relative=path.relative(webviewUnpacked,file).replaceAll('\\','/');
+      if(item.isDirectory()){
+        streams.push({type:'directory',path:relative});
+        visit(file);
+      }else if(item.isSymbolicLink()){
+        const target=path.relative(path.dirname(file),fs.realpathSync(file));
+        streams.push({type:'link',path:relative,symlink:target});
+      }else if(item.isFile()){
+        streams.push({type:'file',path:relative,streamGenerator:()=>fs.createReadStream(file),stat:fs.statSync(file)});
+      }
+    }
+  }
+  visit(directory);
+  return streams;
+}
 const sourceMetadata=JSON.parse(asar.extractFile(provenance.archive,'package.json'));
+const sourceResources=path.dirname(provenance.archive);
+const splitArchives=fs.existsSync(path.join(sourceResources,'webview.asar'));
+if(splitArchives&&!provenance.webviewSha256)throw new Error('Split desktop baseline was not restored with its verified renderer archive');
+if(splitArchives&&await fileDigest(path.join(sourceResources,'webview.asar'))!==provenance.webviewSha256)throw new Error('Source webview archive changed after inspection');
 const patchedBaseline=sourceMetadata.name==='axhub-desktop';
 const sourceVersion=patchedBaseline ? provenance.version : sourceMetadata.version;
 if(sourceVersion!==locked)throw new Error(`Desktop ${sourceVersion} was discovered; this static queue supports ${locked}. Restore a cached baseline for the supported version.`);
 const sourceHash=await fileDigest(provenance.archive);
 if(!patchedBaseline&&!provenance.discovered&&sourceHash!==provenance.archiveSha256)throw new Error('Source ASAR changed after preparation');
 Object.assign(provenance,{archiveSha256:sourceHash,version:sourceVersion,patchedBaseline});
+const webviewArchive=provenance.webviewArchive??(fs.existsSync(path.join(sourceResources,'webview.asar'))
+  ?path.join(sourceResources,'webview.asar'):undefined);
+const webviewDigest=webviewArchive?await fileDigest(webviewArchive):undefined;
+if(webviewDigest&&provenance.webviewSha256&&webviewDigest!==provenance.webviewSha256)throw new Error('The source webview archive changed after preparation');
 fs.writeFileSync(path.join(upstream,'provenance.json'),JSON.stringify(provenance,null,2)+'\n');
 const unpacked=fs.mkdtempSync(path.join(upstream,'patch-'));
+const webviewUnpacked=splitArchives?fs.mkdtempSync(path.join(upstream,'patch-webview-')):unpacked;
 const nativeEntries=new Map();
 function rememberNative(entries,parent='') {
   for(const [name,entry] of Object.entries(entries)) {
@@ -51,6 +81,7 @@ function rememberNative(entries,parent='') {
 rememberNative(asar.getRawHeader(provenance.archive).header.files);
 try {
 asar.extractAll(provenance.archive,unpacked);
+if(splitArchives)asar.extractAll(path.join(sourceResources,'webview.asar'),webviewUnpacked);
 const sourcePackage=path.join(unpacked,'package.json');
 const patches=[];
 const record=(file,id,to)=>{
@@ -66,6 +97,7 @@ function unique(source, anchor, replacement) {
 
 const metadata=JSON.parse(fs.readFileSync(sourcePackage,'utf8'));
 const upstreamMain=originalEntrypoint(metadata);
+  const runtimeReactFiles=fs.readdirSync(path.join(unpacked,'node_modules')).filter(name=>/^(react|react-dom)$/.test(name));
 metadata.name='axhub-desktop';
 metadata.productName='AXHub';
 metadata.author='AXHub contributors';
@@ -149,7 +181,8 @@ if (hostPreload.includes("exposeInMainWorld('axhubBridge'")) {
   hostPreload = hostPreload.slice(0, extensionStart);
 }
 record(preload,'axhub-owned-settings-bridge',`${hostPreload}\n;${preloadExtension}\n`);
-const htmlPath=path.join(unpacked,'webview/index.html');
+const rendererRoot=splitArchives?webviewUnpacked:unpacked;
+const htmlPath=path.join(rendererRoot,'webview/index.html');
 let html=fs.readFileSync(htmlPath,'utf8');
 html=patchBackgroundCsp(html);
 html=html.replace(/<title>[^<]*<\/title>/,'<title>AXHub</title>');
@@ -157,7 +190,7 @@ const closeBody=html.lastIndexOf('</body>');
 if(closeBody<0)throw new Error('Codex webview document structure changed');
 if(!html.includes('assets/axhub-entry.js'))html=`${html.slice(0,closeBody)}\n<link rel="stylesheet" href="./assets/axhub.css">\n<script type="module" src="./assets/axhub-entry.js"></script>\n${html.slice(closeBody)}`;
 record(htmlPath,'localized-settings-entry',html);
-const assets=path.join(unpacked,'webview/assets');
+const assets=path.join(rendererRoot,'webview/assets');
 {
   const file=path.join(main,oneBundle('main-'));
   const original='m.dialog.showErrorBox(e.getName(),t.message),e.exit(1)';
@@ -184,7 +217,7 @@ for (const [directory, prefix, id, transform] of [
   [main, 'browser-background-switches-', 'background-media-response-csp', patchBackgroundResponseHeaders],
   [main, 'application-network-startup-', 'axhub-windows-pipe', patchWindowsPipe],
   [main, 'main-', 'axhub-windows-tray-owner', patchWindowsTray],
-  [assets, 'app-shared-', 'native-edit-resend', source => patchNativeDraftBindings(patchNativeEdit(source))],
+  [assets, 'app-shared-', 'native-edit-resend', source => patchNativeActivity(patchNativeDraftBindings(patchNativeEdit(source)))],
   [assets, 'use-visible-settings-sections-', 'local-settings-capabilities', patchLocalSettings],
   [assets, 'settings-page-', 'native-settings-navigation', patchSettingsNavigation],
   [assets, 'appearance-settings-', 'native-appearance-background', patchAppearanceSettings],
@@ -204,6 +237,50 @@ for (const [directory, prefix, id, transform] of [
   const source = transform(fs.readFileSync(file, 'utf8'));
   acorn.parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
   record(file, id, source);
+}
+if(splitArchives){
+  const chunks=fs.readdirSync(assets).filter(name=>name.endsWith('.js'));
+  const nativeUiFile=path.join(webviewUnpacked,'webview/assets/axhub-native-ui.js');
+  const nativeUi=fs.readFileSync(nativeUiFile,'utf8');
+  const nativeUiImport="import { React, h, Section, Group, Block, Row, Button, Input, Textarea, Select, Switch } from './axhub-native-ui.js';";
+  const nativeUiRuntime=`import * as runtime from './348410.b9b1b0bef0.js';
+const hostModuleId=Symbol.for('org.axhub.desktop.hostModule');
+if(!globalThis[hostModuleId]){
+  const installed=globalThis.webpackChunk_codex_webview;
+  if(!installed)throw new Error('Official renderer module loader is not ready');
+  const key=Object.keys(installed).map(Number).find(id=>id>0&&id%1===0);
+  if(key==null)throw new Error('Official renderer module registration is unavailable');
+  const react=runtime.__webpack_require__(421959);
+  const jsx=runtime.__webpack_require__(883398);
+  const shared=runtime.__webpack_require__(203305);
+  const initial=runtime.__webpack_require__(356023);
+  globalThis[hostModuleId]={React:react,jsx,shared,initial};
+}
+const {React,jsx,shared,initial}=globalThis[hostModuleId];
+const h=React.createElement, Fragment=React.Fragment, Section=shared.Section, Group=shared.Group, Block=shared.Block, Row=shared.Row, Button=shared.Button, Input=shared.Input, Textarea=shared.Textarea, Select=initial.Select, Switch=initial.Switch;`;
+  if(nativeUi.includes(nativeUiImport)){
+    fs.writeFileSync(nativeUiFile,nativeUi.replace(nativeUiImport,nativeUiRuntime));
+    const source=fs.readFileSync(nativeUiFile,'utf8');
+    acorn.parse(source,{ecmaVersion:'latest',sourceType:'module'});
+  }
+  const routeChunks=chunks.filter(name=>name.startsWith('app-initial-'));
+  if(routeChunks.length!==1)throw new Error('Expected one split renderer route bundle');
+  let route=fs.readFileSync(path.join(assets,routeChunks[0]),'utf8');
+  route=unique(route,'function M6(e,t=!1,n=!1){','function M6(e,t=!1,n=!1){if(e===`axhub`)return{id:`settings.section.axhub`,defaultMessage:`AXHub`};');
+  route=unique(route,'function la(e,t){return ','function la(e,t){if(e===`axhub`)return ua[`mcp-settings`];return ');
+  route=unique(route,'case`general-settings`:{let e;return t[17]','case`axhub`:return `AXHub`;case`general-settings`:{let e;return t[17]');
+  record(path.join(assets,routeChunks[0]),'split-renderer-native-settings-route',route);
+  const entrypoint=path.join(unpacked,'.vite/build/early-bootstrap.js');
+  const bootstrap=fs.readFileSync(entrypoint,'utf8');
+  if(!bootstrap.includes('webview.asar')||!bootstrap.includes('function x(e)'))
+    throw new Error('Split webview archive resolver moved');
+  const pageChunks=chunks.filter(name=>name.startsWith('app-initial-')||name.startsWith('app-primary-'));
+  const registryChunks=pageChunks.filter(name=>fs.readFileSync(path.join(assets,name),'utf8').includes('fMa=[{slug:`general-settings`}'));
+  if(registryChunks.length!==1)throw new Error(`Expected one split renderer settings registry; found ${registryChunks.length}`);
+  const registryFile=path.join(assets,registryChunks[0]);
+  let registry=fs.readFileSync(registryFile,'utf8');
+  registry=unique(registry,'fMa=[{slug:`general-settings`}','fMa=[{slug:`axhub`},{slug:`general-settings`}');
+  record(registryFile,'split-renderer-settings-section-registry',registry);
 }
 for(const [prefix,id,patch] of [
   ['editor-diff-page-','native-diff-virtualized-viewport',patchDiffRoute],
@@ -241,41 +318,87 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
     if(source!==patched)record(file,'axhub-display-branding',patched);
   }
 }
-for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(assets,entry.name));
+let patchedWebviewEntry;
+if(splitArchives){
+  const prepared=prepareSplitDesktopRenderer(file=>
+    fs.readFileSync(path.join(webviewUnpacked,file.split('/').join(path.sep)),'utf8'));
+  for(const item of prepared){
+    const file=path.join(webviewUnpacked,item.file.split('/').join(path.sep));
+    const before=fs.readFileSync(file);
+    fs.writeFileSync(file,item.source);
+    patches.push({file:path.relative(webviewUnpacked,file).replaceAll('\\','/'),id:'native-split-request-and-persistent-effort',sourceSha256:digest(before),patchedSha256:digest(item.source)});
+  }
+  patchedWebviewEntry=path.join(webviewUnpacked,'webview/assets/index.html');
+  let html=fs.readFileSync(patchedWebviewEntry,'utf8');
+  html=html.replace(/<title>[^<]*<\/title>/,'<title>AXHub</title>');
+  if(!html.includes('assets/axhub-entry.js')){
+    const end=html.lastIndexOf('</body>');
+    if(end<0)throw new Error('Split renderer document has no body close');
+    html=`${html.slice(0,end)}\n<link rel="stylesheet" href="./assets/axhub.css">\n<script type="module" src="./assets/axhub-entry.js"></script>\n${html.slice(end)}`;
+  }
+  fs.writeFileSync(patchedWebviewEntry,html);
+}
+for(const entry of fs.readdirSync(path.join(root,'desktop/renderer'),{withFileTypes:true}))if(entry.isFile())fs.copyFileSync(path.join(root,'desktop/renderer',entry.name),path.join(splitArchives?webviewUnpacked:'webview/assets',entry.name));
+if(splitArchives)fs.cpSync(path.join(root,'desktop/renderer'),path.join(webviewUnpacked,'webview/assets'),{recursive:true});
+if(splitArchives)fs.cpSync(path.join(root,'desktop/assets/sponsor'),path.join(webviewUnpacked,'webview/assets/axhub-sponsor'),{recursive:true});
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
 for(const file of ['bootstrap.cjs','runtime-log.cjs','winsock-diagnostics.cjs','unix-smoke.cjs','builtin-providers.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','shared-history.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+if(splitArchives){
+  const entry=path.join(unpacked,'.vite/build/early-bootstrap-868-cd0ff5e4458dd792.js');
+  let source=fs.readFileSync(entry,'utf8');
+  const loader='(async function(){"linux"===process.platform&&await r.app.whenReady()';
+  const patched='(async function(){await globalThis[Symbol.for("org.axhub.desktop.startup")];"linux"===process.platform&&await r.app.whenReady()';
+  source=unique(source,loader,patched);
+  record(entry,'await-axhub-startup-before-split-webview',source);
+}
 fs.cpSync(path.join(root,'desktop/assets/sponsor'),path.join(assets,'axhub-sponsor'),{recursive:true});
 fs.cpSync(path.join(root,'desktop/assets'),path.join(unpacked,'desktop/assets'),{recursive:true});
 fs.cpSync(path.join(root,'backend/native/assets/analyze-confirm-develop'),path.join(unpacked,'desktop/assets/builtin-workflows/analyze-confirm-develop'),{recursive:true});
 // Keep the application dependencies separate from upstream node_modules.
 fs.cpSync(path.join(root,'node_modules/smol-toml'),path.join(unpacked,'desktop/node_modules/smol-toml'),{recursive:true});
 const streams=[];
-function files(directory) {
+const webviewStreams=[];
+function files(directory, base=unpacked) {
   const entries=fs.readdirSync(directory,{withFileTypes:true}).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
   for(const entry of entries) {
-    const file=path.join(directory,entry.name),relative=path.relative(unpacked,file);
+    const file=path.join(directory,entry.name),relative=path.relative(base,file);
+    const external=splitArchives&&(base===webviewUnpacked||file.startsWith(webviewUnpacked+path.sep));
     const unpackedEntry=nativeEntries.has(relative);
     if(entry.isDirectory()) {
-      streams.push({type:'directory',path:relative,unpacked:unpackedEntry});
-      files(file);
+      (external?webviewStreams:streams).push({type:'directory',path:relative,unpacked:unpackedEntry});
+      files(file,base);
     } else if(entry.isSymbolicLink()) {
       const target=path.relative(path.dirname(file),fs.realpathSync(file));
-      streams.push({type:'link',path:relative,symlink:target,unpacked:unpackedEntry,stat:fs.lstatSync(file)});
+      (external?webviewStreams:streams).push({type:'link',path:relative,symlink:target,unpacked:unpackedEntry,stat:fs.lstatSync(file)});
     } else if(entry.isFile()) {
-      streams.push({type:'file',path:relative,unpacked:unpackedEntry,streamGenerator:()=>fs.createReadStream(file),stat:fs.statSync(file)});
+      (external?webviewStreams:streams).push({type:'file',path:relative,unpacked:unpackedEntry,streamGenerator:()=>fs.createReadStream(file),stat:fs.statSync(file)});
     }
   }
 }
 files(unpacked);
 const bundleDir=path.join(buildRoot,'desktop-bundle');
 fs.mkdirSync(bundleDir,{recursive:true});
+let webviewOutput,webviewPatchedSha256;
+if(splitArchives){
+  webviewOutput=path.join(bundleDir,'webview.asar');
+  await asar.createPackageFromStreams(webviewOutput,splitWebviewStreams(webviewUnpacked));
+  webviewPatchedSha256=await fileDigest(webviewOutput);
+}
 const archive=path.join(bundleDir,'app.asar');
 await asar.createPackageFromStreams(archive,streams);
-const contents={sourceVersion:provenance.version,axhubVersion:metadata.version,sourceArchiveSha256:provenance.archiveSha256,patchedArchiveSha256:await fileDigest(archive),nativeEntryCount:nativeEntries.size,patches,output:archive};
+const contents={sourceVersion:provenance.version,axhubVersion:metadata.version,sourceArchiveSha256:provenance.archiveSha256,
+  ...(webviewDigest?{sourceWebviewArchiveSha256:webviewDigest,...(webviewOutput?{patchedWebviewArchiveSha256:webviewPatchedSha256,webviewOutput}:{})}:{}),
+  webviewEntry:splitArchives?'webview/index.html':undefined,
+  patchedArchiveSha256:await fileDigest(archive),nativeEntryCount:nativeEntries.size,patches,output:archive};
 fs.writeFileSync(path.join(buildRoot,'desktop-patches.json'),JSON.stringify(contents,null,2));
 console.log(JSON.stringify(contents,null,2));
 } finally {
   const checked=fs.realpathSync(unpacked), parent=fs.realpathSync(upstream);
   if(path.dirname(checked)!==parent||!path.basename(checked).startsWith('patch-'))throw new Error('Unsafe ASAR staging cleanup path');
   fs.rmSync(checked,{recursive:true,force:true});
+  if(splitArchives){
+    const rendererPath=fs.realpathSync(webviewUnpacked);
+    if(path.dirname(rendererPath)!==parent||!path.basename(rendererPath).startsWith('patch-webview-'))throw new Error('Unsafe renderer cleanup path');
+    fs.rmSync(rendererPath,{recursive:true,force:true});
+  }
 }

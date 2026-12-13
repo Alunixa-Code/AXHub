@@ -1,11 +1,12 @@
 {
-  "codex": { "repo": "https://github.com/openai/codex", "commit": "37103d7f01e82162472c6fba7b4088d5a1303321", "rust": "1.95.0" },
+  "codex": { "repo": "https://github.com/openai/codex", "tag": "rust-v0.177.3", "commit": "58a34cdec07973026e933ce8ee6d436df11d22b9", "rust": "1.99.1" },
   "v8": { "repo": "https://github.com/openai-oss-forks/rusty_v8", "commit": "90a65f887a0c0f048f3784afbcb320b373c8a2e0", "version": "152.2.0", "profile": "ptrcomp_sandbox_release" },
   "codexForkReference": { "repo": "https://github.com/Haleclipse/codex", "commit": "50e098e10bca24d9495fede97693de702dd32322" },
   "proxy": { "repo": "https://github.com/router-for-me/CLIProxyAPI", "commit": "d1ea84f4b338f553d2818091ec9425a4ff742c78" },
-  "desktop": { "version": "26.1002.52244", "electron": "42.3.0", "windowsX64Sha256": "76fe7078248c00e4e03dd2177a4275ec9ce158a9dd43452a4f0427d39a4ed012", "source": "local installed app, copied without modifying installation" },
+  "desktop": { "version": "26.1209.21633", "windowsPackageVersion": "26.1209.2433.0", "windowsX64Sha256": "ead6ccb138cbe9a7146cd69323eb8a3cef3b51784d45e708f7517fde2084f3e9", "windowsX64WebviewSha256": "3a50fe0fafb1e32b7a402dc33d60f5a629500ae7d3e898298fec7018102c2ed2", "source": "locally installed official Windows package; pinned independently from renderer archive" },
+  "desktopCandidate": { "version": "26.1209.21633", "windowsPackageVersion": "26.1209.2433.0", "windowsX64Sha256": "ead6ccb138cbe9a7146cd69323eb8a3cef3b51784d45e708f7517fde2084f3e9", "windowsX64WebviewSha256": "3a50fe0fafb1e32b7a402dc33d60f5a629500ae7d3e898298fec7018102c2ed2" },
   "references": {
-    "rebuild": "a899ae46dd608826bdc9647fb488615c47168428",
+    "rebuild": { "repo": "https://github.com/siyuan-123/CodexDesktop-Rebuild", "commit": "164698818dbd25f56121b7732e484e3fc3b43156", "release": "v26.1123.91003", "observation": "official local package 26.1209.21633 is newer than the successor fork release" },
     "reload": "f3ccd3174d2d74cba91345171a0b0ea5ffd48b5f",
     "patcher": "534214dfce9c13ef1bc3c151f7d4d3f518d003e9",
     "fast": "56fd83604aff1a39a92dc927d7f11e8b3e97bb95",

@@ -36,7 +36,7 @@ jobs:
       - run: node --check scripts/lib/performance-evidence.mjs
       - run: node --check scripts/verify-proxy-management.mjs
       - run: node --check scripts/proxy-overlay.mjs
-      - run: rustup toolchain install 1.95.0 --profile minimal
-      - run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml
+      - run: rustup toolchain install 1.99.1 --profile minimal
+      - run: cargo +1.99.1 test --locked --manifest-path backend/native/Cargo.toml -j 4
       - if: runner.os == 'Windows'
-        run: cargo +1.95.0 build --locked --release --manifest-path backend/vault/Cargo.toml
+        run: cargo +1.99.1 build --locked --release --manifest-path backend/vault/Cargo.toml -j 4

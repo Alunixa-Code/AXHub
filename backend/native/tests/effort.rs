@@ -44,6 +44,7 @@ fn composer_effort_is_legal_for_every_chat_kernel() {
             ("extra high", "high"),
             ("max", "high"),
             ("ultra", "high"),
+            ("persistent", "high"),
         ] {
             let body = payload(NativeProtocol::ChatCompletions, kernel, "deepseek-reasoner", selected);
             assert_eq!(body["reasoning_effort"], expected);
@@ -83,6 +84,7 @@ fn all_picker_stops_resolve_per_protocol() {
         ("xhigh", "xhigh", "high", "high", "high"),
         ("max", "xhigh", "max", "max", "high"),
         ("ultra", "xhigh", "max", "max", "high"),
+        ("persistent", "persistent", "max", "max", "high"),
     ] {
         assert_eq!(payload(NativeProtocol::Responses, Kernel::Codex, "gpt-5.4", selected)["reasoning"]["effort"], gpt);
         assert_eq!(payload(NativeProtocol::ChatCompletions, Kernel::Dsh, "deepseek-v4-pro", selected)["reasoning_effort"], deepseek);

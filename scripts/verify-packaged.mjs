@@ -213,6 +213,7 @@ try {
   installed = await runInstaller(installer.file, installerRoot);
   for (const [relative, hash] of [
     ['resources/app.asar', manifest.patchedArchiveSha256],
+    ...(manifest.patchedWebviewArchiveSha256 ? [['resources/webview.asar',manifest.patchedWebviewArchiveSha256]] : []),
     ['resources/bin/codex.exe', manifest.backendSha256],
     ['resources/bin/CLIProxyAPI.exe', manifest.proxySha256],
     ['resources/bin/axhub-vault.exe', manifest.vaultSha256],

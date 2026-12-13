@@ -17,13 +17,21 @@ import hashlib,json,pathlib,sys,zipfile
 root=pathlib.Path(sys.argv[1])
 with zipfile.ZipFile(sys.argv[2]) as z:
     manifest=json.loads(z.read('input-manifest.json'))
+    restore={'input-manifest.json','upstream/provenance.json'}
+    restore.update(name for name in ('upstream/runtime/resources/app.asar','upstream/runtime/resources/webview.asar') if name in manifest['hashes'])
     for name in z.namelist():
-        if name in ('input-manifest.json','upstream/provenance.json') or name.startswith('upstream/runtime/resources/app.asar'):
+        if name in restore:
             target=(root/name).resolve()
             assert target.is_relative_to(root.resolve())
             z.extract(name,root)
-    source=root/'upstream/runtime/resources/app.asar'
-    assert hashlib.file_digest(source.open('rb'),'sha256').hexdigest()==manifest['hashes']['upstream/runtime/resources/app.asar']
+    names=['upstream/runtime/resources/app.asar']
+    if 'upstream/runtime/resources/webview.asar' in manifest['hashes']:
+        names.append('upstream/runtime/resources/webview.asar')
+    for name in names:
+        source=root/name
+        with source.open('rb') as stream:
+            if hashlib.file_digest(stream,'sha256').hexdigest()!=manifest['hashes'][name]:
+                raise ValueError('Desktop archive digest mismatch')
 `;
   execFileSync('python3',['-c',script,build,archive],{stdio:'inherit'});
 }

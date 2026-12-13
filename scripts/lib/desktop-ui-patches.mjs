@@ -30,7 +30,7 @@ export function patchNativeModels(source) {
   }
   const selection='C=async(e,t,n)=>{Sli(l,r,e);';
   const legacySelection='C=async(e,t,n)=>{if(h.hostId===`local`&&window.axhubBridge)await window.axhubBridge.invoke(`select`,{thread_id:r??``,model_id:e,kernel:null});Sli(l,r,e);';
-  const selectionPatched='C=async(e,t,n)=>{if(h.hostId===`local`&&window.axhubBridge&&e!==x.model)await window.axhubBridge.invoke(`select`,{thread_id:r??``,model_id:e,kernel:null});Sli(l,r,e);';
+  const selectionPatched='C=async(e,t,n)=>{if(h.hostId===`local`&&window.axhubBridge&&e!==x.model)await window.axhubBridge.invoke(`select`,{thread_id:r??``,model_id:e,kernel:null});Sli(l,r,e);if(h.hostId===`local`)window.dispatchEvent(new Event(`axhub:model-selected`));';
   if(source.includes(legacySelection))source=source.replace(legacySelection,selectionPatched);
   if(!source.includes(selectionPatched)){
     if(source.split(selection).length!==2)throw new Error('Native model selection anchor changed');
@@ -41,6 +41,12 @@ export function patchNativeModels(source) {
   if(!source.includes(exposed)){
     if(source.split(expose).length!==2)throw new Error('Native composer model binding anchor changed');
     source=source.replace(expose,exposed);
+  }
+  const legacyEffort='kee(e)&&e!==`persistent`?[e]:[]';
+  const localEffort='kee(e)&&(globalThis.axhubBridge||e!==`persistent`)?[e]:[]';
+  if(!source.includes(localEffort)){
+    if(source.split(legacyEffort).length!==2)throw new Error('Native persistent effort selection anchor changed');
+    source=source.replace(legacyEffort,localEffort);
   }
   return source;
 }

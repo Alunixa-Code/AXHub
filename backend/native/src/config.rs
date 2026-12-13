@@ -11,20 +11,31 @@ static CONTROL_ROUTE: OnceLock<(String, String)> = OnceLock::new();
 static INTERNAL_ROUTES: OnceLock<RwLock<BTreeMap<String, String>>> = OnceLock::new();
 
 pub fn runtime_parent(thread: &str) -> String {
-    INTERNAL_ROUTES.get_or_init(Default::default).read()
-        .unwrap_or_else(|error| error.into_inner()).get(thread).cloned()
+    INTERNAL_ROUTES
+        .get_or_init(Default::default)
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(thread)
+        .cloned()
         .unwrap_or_else(|| thread.to_owned())
 }
 
 pub fn inherit_runtime_route(parent: &str, child: &str) {
-    INTERNAL_ROUTES.get_or_init(Default::default).write().unwrap_or_else(|error| error.into_inner())
+    INTERNAL_ROUTES
+        .get_or_init(Default::default)
+        .write()
+        .unwrap_or_else(|error| error.into_inner())
         .insert(child.to_owned(), parent.to_owned());
     remember_workspace(child, workspace(parent));
 }
 
 pub fn forget_runtime_route(child: &str) {
-    if let Ok(mut routes) = INTERNAL_ROUTES.get_or_init(Default::default).write() { routes.remove(child); }
-    if let Ok(mut paths) = WORKSPACES.get_or_init(Default::default).write() { paths.remove(child); }
+    if let Ok(mut routes) = INTERNAL_ROUTES.get_or_init(Default::default).write() {
+        routes.remove(child);
+    }
+    if let Ok(mut paths) = WORKSPACES.get_or_init(Default::default).write() {
+        paths.remove(child);
+    }
 }
 
 pub fn install_control_route(endpoint: String, token: String) -> Result<()> {
@@ -51,6 +62,14 @@ pub fn take_control_from_environment() -> Result<()> {
         (None, None) => Ok(()),
         _ => bail!("Incomplete AXHub control capability"),
     }
+}
+
+pub(crate) fn control_route() -> Option<(String, String)> {
+    CONTROL_ROUTE.get().cloned().or_else(|| {
+        let endpoint = std::env::var("AXHUB_CONTROL_URL").ok()?;
+        validate_control_endpoint(&endpoint).ok()?;
+        Some((endpoint, std::env::var("AXHUB_CONTROL_TOKEN").ok()?))
+    })
 }
 
 fn validate_control_endpoint(endpoint: &str) -> Result<()> {
@@ -136,6 +155,8 @@ pub struct Model {
     pub provider_id: String,
     pub model: String,
     pub image_generation: bool,
+    pub video_generation: bool,
+    pub media_kind: Option<String>,
     pub kernel: Kernel,
     pub reasoning_effort: Option<String>,
     pub thinking_budget: Option<u32>,
@@ -210,8 +231,16 @@ fn context_limits_from_config(
         &config_path().with_file_name("axhub.threads.json"),
     );
     if requested_model == "axhub-imagegen"
-        || config.axhub.sessions.get(thread).is_some_and(|selection| selection.model_id == "axhub-imagegen") {
-        return Some(ContextLimits { context_window: fallback_window, auto_compact_percent: Some(0) });
+        || config
+            .axhub
+            .sessions
+            .get(thread)
+            .is_some_and(|selection| selection.model_id == "axhub-imagegen")
+    {
+        return Some(ContextLimits {
+            context_window: fallback_window,
+            auto_compact_percent: Some(0),
+        });
     }
     let route = select(&config.axhub, thread, requested_model).ok()?;
     Some(ContextLimits {
@@ -235,6 +264,49 @@ pub struct HubConfig {
     pub default_model: String,
     pub sessions: BTreeMap<String, Selection>,
     pub image_generation: Option<ImageGenerationConfig>,
+    pub media_generation: MediaGenerationConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaGenerationConfig {
+    pub providers: Vec<MediaProvider>,
+    pub models: Vec<MediaModel>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaProvider {
+    pub id: String,
+    pub kind: String,
+    pub name: String,
+    pub base_url: String,
+    pub adapter: String,
+    pub enabled: bool,
+    pub defaults: serde_json::Value,
+    pub api_key: String,
+}
+impl Default for MediaProvider {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            kind: String::new(),
+            name: String::new(),
+            base_url: String::new(),
+            adapter: String::new(),
+            enabled: true,
+            defaults: serde_json::json!({}),
+            api_key: String::new(),
+        }
+    }
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaModel {
+    pub id: String,
+    pub kind: String,
+    pub provider_id: String,
+    pub model: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -252,6 +324,13 @@ pub struct ImageGenerationConfig {
     pub supports_reference_images: bool,
     pub save_directory: String,
     pub extra_json: serde_json::Value,
+    pub kind: String,
+    pub adapter: String,
+    pub mode: String,
+    pub aspect_ratio: String,
+    pub resolution: String,
+    pub provider_name: String,
+    pub duration: u32,
 }
 
 impl Default for ImageGenerationConfig {
@@ -262,20 +341,20 @@ impl Default for ImageGenerationConfig {
             base_url: String::new(),
             protocol: "openai_images".to_owned(),
             api_key: String::new(),
-            aspect_ratios: vec![
-                "1:1".to_owned(),
-                "16:9".to_owned(),
-                "9:16".to_owned(),
-                "4:3".to_owned(),
-                "3:4".to_owned(),
-                "21:9".to_owned(),
-            ],
-            sizes: vec!["1024x1024".to_owned(), "2K".to_owned(), "4K".to_owned()],
+            aspect_ratios: Vec::new(),
+            sizes: Vec::new(),
             quality: "auto".to_owned(),
             count: 1,
             supports_reference_images: false,
             save_directory: String::new(),
             extra_json: serde_json::json!({}),
+            kind: "image".into(),
+            adapter: "openai_images".into(),
+            mode: "base64".into(),
+            aspect_ratio: "auto".into(),
+            resolution: "auto".into(),
+            provider_name: String::new(),
+            duration: 5,
         }
     }
 }
@@ -334,17 +413,44 @@ pub fn analyze_confirm_develop_enabled() -> bool {
 fn workflow_opt_in(text: &str) -> bool {
     toml::from_str::<toml::Value>(text.trim_start_matches('\u{feff}'))
         .ok()
-        .and_then(|config| config.get("axhub")?.get("ui_preferences")?
-            .get("analyze_confirm_develop")?.as_bool())
+        .and_then(|config| {
+            config
+                .get("axhub")?
+                .get("ui_preferences")?
+                .get("analyze_confirm_develop")?
+                .as_bool()
+        })
         .unwrap_or(false)
 }
 
 #[test]
 fn workflow_preference_is_explicit_and_defaults_off() {
     assert!(!workflow_opt_in(""));
-    assert!(!workflow_opt_in("[axhub.ui_preferences]\nanalyze_confirm_develop = \"true\""));
-    assert!(!workflow_opt_in("[axhub.ui_preferences]\nanalyze_confirm_develop = false"));
-    assert!(workflow_opt_in("[axhub.ui_preferences]\nanalyze_confirm_develop = true"));
+    assert!(!workflow_opt_in(
+        "[axhub.ui_preferences]\nanalyze_confirm_develop = \"true\""
+    ));
+    assert!(!workflow_opt_in(
+        "[axhub.ui_preferences]\nanalyze_confirm_develop = false"
+    ));
+    assert!(workflow_opt_in(
+        "[axhub.ui_preferences]\nanalyze_confirm_develop = true"
+    ));
+}
+
+pub fn configured_media_models() -> String {
+    read_config().map(|config| {
+        let mut models = config.axhub.media_generation.models.into_iter().filter_map(|model| {
+            let provider = config.axhub.media_generation.providers.iter()
+                .find(|provider| provider.id == model.provider_id && provider.kind == model.kind && provider.enabled)?;
+            Some(serde_json::json!({"kind":model.kind,"id":model.id,"name":model.name,
+                "model":model.model,"provider":provider.name}))
+        }).collect::<Vec<_>>();
+        if let Some(image) = config.axhub.image_generation.filter(|image| image.enabled && !image.model_id.is_empty()) {
+            models.push(serde_json::json!({"kind":"image","id":"axhub-imagegen","name":image.model_id,
+                "model":image.model_id,"provider":"Image provider"}));
+        }
+        serde_json::Value::Array(models).to_string()
+    }).unwrap_or_default()
 }
 
 fn merge_thread_routes(config: &mut HubConfig, path: &std::path::Path) {
@@ -361,7 +467,54 @@ fn merge_thread_routes(config: &mut HubConfig, path: &std::path::Path) {
 
 pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result<Route> {
     let selection = config.sessions.get(thread);
-    let image = config.image_generation.as_ref()
+    let selected_id = selection
+        .map(|value| value.model_id.as_str())
+        .unwrap_or(requested_model);
+    if let Some(media) = config
+        .media_generation
+        .models
+        .iter()
+        .find(|model| model.id == selected_id || model.model == selected_id)
+    {
+        let provider = config
+            .media_generation
+            .providers
+            .iter()
+            .find(|provider| {
+                provider.id == media.provider_id && provider.kind == media.kind && provider.enabled
+            })
+            .context("Media provider is disabled or missing")?;
+        let image = media.kind == "image";
+        validate_endpoint(&provider.base_url)?;
+        let mut model = Model {
+            id: media.id.clone(),
+            name: media.name.clone(),
+            provider_id: provider.id.clone(),
+            model: media.model.clone(),
+            image_generation: image,
+            video_generation: !image,
+            media_kind: Some(media.kind.clone()),
+            kernel: Kernel::Codex,
+            ..Default::default()
+        };
+        model.max_output_tokens = Some(8192);
+        return Ok(Route {
+            provider: Provider {
+                id: provider.id.clone(),
+                name: provider.name.clone(),
+                base_url: provider.base_url.clone(),
+                protocol: NativeProtocol::Responses,
+                auto_compact_percent: Some(0),
+                ..Default::default()
+            },
+            model,
+            api_key: provider.api_key.clone(),
+            instructions: String::new(),
+        });
+    }
+    let image = config
+        .image_generation
+        .as_ref()
         .filter(|image| image.enabled && !image.model_id.is_empty() && !image.base_url.is_empty());
     // The host can retain its previous model slug between turns. An explicit AXHub
     // conversation binding is authoritative until the user clears it in the GUI.
@@ -369,7 +522,8 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
         .map(|s| s.model_id.as_str())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
-            if (requested_model == "axhub-imagegen" && image.is_some()) || config
+            if (requested_model == "axhub-imagegen" && image.is_some())
+                || config
                 .models
                 .iter()
                 .any(|m| m.id == requested_model || m.model == requested_model)
@@ -380,8 +534,11 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
             }
         });
     let image_model = image.map(|image| Model {
-        id: "axhub-imagegen".to_owned(), name: image.model_id.clone(), model: image.model_id.clone(),
-        provider_id: "axhub-imagegen".to_owned(), image_generation: true,
+        id: "axhub-imagegen".to_owned(),
+        name: image.model_id.clone(),
+        model: image.model_id.clone(),
+        provider_id: "axhub-imagegen".to_owned(),
+        image_generation: true,
         ..Default::default()
     });
     let mut model = config
@@ -401,12 +558,20 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
         validate_endpoint(&image.base_url)?;
         return Ok(Route {
             provider: Provider {
-                id: "axhub-imagegen".to_owned(), name: image.model_id.clone(),
+                id: "axhub-imagegen".to_owned(),
+                name: image.model_id.clone(),
                 base_url: image.base_url.clone(),
-                protocol: if image.protocol == "gemini_images" { NativeProtocol::GeminiNative } else { NativeProtocol::Responses },
-                auto_compact_percent: Some(0), ..Default::default()
+                protocol: if image.protocol == "gemini_images" {
+                    NativeProtocol::GeminiNative
+                } else {
+                    NativeProtocol::Responses
+                },
+                auto_compact_percent: Some(0),
+                ..Default::default()
             },
-            model, api_key: image.api_key.clone(), instructions: String::new(),
+            model,
+            api_key: image.api_key.clone(),
+            instructions: String::new(),
         });
     }
     let provider = config
@@ -444,7 +609,12 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
 }
 
 pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
-    let parent = INTERNAL_ROUTES.get_or_init(Default::default).read().unwrap_or_else(|error| error.into_inner()).get(thread).cloned();
+    let parent = INTERNAL_ROUTES
+        .get_or_init(Default::default)
+        .read()
+        .unwrap_or_else(|error| error.into_inner())
+        .get(thread)
+        .cloned();
     let thread = parent.as_deref().unwrap_or(thread);
     let environment_route = || -> Result<(String, String)> {
         let endpoint = std::env::var("AXHUB_CONTROL_URL")
@@ -527,6 +697,72 @@ pub async fn image_generation() -> Result<ImageGenerationConfig> {
     Ok(config.axhub.image_generation.unwrap_or_default())
 }
 
+pub async fn media_generation(kind: &str, model_id: &str) -> Result<ImageGenerationConfig> {
+    if kind == "image" && model_id == "axhub-imagegen" {
+        return image_generation().await;
+    }
+    if let Some((endpoint, token)) = control_route() {
+        return reqwest::Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?
+            .get(format!("{}/media", endpoint.trim_end_matches('/')))
+            .query(&[("kind", kind), ("model", model_id)])
+            .bearer_auth(token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+            .context("Invalid media generation configuration");
+    }
+    let config = read_config().context("AXHub configuration not found")?;
+    let model = config
+        .axhub
+        .media_generation
+        .models
+        .iter()
+        .find(|model| model.id == model_id && model.kind == kind)
+        .context("Media model is not configured")?;
+    let provider = config
+        .axhub
+        .media_generation
+        .providers
+        .iter()
+        .find(|provider| {
+            provider.id == model.provider_id && provider.kind == kind && provider.enabled
+        })
+        .context("Media provider is disabled or missing")?;
+    let d = &provider.defaults;
+    Ok(ImageGenerationConfig {
+        enabled: true,
+        model_id: model.model.clone(),
+        base_url: provider.base_url.clone(),
+        protocol: provider.adapter.clone(),
+        adapter: provider.adapter.clone(),
+        api_key: provider.api_key.clone(),
+        kind: kind.into(),
+        provider_name: provider.name.clone(),
+        supports_reference_images: true,
+        sizes: Vec::new(),
+        aspect_ratios: Vec::new(),
+        mode: d["mode"].as_str().unwrap_or("base64").into(),
+        aspect_ratio: d["aspect_ratio"].as_str().unwrap_or("auto").into(),
+        resolution: d["resolution"].as_str().unwrap_or("auto").into(),
+        quality: d["quality"].as_str().unwrap_or("auto").into(),
+        duration: {
+            let duration = d["duration"].as_u64().unwrap_or(5) as u32;
+            if provider.adapter == "gemini_veo" && ![4, 6, 8].contains(&duration) {
+                8
+            } else {
+                duration
+            }
+        },
+        ..Default::default()
+    })
+}
+
 pub fn validate_endpoint(base: &str) -> Result<()> {
     let url = reqwest::Url::parse(base).context("Invalid provider URL")?;
     if !url.username().is_empty() || url.password().is_some() {
@@ -550,8 +786,10 @@ mod tests {
     fn image_only_route_needs_no_text_provider_or_model() {
         let config = HubConfig {
             image_generation: Some(ImageGenerationConfig {
-                enabled: true, model_id: "fixture-image".to_owned(),
-                base_url: "https://example.test/v1".to_owned(), api_key: "fixture-image-key".to_owned(),
+                enabled: true,
+                model_id: "fixture-image".to_owned(),
+                base_url: "https://example.test/v1".to_owned(),
+                api_key: "fixture-image-key".to_owned(),
                 ..Default::default()
             }),
             ..Default::default()
@@ -562,6 +800,62 @@ mod tests {
         assert_eq!(route.api_key, "fixture-image-key");
         assert_eq!(route.provider.auto_compact_percent, Some(0));
         assert!(route.instructions.is_empty());
+    }
+
+    #[test]
+    fn image_and_video_media_models_route_without_chat_model_configuration() {
+        let config = HubConfig {
+            media_generation: MediaGenerationConfig {
+                providers: vec![
+                    MediaProvider {
+                        id: "images".into(),
+                        kind: "image".into(),
+                        name: "Images".into(),
+                        base_url: "https://images.example/v1".into(),
+                        adapter: "openai_images".into(),
+                        defaults: serde_json::json!({"mode":"base64","resolution":"auto"}),
+                        api_key: "image-fixture-key".into(),
+                        ..Default::default()
+                    },
+                    MediaProvider {
+                        id: "videos".into(),
+                        kind: "video".into(),
+                        name: "Videos".into(),
+                        base_url: "https://videos.example/v1".into(),
+                        adapter: "openai_videos".into(),
+                        defaults: serde_json::json!({"mode":"base64","resolution":"auto"}),
+                        api_key: "video-fixture-key".into(),
+                        ..Default::default()
+                    },
+                ],
+                models: vec![
+                    MediaModel {
+                        id: "image-model".into(),
+                        kind: "image".into(),
+                        provider_id: "images".into(),
+                        model: "image-v2".into(),
+                        name: "Image v2".into(),
+                    },
+                    MediaModel {
+                        id: "video-model".into(),
+                        kind: "video".into(),
+                        provider_id: "videos".into(),
+                        model: "video-v2".into(),
+                        name: "Video v2".into(),
+                    },
+                ],
+            },
+            ..Default::default()
+        };
+        let image = select(&config, "", "image-model").unwrap();
+        assert!(image.model.image_generation);
+        assert_eq!(image.model.media_kind.as_deref(), Some("image"));
+        assert_eq!(image.api_key, "image-fixture-key");
+        let video = select(&config, "", "video-model").unwrap();
+        assert!(video.model.video_generation);
+        assert_eq!(video.model.media_kind.as_deref(), Some("video"));
+        assert_eq!(video.provider.auto_compact_percent, Some(0));
+        assert_eq!(video.api_key, "video-fixture-key");
     }
 
     use super::*;

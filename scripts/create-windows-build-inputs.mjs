@@ -8,8 +8,11 @@ const root=path.resolve(import.meta.dirname,'..');
 const build=path.join(root,'.build');
 const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')).version;
 const files=['bin/codex.exe','bin/CLIProxyAPI.exe','bin/axhub-vault.exe','upstream/runtime/resources/app.asar'];
+const webview='upstream/runtime/resources/webview.asar';
+if(fs.existsSync(path.join(build,webview)))files.push(webview);
 const hashes=Object.fromEntries(await Promise.all(files.map(async name=>[name,await sha256(path.join(build,name))])));
 fs.writeFileSync(path.join(build,'input-manifest.json'),JSON.stringify({
+  upstreamDesktopVersion:JSON.parse(fs.readFileSync(path.join(build,'upstream/provenance.json'),'utf8')).version,
   version,backendFingerprint:backendFingerprint(root),
   sourceRevision:execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim(),
   hashes,

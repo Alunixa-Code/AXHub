@@ -2,11 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import * as asar from '@electron/asar';
+import { sha256 } from './lib/build-inputs.mjs';
 
 const stage=JSON.parse(fs.readFileSync('.artifacts/stage-manifest.json'));
+if(stage.patchedWebviewArchiveSha256){
+  const file=path.join(stage.resources,'webview.asar');
+  if(!fs.existsSync(file))throw Error('Split renderer archive is missing');
+  const hash=await sha256(file);
+  if(hash!==stage.patchedWebviewArchiveSha256)throw Error('Split renderer checksum mismatch');
+}
 if(stage.platform!==process.platform||stage.arch!==process.arch)throw Error('Native stage architecture mismatch');
 if(process.platform!=='win32'){
   const foreign=asar.listPackage(path.join(stage.resources,'app.asar')).filter(name=>/\.(?:exe|dll)$/i.test(name));
+  if(stage.patchedWebviewArchiveSha256&&asar.listPackage(path.join(stage.resources,'webview.asar')).some(name=>/\.(?:exe|dll)$/i.test(name)))
+    throw Error('Windows executable was embedded in the split renderer archive');
   function check(directory){
     for(const entry of fs.readdirSync(directory,{withFileTypes:true})){
       const file=path.join(directory,entry.name);

@@ -2,7 +2,7 @@ import { reasoningLabels } from './effort-labels.js';
 
 const listeners = new Set();
 let english = false, unsubscribe, generation = 0;
-const effortNames = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const effortNames = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
 const messageCache = new WeakMap();
 const emptyMessages = {};
 
@@ -52,7 +52,7 @@ export function effortMessages(messages, locale, useEnglish) {
   // Keep all other host translations and actual effort IDs untouched.
   const key = String(locale).toLowerCase().replaceAll('_', '-');
   const selected = key.startsWith('zh') ? (/hant|tw|hk/.test(key) ? 'zh-TW' : 'zh-CN') : key.split('-')[0];
-  const labels = useEnglish ? ['None','Minimal','Light','Med','High','XHigh','Max','Ultra'] : reasoningLabels[selected];
+  const labels = useEnglish ? ['None','Minimal','Light','Med','High','XHigh','Max','Ultra','Persistent'] : reasoningLabels[selected];
   if (!labels) return messages;
   const original = messages ?? emptyMessages;
   let variants = messageCache.get(original);

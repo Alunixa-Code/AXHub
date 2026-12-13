@@ -88,6 +88,11 @@ process.env.DO_NOT_TRACK = '1';
 // All environment changes above are confined to AXHub and its own descendants.
 
 let store, control, gateway, updater, builtins, windowsIntegration, historyRepair, historyRepairJob, quitting = false;
+function emitActivity(event) {
+  if (!event || typeof event.threadId !== 'string' || !/^[a-fA-F0-9-]{32,64}$/.test(event.threadId)) return;
+  for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed())
+    window.webContents.send('axhub:activity', event);
+}
 function repairHistory() {
   if (historyRepairJob) return historyRepairJob;
   historyRepairJob = repairSharedHistory(process.env.CODEX_CLI_PATH, home)
@@ -152,6 +157,7 @@ function installIPC() {
         case 'builtin-token': value = await (builtins ??= new BuiltinProviders(store)).editToken(request.data.id, request.data.token); break;
         case 'builtin-sync': value = await (builtins ??= new BuiltinProviders(store)).sync(request.data.id, request.data); notify(); break;
         case 'state': value = state(); break;
+        case 'generated-media-url': value = store.generatedMediaUrl(request.data.path); break;
         case 'repair-shared-history': value = await repairHistory(); break;
         case 'about-info': value = { version: productVersion, repository: REPO_URL, discord: DISCORD_URL, qq: '1093394496', update: updater.state() }; break;
         case 'open-about-link': {
@@ -200,6 +206,13 @@ function installIPC() {
         case 'remove-model': store.removeModel(request.data.id); value = state(); notify(); break;
         case 'save-image-generation': store.saveImageGeneration(request.data); value = state(); notify(); break;
         case 'clear-image-generation': store.clearImageGeneration(); value = state(); notify(); break;
+        case 'save-media-provider': store.saveMediaProvider(request.data); value = state(); notify(); break;
+        case 'save-media-model': store.saveMediaModel(request.data); value = state(); notify(); break;
+        case 'remove-media-model': store.removeMediaModel(request.data.id); value = state(); notify(); break;
+        case 'remove-media-provider': store.removeMediaProvider(request.data.id, request.data.kind); value = state(); notify(); break;
+        case 'save-media-options': store.saveMediaOptions(request.data); value = state(); notify(); break;
+        case 'reorder-models': store.reorderModels(request.data.order); value = state(); notify(); break;
+        case 'reset-model-order': store.resetModelOrder(); value = state(); notify(); break;
         case 'save-background': store.saveBackground(request.data); value = state(); notify(); break;
         case 'save-ui-preferences': store.saveUiPreferences(request.data); value = state(); notify(); break;
         case 'save-startup-animation': store.saveStartupAnimation(request.data); value = state(); notify(); break;
@@ -321,7 +334,7 @@ async function start() {
   let downloads;
   try{downloads=app.getPath('downloads');}catch{downloads=path.join(os.homedir(),'Downloads');}
   updater = new GitHubUpdater({ version: productVersion, directory: path.join(downloads, 'AXHub'), changed: notify });
-  control = await startControl(store);
+  control = await startControl(store, emitActivity);
   traceStartup('control');
   builtins = new BuiltinProviders(store);
   if (store.data.builtin_providers?.['9527code']) void builtins.measure('9527code').then(notify).catch(() => {});

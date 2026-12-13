@@ -103,6 +103,18 @@ html.axhub-custom-background :is(button.size-token-button-composer,button.bg-com
 .axhub-imagegen-actions{display:flex;gap:var(--spacing);margin-top:var(--spacing)}
 .axhub-imagegen-actions button{font:inherit;color:var(--color-text-secondary);background:transparent;border:1px solid var(--color-border);border-radius:var(--radius-md);padding:calc(.5*var(--spacing)) var(--spacing);cursor:pointer}
 .axhub-imagegen-actions button:focus-visible{outline:2px solid var(--color-ring);outline-offset:2px}
+.axhub-videogen-preview{display:block;width:100%;max-height:480px;border-radius:var(--radius-sm);background:var(--color-background-secondary)}
+.axhub-imagegen-actions a{align-self:center;color:var(--color-text-secondary)}
+.axhub-media-controls{display:flex;flex-wrap:wrap;gap:calc(2 * var(--spacing));padding:var(--spacing) calc(2 * var(--spacing));font-size:var(--text-sm)}
+.axhub-media-controls[hidden],.axhub-activity[hidden]{display:none}
+.axhub-activity{margin:var(--spacing) calc(2 * var(--spacing));color:var(--color-text-secondary);font-size:var(--text-sm);font-variant-numeric:tabular-nums}
+.axhub-activity summary{cursor:pointer;padding:var(--spacing);border-radius:var(--radius-sm)}
+.axhub-activity summary:focus-visible{outline:2px solid var(--color-ring)}
+.axhub-activity ul{margin:0;padding:var(--spacing) calc(6 * var(--spacing));overflow:auto;max-height:12rem}
+@media(prefers-reduced-motion:no-preference){
+  .axhub-activity[open] ul{animation:axhub-activity-expand .14s ease-out}
+  @keyframes axhub-activity-expand{from{opacity:.25;transform:translateY(-3px)}to{opacity:1;transform:none}}
+}
 .axhub-imagegen-lightbox{max-width:min(92vw,1200px);max-height:92vh;padding:var(--spacing);border:1px solid var(--color-border);border-radius:var(--radius-lg);background:var(--color-background-panel);color:var(--color-text)}
 .axhub-imagegen-lightbox::backdrop{background:var(--color-background-backdrop)}
 .axhub-imagegen-lightbox img{display:block;max-width:88vw;max-height:84vh;object-fit:contain}

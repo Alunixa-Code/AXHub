@@ -85,10 +85,18 @@ async function stageApp() {
   const patched = patches.output;
   const patchedHash = await sha256(patched);
   if (patchedHash !== patches.patchedArchiveSha256) throw new Error('Patched ASAR checksum mismatch');
+  if (Boolean(patches.webviewOutput) && !provenance.webviewArchive)
+    throw new Error('Patched renderer cannot be produced without a split baseline');
+  if (patches.webviewOutput && await sha256(patches.webviewOutput) !== patches.patchedWebviewArchiveSha256)
+    throw new Error('Patched webview archive checksum mismatch');
+  if(patches.webviewOutput!==path.join(root,'.build/desktop-bundle/webview.asar'))
+    throw new Error('Patched webview output is outside the managed desktop build directory');
   const packageJson = JSON.parse(asar.extractFile(patched, 'package.json'));
   if (packageJson.version !== meta.version || packageJson.main !== 'desktop/bootstrap.cjs') throw new Error('Patched ASAR does not match the packaging version');
   for(const directory of ['desktop','desktop/renderer'])for(const entry of fs.readdirSync(path.join(root,directory),{withFileTypes:true})){
     if(!entry.isFile()||!/\.(?:js|cjs|css|json)$/.test(entry.name))continue;
+    if(directory==='desktop/renderer'&&provenance.webviewArchive)continue;
+    if(directory==='desktop/renderer'&&provenance.webviewArchive)continue;
     // This extension is merged into the host preload rather than copied as a module.
     if(directory==='desktop'&&entry.name==='preload-extension.cjs')continue;
     const embeddedPath=directory==='desktop'?path.join('desktop',entry.name):path.join('webview','assets',entry.name);
@@ -108,11 +116,17 @@ async function stageApp() {
   const bundle = platform === 'darwin' ? path.join(stage, 'AXHub.app') : stage;
   fs.cpSync(source, bundle, { recursive: true, verbatimSymlinks: true });
   const resources = path.join(bundle, platform === 'darwin' ? 'Contents/Resources' : 'resources');
+  if(platform==='win32'&&patches.webviewOutput&&resources!==path.join(fs.realpathSync(source),'resources'))
+    fs.copyFileSync(patches.webviewOutput,path.join(resources,'webview.asar'));
+  if(platform==='win32'&&patches.webviewOutput&&resources===path.join(fs.realpathSync(source),'resources'))
+    fs.copyFileSync(patches.webviewOutput,path.join(resources,'webview.asar'));
   for(const name of ['app.asar.bak','app.asar.next']) {
     const leftover=path.join(resources,name);
     if(fs.existsSync(leftover)&&fs.lstatSync(leftover).isFile())fs.unlinkSync(leftover);
   }
   fs.copyFileSync(patched, path.join(resources, 'app.asar'));
+  if (patches.webviewOutput) fs.copyFileSync(patches.webviewOutput, path.join(resources, 'webview.asar'));
+  else fs.rmSync(path.join(resources,'webview.asar'),{force:true});
   if (fs.existsSync(`${patched}.unpacked`)) {
     fs.cpSync(`${patched}.unpacked`, path.join(resources, 'app.asar.unpacked'), { recursive: true, verbatimSymlinks: true });
   }
@@ -235,6 +249,8 @@ async function stageApp() {
     platform, arch, stage, bundle, executable, resources, fuseTarget, originalFuses, fuses,
     source, sourceVersion: provenance.version, sourceArchiveSha256: originalHash,
     patchedArchiveSha256: patchedHash, backendSha256: await sha256(backend), proxySha256: await sha256(proxy),
+    ...(patches.webviewOutput ? { sourceWebviewArchiveSha256: provenance.webviewSha256,
+      patchedWebviewArchiveSha256: patches.patchedWebviewArchiveSha256 } : {}),
     ...(vault ? { vaultSha256:await sha256(vault) } : {}),
   };
 }
@@ -248,12 +264,18 @@ async function refreshStagedAssets() {
   }
   const expectedResources = path.join(actualStage, platform === 'darwin' ? 'AXHub.app/Contents/Resources' : 'resources');
   if (fs.realpathSync(report.resources) !== fs.realpathSync(expectedResources)) throw new Error('The staged resource directory does not match its managed root');
+  if(platform==='win32'){
+    const baseline=JSON.parse(fs.readFileSync(path.join(root,'.build/upstream/provenance.json'),'utf8'));
+    if(baseline.webviewSha256!==report.sourceWebviewArchiveSha256||baseline.webviewSha256&&baseline.webviewArchive&&!fs.existsSync(baseline.webviewArchive))
+      throw new Error('The Windows stage does not retain the exact source renderer archive');
+  }
   const patches = readJson(path.join(root, '.build/desktop-patches.json'));
   if (patches.sourceArchiveSha256 !== report.sourceArchiveSha256 || patches.sourceVersion !== report.sourceVersion) {
     throw new Error('The frontend refresh must use the same pinned runtime source');
   }
   for (const [relative, hash] of [
     ['app.asar', report.patchedArchiveSha256],
+    ...(report.patchedWebviewArchiveSha256 ? [['webview.asar', report.patchedWebviewArchiveSha256]] : []),
     [`bin/codex${suffix}`, report.backendSha256],
     [`bin/CLIProxyAPI${suffix}`, report.proxySha256],
     ...(report.vaultSha256 ? [['bin/axhub-vault.exe', report.vaultSha256]] : []),
@@ -264,15 +286,35 @@ async function refreshStagedAssets() {
   const metadata = JSON.parse(asar.extractFile(patches.output, 'package.json'));
   if (metadata.version !== meta.version || metadata.main !== 'desktop/bootstrap.cjs') throw new Error('The refreshed application metadata is not AXHub');
   const archive = path.join(report.resources, 'app.asar');
+  const webviewArchive = path.join(report.resources, 'webview.asar');
+  const webviewSource=path.resolve('.build/upstream/runtime/resources/webview.asar');
+  const expectedSourceWebview=patches.sourceWebviewArchiveSha256??report.sourceWebviewArchiveSha256;
+  if(expectedSourceWebview&&!patches.webviewOutput){
+    if(await sha256(webviewSource)!==expectedSourceWebview)throw new Error('The staged source renderer archive changed');
+    const webviewPending=`${webviewArchive}.next`;
+    fs.copyFileSync(webviewSource,webviewPending,fs.constants.COPYFILE_EXCL);
+    if(await sha256(webviewPending)!==expectedSourceWebview)throw new Error('The staged renderer baseline copy was incomplete');
+    fs.renameSync(webviewPending,webviewArchive);
+    report.patchedWebviewArchiveSha256=expectedSourceWebview;
+  }
+  if (report.patchedWebviewArchiveSha256 && await sha256(webviewArchive) !== report.patchedWebviewArchiveSha256)
+    throw new Error('The staged renderer archive changed outside the packaging pipeline');
   const pending = path.join(report.resources, 'app.asar.next');
   fs.copyFileSync(patches.output, pending, fs.constants.COPYFILE_EXCL);
   if (await sha256(pending) !== patches.patchedArchiveSha256) throw new Error('The staged archive copy was incomplete');
   fs.renameSync(pending, archive);
   if (fs.existsSync(`${patches.output}.unpacked`)) fs.cpSync(`${patches.output}.unpacked`, `${archive}.unpacked`, { recursive: true, verbatimSymlinks: true });
+  if(patches.webviewOutput){
+    const webviewPending=`${webviewArchive}.next`;
+    fs.copyFileSync(patches.webviewOutput,webviewPending,fs.constants.COPYFILE_EXCL);
+    if(await sha256(webviewPending)!==patches.patchedWebviewArchiveSha256)throw new Error('The staged renderer archive copy was incomplete');
+    fs.renameSync(webviewPending,webviewArchive);
+  }
   return {
     ...report,
     sourceRevision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
     patchedArchiveSha256: patches.patchedArchiveSha256,
+    ...(patches.patchedWebviewArchiveSha256 ? { patchedWebviewArchiveSha256: patches.patchedWebviewArchiveSha256 } : {}),
   };
 }
 
@@ -289,6 +331,7 @@ if (!stageOnly) {
   }
   for (const [file, hash] of [
     [path.join(report.resources, 'app.asar'), report.patchedArchiveSha256],
+    ...(report.patchedWebviewArchiveSha256 ? [[path.join(report.resources,'webview.asar'),report.patchedWebviewArchiveSha256]] : []),
     [path.join(report.resources, 'bin', `codex${suffix}`), report.backendSha256],
     [path.join(report.resources, 'bin', `CLIProxyAPI${suffix}`), report.proxySha256],
     ...(report.vaultSha256 ? [[path.join(report.resources,'bin/axhub-vault.exe'),report.vaultSha256]] : []),

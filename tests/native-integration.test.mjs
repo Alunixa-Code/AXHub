@@ -10,9 +10,10 @@ import {
   patchNativeEdit, patchSettingsRegistry, patchLocalSettings, patchSettingsNavigation,
   patchEffortPicker, patchWindowsPipe, patchWindowsTray, patchWindowsDatabase, localSettings,
   patchLocalPlugins, patchLocalPluginSwitch, patchLocalFeatureSwitches,
-  patchNativeDraftBindings, patchBackgroundResponseHeaders,
+  patchNativeDraftBindings, patchNativeActivity, patchBackgroundResponseHeaders,
   patchLocalConfiguration,
 } from '../scripts/lib/desktop-integration-patches.mjs';
+import { patchNativeModels } from '../scripts/lib/desktop-ui-patches.mjs';
 
 const require = createRequire(import.meta.url);
 const { HubStore } = require('../desktop/store.cjs');
@@ -96,7 +97,7 @@ test('editing an earlier message reverts its suffix and never sends when revert 
   assert.equal(sent, false);
 });
 
-test('the catalogue exposes max and ultra and removes legacy model effort overrides durably', t => {
+test('the catalogue exposes max and persistent and removes legacy model effort overrides durably', t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'axhub-effort-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   let store = new HubStore(directory, { isEncryptionAvailable: () => false });
@@ -109,7 +110,7 @@ test('the catalogue exposes max and ultra and removes legacy model effort overri
   assert.equal(store.runtime('', 'm').model.reasoning_effort, undefined);
   assert(!fs.readFileSync(store.file, 'utf8').includes('reasoning_effort'));
   const model = JSON.parse(fs.readFileSync(store.catalogFile, 'utf8')).models[0];
-  assert.deepEqual(model.supported_reasoning_levels.map(level => level.effort), ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+  assert.deepEqual(model.supported_reasoning_levels.map(level => level.effort), ['low', 'medium', 'high', 'xhigh', 'max', 'persistent']);
   store.select({ model_id: 'm', kernel: 'claude' });
   assert.equal(store.runtime('', 'm').model.kernel, 'claude');
   store.select({ model_id: 'm', kernel: null });
@@ -211,6 +212,7 @@ test('pinned native bundles accept the integration patches and the adapter impor
     ['webview/assets/configuration-panel-', patchLocalConfiguration],
     ['webview/assets/app-shared-', patchNativeEdit],
     ['webview/assets/app-shared-', patchNativeDraftBindings],
+    ['webview/assets/app-initial-', patchNativeModels],
     ['webview/assets/app-primary-', patchEffortPicker],
     ['webview/assets/use-visible-settings-sections-', patchLocalSettings],
     ['webview/assets/settings-page-', patchSettingsNavigation],
@@ -223,6 +225,11 @@ test('pinned native bundles accept the integration patches and the adapter impor
     assert.equal(transform(patched), patched, prefix);
   }
   const initial = read('webview/assets/app-initial-'), shared = read('webview/assets/app-shared-');
+  const patchedActivity=patchNativeActivity(patchNativeDraftBindings(patchNativeEdit(shared)));
+  assert(patchedActivity.includes('axhub/turn-sent'));
+  assert(patchedActivity.includes('globalThis.__axhubActivity?.(e,t,i)'));
+  assert.equal(patchNativeActivity(patchNativeDraftBindings(patchNativeEdit(patchedActivity))),patchedActivity);
+  assert(patchNativeModels(initial).includes('axhub:model-selected'));
   const permissions = patchSettingsRegistry(initial);
   const start = permissions.indexOf('function Ymi('), end = permissions.indexOf('function Xmi(',start);
   const source = permissions.slice(start,end);

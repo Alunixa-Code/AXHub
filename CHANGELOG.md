@@ -1,3 +1,12 @@
+# AXHub 0.1.24
+
+- Add the Persistent reasoning level, passing it through to Responses and using protocol-specific upper limits for other providers.
+
+- Show separate live step and turn timers with an expandable, redacted list of concurrent tools, MCP calls, skills and media-generation activity.
+- Add isolated multi-provider image and video model settings, per-composer generation controls, async polling and inline image/video results.
+- Add the built-in `$video gen` tool across all kernels and require an explicit configured model before media tools execute.
+- Add persisted model-selector ordering with chat models first by default and media models at the end.
+
 # AXHub 0.1.23
 
 - Preserve the selected reasoning level until provider-specific translation and record only the selected level, resolved level, protocol and outbound reasoning fields in the rotating diagnostics.

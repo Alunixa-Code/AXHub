@@ -208,6 +208,16 @@ test('Windows package discovery chooses the newest numeric version with an archi
   }
   assert(latestWindowsApp(directory).includes('26.1117.4957.0'));
 });
+test('Windows package discovery rejects a split app archive without its renderer archive',t=>{
+  const directory=fixture(t);
+  const older=path.join(directory,'OpenAI.Codex_26.1208.1.0_x64__fixture','app/resources');
+  const newest=path.join(directory,'OpenAI.Codex_26.1209.2.0_x64__fixture','app/resources');
+  fs.mkdirSync(older,{recursive:true});fs.mkdirSync(newest,{recursive:true});
+  fs.writeFileSync(path.join(older,'app.asar'),'single archive');
+  fs.writeFileSync(path.join(newest,'app.asar'),'split shell');
+  fs.writeFileSync(path.join(newest,'webview.asar'),'split renderer');
+  assert.equal(latestWindowsApp(directory),path.join(directory,'OpenAI.Codex_26.1208.1.0_x64__fixture','app'));
+});
 test('branding replaces display strings while retaining identifiers, URLs and kernel labels',()=>{
   const source='const codexId=`codex`;const label=`与 Codex 协作`;const kernel="Codex Kernel";const url="https://codex.example";const help={defaultMessage:`Codex`};';
   const result=patchBrandStrings(source);

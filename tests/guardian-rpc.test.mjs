@@ -39,6 +39,19 @@ test('native Guardian reviews commands, managed image generation and MCP with th
     if(control)await control.close();if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
     await fs.promises.rm(directory,{recursive:true,force:true,maxRetries:5,retryDelay:100}); });
   server = http.createServer(async(req,res)=> {
+    if(req.url==='/v1/videos'&&req.method==='POST'){
+      let multipart='';for await(const chunk of req)multipart+=chunk.toString('latin1');
+      active.videoRequests++;
+      assert(multipart.includes('name="model"'));
+      assert(multipart.includes('fixture-video'));
+      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({id:'video_job_1',status:'queued'}));return;
+    }
+    if(req.url==='/v1/videos/video_job_1'&&req.method==='GET'){
+      res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({id:'video_job_1',status:'completed'}));return;
+    }
+    if(req.url==='/v1/videos/video_job_1/content'&&req.method==='GET'){
+      const payload=Buffer.from('guardian-video-fixture');res.writeHead(200,{'Content-Type':'video/mp4','Content-Length':payload.length});res.end(payload);return;
+    }
     let raw='';for await(const chunk of req)raw+=chunk;const body=JSON.parse(raw);
     if (req.url === '/v1/images/generations') {
       active.imageRequests++;
@@ -65,7 +78,7 @@ test('native Guardian reviews commands, managed image generation and MCP with th
         return [{...tool,...(namespace?{namespace}:{})}];
       }
       const tools=(body.tools??[]).flatMap(tool=>flatten(tool));
-      const name=active.image?'imagegen':active.kernel==='agy'?'run_command':active.kernel==='claude'?'Bash':active.kernel==='dsh'?'shell':'exec_command';
+      const name=active.image?'imagegen':active.video?'video_gen':active.kernel==='agy'?'run_command':active.kernel==='claude'?'Bash':active.kernel==='dsh'?'shell':'exec_command';
       const tool=active.mcp?tools.find(tool=>tool.name==='record_probe'||tool.name?.endsWith('__record_probe')):tools.find(tool=>tool.name===name);
       assert(tool,`Missing ${active.mcp?'MCP fixture':name}; available tool names: ${tools.map(tool=>`${tool.namespace?`${tool.namespace}__`:''}${tool.name}`).join(', ')}`);
       const targetPath = active.file ? path.join(workspace, active.file) : null;
@@ -74,7 +87,7 @@ test('native Guardian reviews commands, managed image generation and MCP with th
         : targetPath
           ? `printf ok > '${targetPath.replaceAll("'", "'\\''")}'`
           : null;
-      const args=active.mcp?{}:active.image?{prompt:'Draw a lake'}:name==='exec_command'?{cmd:command,tty:false,login:false,sandbox_permissions:'require_escalated',justification:'Run the explicitly requested local fixture operation'}:{command,timeout:5000};
+      const args=active.mcp?{}:active.image?{model:active.imageModel,prompt:'Draw a lake'}:active.video?{model:active.videoModel,prompt:'Draw a fixture video',first_frame:'data:image/png;base64,cG5n'}:name==='exec_command'?{cmd:command,tty:false,login:false,sandbox_permissions:'require_escalated',justification:'Run the explicitly requested local fixture operation'}:{command,timeout:5000};
       send({type:'response.output_item.done',item:{type:'function_call',id:`call_${requests.length}`,call_id:`call_${requests.length}`,name:tool.name,arguments:JSON.stringify(args),...(tool.namespace?{namespace:tool.namespace}:{})}});
     }else{
       send({type:'response.output_item.done',item:{type:'message',id:`msg_${requests.length}`,role:'assistant',content:[{type:'output_text',text:'Completed fixture.'}]}});
@@ -87,6 +100,10 @@ test('native Guardian reviews commands, managed image generation and MCP with th
   fs.writeFileSync(path.join(home,'config.toml'),officialConfig);
   store.saveProvider({id:'review',name:'Third party review',protocol:'responses',base_url:`http://127.0.0.1:${server.address().port}/v1`});
   store.saveImageGeneration({enabled:true,model_id:'fixture-image',base_url:`http://127.0.0.1:${server.address().port}/v1`,save_directory:workspace});
+  store.saveMediaProvider({id:'fixture-video-provider',kind:'video',name:'Guardian video fixture',
+    base_url:`http://127.0.0.1:${server.address().port}/v1`,adapter:'openai_videos'});
+  store.saveMediaModel({id:'fixture-video-model',kind:'video',provider_id:'fixture-video-provider',
+    model:'fixture-video-model',name:'Guardian video fixture'});
   for(const kernel of ['codex','claude','dsh','agy'])store.saveModel({id:`route-${kernel}`,name:kernel,model:`fixture-${kernel}`,provider_id:'review',kernel});
   // Exercise Guardian's review of a directly exposed MCP tool, not tool discovery.
   fs.appendFileSync(store.file, `\n[mcp_servers.guardian_fixture]\ncommand = ${JSON.stringify(process.execPath)}\nargs = ${JSON.stringify([mcpScript,mcpMarker])}\ndefault_tools_approval_mode = "prompt"\nomit_tools_from = ["deferred"]\n`);
@@ -121,12 +138,16 @@ test('native Guardian reviews commands, managed image generation and MCP with th
       while(!fs.existsSync(path.join(workspace,active.file))&&Date.now()<deadline)
         await new Promise(resolve=>setTimeout(resolve,50));
     }
-    assert.equal(fs.existsSync(path.join(workspace,active.file)),!deny,`${kernel}: incorrect review enforcement`);
+    const observed=rpc.events.slice(after).filter(event=>event.method==='item/completed')
+      .map(event=>event.params.item).filter(item=>item?.type==='function_call_output')
+      .map(item=>String(item.output??'')).join('\n').slice(-600);
+    assert.equal(fs.existsSync(path.join(workspace,active.file)),!deny,
+      `${kernel}: incorrect review enforcement; tool output=${observed}`);
   }
   assert.equal(diagnostics.length,8);
   for (const deny of [false,true]) {
     const before = fs.readdirSync(workspace).filter(name=>name.startsWith('axhub-image-')).length;
-    active={kernel:'codex',model:'fixture-codex',deny,issued:false,reviews:0,image:true,imageRequests:0};
+    active={kernel:'codex',model:'fixture-codex',deny,issued:false,reviews:0,image:true,imageModel:'axhub-imagegen',imageRequests:0};
     const {thread}=await rpc.call('thread/start',{cwd:workspace,model:'route-codex',ephemeral:true,
       sandbox:'workspace-write',approvalPolicy:'on-request',approvalsReviewer:'auto_review',
       config:{features:{guardian_approval:true}}});
@@ -144,6 +165,23 @@ test('native Guardian reviews commands, managed image generation and MCP with th
     assert(active.reviews>0, `Image generation must reach Guardian under the managed profile${policyReason ? `: ${policyReason}` : ''}`);
     assert.equal(active.imageRequests, deny ? 0 : 1, policyReason ?? 'Unexpected image endpoint request count');
     assert.equal(fs.readdirSync(workspace).filter(name=>name.startsWith('axhub-image-')).length,before+(deny?0:1));
+  }
+  for (const deny of [false,true]) {
+    const before=fs.readdirSync(workspace).filter(name=>name.startsWith('axhub-video-')).length;
+    active={kernel:'codex',model:'fixture-codex',deny,issued:false,reviews:0,video:true,videoModel:'fixture-video-model',videoRequests:0};
+    const {thread}=await rpc.call('thread/start',{cwd:workspace,model:'route-codex',ephemeral:true,
+      sandbox:'workspace-write',approvalPolicy:'on-request',approvalsReviewer:'auto_review',
+      config:{features:{guardian_approval:true}}});
+    store.select({thread_id:thread.id,model_id:'route-codex',kernel:'codex'});
+    const after=rpc.events.length;
+    const {turn}=await rpc.call('turn/start',{threadId:thread.id,approvalsReviewer:'auto_review',
+      sandboxPolicy:{type:'workspaceWrite',networkAccess:true},
+      input:[{type:'text',text:'Generate a video using the selected media model.',textElements:[]}]});
+    const completed=await rpc.wait('turn/completed',value=>value.threadId===thread.id&&value.turn.id===turn.id,after);
+    assert.equal(completed.turn.status,'completed',JSON.stringify(completed.turn.error));
+    assert(active.reviews>0,'Video generation must reach Guardian under the managed profile');
+    assert.equal(active.videoRequests,deny?0:1);
+    assert.equal(fs.readdirSync(workspace).filter(name=>name.startsWith('axhub-video-')).length,before+(deny?0:1));
   }
   for (const deny of [false,true]) {
     const count=()=>fs.existsSync(mcpMarker)?fs.readFileSync(mcpMarker,'utf8').trim().split('\n').length:0;

@@ -34,7 +34,7 @@ jobs:
         shell: bash
     env:
       GH_TOKEN: ${{ github.token }}
-      AXHUB_BUILD_JOBS: '2'
+      AXHUB_BUILD_JOBS: '4'
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       AXHUB_DISABLE_USAGE: '1'
     steps:
@@ -67,13 +67,13 @@ jobs:
           free -h
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: 1.95.0
+          toolchain: 1.99.1
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend/native
           cache-on-failure: true
       - name: Rust unit tests before expensive desktop backend compilation
-        run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml -j 4
+        run: cargo +1.99.1 test --locked --manifest-path backend/native/Cargo.toml -j 4
       - name: Restore immutable desktop baseline
         run: node scripts/restore-desktop-baseline.mjs
       - name: Prepare pinned Unix source

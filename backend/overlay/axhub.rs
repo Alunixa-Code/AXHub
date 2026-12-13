@@ -1,11 +1,10 @@
-use crate::client_common::{Prompt, ResponseStream};
+use crate::client_common::Prompt;
 use axhub_native::{NativeEvent, NativeRequest};
-use codex_api::ResponseEvent;
+use codex_api::{ApiError, ResponseEvent, ResponseStream};
 use codex_protocol::error::{CodexErr, Result};
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::TokenUsage;
 use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
 
 pub(crate) async fn stream(
     thread_id: &str,
@@ -26,7 +25,7 @@ pub(crate) async fn stream(
     let guardian_review = prompt.output_schema.as_ref().is_some_and(axhub_native::protocols::guardian_review_schema);
     let mut instructions = if structured { prompt.base_instructions.text.clone() }
         else { axhub_native::kernels::prompt(&route, &prompt.base_instructions.text, &cwd) };
-    if !structured && !route.model.image_generation {
+    if !structured && !route.model.image_generation && !route.model.video_generation {
         instructions.push_str("\n\n");
         instructions.push_str(&axhub_native::workflow::instructions(
             thread_id, axhub_native::config::analyze_confirm_develop_enabled(),
@@ -43,27 +42,44 @@ pub(crate) async fn stream(
     let request = NativeRequest {route,instructions,input,tools,service_tier,output_schema:prompt.output_schema.clone()};
     let (tx_native,mut rx_native) = mpsc::channel(64);
     let (tx,rx_event) = mpsc::channel(64);
-    let consumer_dropped = CancellationToken::new();
-    let cancellation = consumer_dropped.clone();
-    let worker = tokio::spawn(axhub_native::protocols::stream_in_workspace(request,tx_native,cwd));
+    let thread = thread_id.to_owned();
+    let worker = tokio::spawn(async move {
+        let kind = if request.route.model.video_generation {
+            "activityVideo"
+        } else if request.route.model.image_generation {
+            "activityImage"
+        } else {
+            "activityRequest"
+        };
+        let provider = request.route.provider.name.clone();
+        let model = request.route.model.name.clone();
+        axhub_native::activity::track(
+            &thread,
+            kind,
+            &provider,
+            &model,
+            axhub_native::protocols::stream_in_workspace(request, tx_native, cwd),
+        )
+        .await;
+    });
     tokio::spawn(async move {
         loop {
             let next = tokio::select! {
-                _ = cancellation.cancelled() => break,
+                _ = tx.closed() => break,
                 item = rx_native.recv() => item,
             };
             let Some(next) = next else {break};
             let event = match next {
                 Ok(NativeEvent::Created(id))=>Ok(ResponseEvent::Created{response_id:Some(id)}),
-                Ok(NativeEvent::ItemAdded(item))=>serde_json::from_value::<ResponseItem>(item).map(ResponseEvent::OutputItemAdded).map_err(CodexErr::from),
-                Ok(NativeEvent::Item(item))=>serde_json::from_value::<ResponseItem>(item).map(ResponseEvent::OutputItemDone).map_err(CodexErr::from),
+                Ok(NativeEvent::ItemAdded(item))=>serde_json::from_value::<ResponseItem>(item).map(ResponseEvent::OutputItemAdded).map_err(|error| ApiError::InvalidRequest { message: error.to_string() }),
+                Ok(NativeEvent::Item(item))=>serde_json::from_value::<ResponseItem>(item).map(ResponseEvent::OutputItemDone).map_err(|error| ApiError::InvalidRequest { message: error.to_string() }),
                 Ok(NativeEvent::Text(text))=>Ok(ResponseEvent::OutputTextDelta(text)),
                 Ok(NativeEvent::Thinking(delta))=>Ok(ResponseEvent::ReasoningSummaryDelta{delta,summary_index:0}),
                 Ok(NativeEvent::ToolDelta{id,call_id,delta})=>Ok(ResponseEvent::ToolCallInputDelta{item_id:id,call_id,delta}),
                 Ok(NativeEvent::Completed{id,input_tokens,output_tokens,cached_tokens})=>Ok(ResponseEvent::Completed{
                     response_id:id,
                     token_usage:Some(TokenUsage{input_tokens,output_tokens,cached_input_tokens:cached_tokens,total_tokens:input_tokens+output_tokens,..Default::default()}),
-                    usage_metadata:None,end_turn:None,
+                    usage_metadata:None,reasoning_removals:None,end_turn:None,
                 }),
                 Err(error)=>{
                     if guardian_review {
@@ -74,9 +90,9 @@ pub(crate) async fn stream(
                         }
                     }
                     if axhub_native::protocols::retryable_error(&error) {
-                        Err(CodexErr::Stream(error.to_string()))
+                        Err(ApiError::Stream(error.to_string()))
                     } else {
-                        Err(CodexErr::InvalidRequest(error.to_string()))
+                        Err(ApiError::InvalidRequest { message: error.to_string() })
                     }
                 },
             };
@@ -84,5 +100,5 @@ pub(crate) async fn stream(
         }
         worker.abort();
     });
-    Ok(ResponseStream {routing_affinity:None,rx_event,interrupt:None,consumer_dropped})
+    Ok(ResponseStream {routing_affinity:None,rx_event,interrupt:None,upstream_request_id:None})
 }

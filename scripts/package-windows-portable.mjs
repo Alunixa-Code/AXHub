@@ -20,6 +20,7 @@ const embedded=JSON.parse(asar.extractFile(path.join(manifest.resources,'app.asa
 if(embedded.version!==metadata.version||embedded.main!=='desktop/bootstrap.cjs')throw new Error('Stage does not match the AXHub source version');
 for(const [file,expected]of [
   ['app.asar',manifest.patchedArchiveSha256],['bin/codex.exe',manifest.backendSha256],
+  ...(manifest.patchedWebviewArchiveSha256 ? [['webview.asar',manifest.patchedWebviewArchiveSha256]] : []),
   ['bin/CLIProxyAPI.exe',manifest.proxySha256],['bin/axhub-vault.exe',manifest.vaultSha256],
 ])if(await digest(path.join(manifest.resources,file))!==expected)throw new Error(`Stage checksum mismatch: ${file}`);
 const builder=require('electron-builder');

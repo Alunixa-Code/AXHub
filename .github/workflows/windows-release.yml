@@ -45,14 +45,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         if: inputs.run_rust_tests
         with:
-          toolchain: 1.95.0
+          toolchain: 1.99.1
       - uses: Swatinem/rust-cache@v2
         if: inputs.run_rust_tests
         with:
           workspaces: backend/native
       - name: Rust regression tests
         if: inputs.run_rust_tests
-        run: cargo +1.95.0 test --locked --manifest-path backend/native/Cargo.toml
+        run: cargo +1.99.1 test --locked --manifest-path backend/native/Cargo.toml -j 4
       - name: Restore immutable Windows build inputs
         env:
           INPUT_TAG: ${{ inputs.build_inputs_tag }}
