@@ -151,7 +151,8 @@ window.showSettings();window.disposeComposer=mountComposerRoute();`;
     assert(metrics.outsideRoot, 'Menus must portal outside settings cards to body');
     assert.equal(metrics.pointerEvents, 'auto');
     if (await page.locator('html.axhub-custom-background').count())
-      assert.equal(metrics.backgroundAlpha, 1, `Menus must be opaque: ${metrics.background}`);
+      assert(metrics.backgroundAlpha > 0.5 && metrics.backgroundAlpha < 1,
+        `Menus must use a translucent readable surface: ${metrics.background} (${metrics.backgroundAlpha})`);
     if (current === tr.chooseProvider) await page.screenshot({ path: path.join(root, '.artifacts/settings-controls', `provider-menu-${await page.locator('html').getAttribute('data-theme')}.png`) });
     await item.click();
     await page.getByRole('menu').waitFor({ state: 'hidden' });

@@ -243,14 +243,18 @@ class EmbeddedGateway {
     env.MANAGEMENT_PASSWORD = this.store.keys['proxy-management'];
     const child = spawn(binary, ['-config', config.file, '-local-model'], { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'], cwd: path.dirname(config.file), env });
     this.child = child;
+    this.store.gatewayReady = false;
     this.status.pid = child.pid;
-    child.on('error', () => { this.pendingOAuth.clear(); this.status = { state: 'failed', pid: null, error: 'Gateway process could not start' }; if (this.child === child) this.child = null; this.onChange(); });
-    child.on('exit', code => { if (this.child === child) { this.pendingOAuth.clear(); this.child = null; this.status = { state: code === 0 ? 'stopped' : 'failed', pid: null, error: code === 0 ? null : `Gateway exited (${code})` }; this.onChange(); } });
+    child.on('error', () => { if (this.child === child) this.store.gatewayReady = false; this.pendingOAuth.clear(); this.status = { state: 'failed', pid: null, error: 'Gateway process could not start' }; if (this.child === child) this.child = null; this.onChange(); });
+    child.on('exit', code => { if (this.child === child) { this.store.gatewayReady = false; this.pendingOAuth.clear(); this.child = null; this.status = { state: code === 0 ? 'stopped' : 'failed', pid: null, error: code === 0 ? null : `Gateway exited (${code})` }; this.onChange(); } });
     for (let attempt = 0; attempt < 60; attempt++) {
       if (this.child !== child) throw new Error(this.status.error ?? 'Gateway exited during startup');
       try {
-        const result = await fetch(`http://127.0.0.1:${port}/v1/models`, { headers: { Authorization: `Bearer ${this.store.keys['proxy-client']}` }, signal: AbortSignal.timeout(500) });
-        if (result.ok) { this.status.state = 'running'; this.onChange(); return this.state(); }
+        const result = await fetch(`http://127.0.0.1:${port}/v1/models`, { headers: { Authorization: `Bearer ${this.store.keys['proxy-client']}` }, redirect:'error', signal: AbortSignal.timeout(500) });
+        if (result.ok && this.child === child && child.exitCode === null) {
+          this.store.gatewayReady = true;
+          this.status.state = 'running'; this.onChange(); return this.state();
+        }
       } catch { /* readiness retries are bounded and confined to this gateway */ }
       await new Promise(resolve => setTimeout(resolve, 150));
     }
@@ -258,6 +262,7 @@ class EmbeddedGateway {
     throw new Error('Gateway did not become ready on its configured loopback port');
   }
   async stop() {
+    this.store.gatewayReady = false;
     const child = this.child;
     this.child = null;
     this.pendingOAuth.clear();

@@ -15,6 +15,13 @@ async function startControl(store, emitActivity = () => {}) {
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Content-Type', 'application/json');
     const provided = Buffer.from(String(request.headers.authorization ?? ''));
+    if (process.env.AXHUB_ROUTE_TRACE_FILE && request.url?.startsWith('/runtime')) {
+      fs.appendFileSync(process.env.AXHUB_ROUTE_TRACE_FILE, `${JSON.stringify({
+        runtimeRequest:true,method:request.method,authPresent:provided.length>0,
+        authValid:provided.length===expected.length&&crypto.timingSafeEqual(provided,expected),
+        originPresent:Boolean(request.headers.origin),
+      })}\n`);
+    }
     if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
       response.writeHead(401); response.end('{"error":"unauthorized"}'); return;
     }
@@ -73,6 +80,13 @@ async function startControl(store, emitActivity = () => {}) {
         : url.pathname === '/imagegen'
         ? store.imageGenerationRuntime()
         : store.runtime(url.searchParams.get('thread') ?? '', url.searchParams.get('model') ?? '');
+      if (process.env.AXHUB_ROUTE_TRACE_FILE && url.pathname === '/runtime') {
+        fs.appendFileSync(process.env.AXHUB_ROUTE_TRACE_FILE, `${JSON.stringify({
+          runtimePid:process.pid,thread:url.searchParams.get('thread')??'',requestedModel:url.searchParams.get('model')??'',
+          providerId:result.provider?.id??'',providerBase:result.provider?.base_url??'',protocol:result.provider?.protocol??'',
+          keyPresent:Boolean(result.api_key),proxyEnabled:Boolean(store.data.proxy.enabled),proxyPort:Number(store.data.proxy.port)||8317,
+        })}\n`);
+      }
       response.end(JSON.stringify(result));
     } catch {
       response.writeHead(409); response.end('{"error":"model_not_configured"}');

@@ -5,7 +5,8 @@ async function inspectProvider(store, input, fetcher = fetch) {
   const saved = store.data.providers.find(p => p.id === input.id);
   const provider = { ...saved, ...input };
   const base = endpoint(provider.base_url, provider.protocol);
-  const key = input.api_key?.trim() || store.keys[provider.id] || '';
+  const key = input.api_key?.trim() || store.providerKey?.({ ...provider, base_url: base })
+    || store.keys[provider.id] || '';
   const headers = { ...provider.headers, accept: 'application/json' };
   if (key) {
     if (provider.protocol === 'anthropic_messages') headers['x-api-key'] = key;

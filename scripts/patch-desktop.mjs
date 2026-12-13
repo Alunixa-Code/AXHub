@@ -4,6 +4,7 @@ import os from 'node:os';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
@@ -74,6 +75,32 @@ const record=(file,id,to)=>{
   const base=splitArchives&&file.startsWith(webviewUnpacked+path.sep)?webviewUnpacked:unpacked;
   patches.push({file:path.relative(base,file).replaceAll('\\','/'),id,sourceSha256:digest(from),patchedSha256:digest(to)});
 };
+function patchChineseComposerPlaceholder(assets,record){
+  const locales=path.join(assets,'locales');
+  const names=fs.readdirSync(locales);
+  const keysName=names.find(name=>/^keys\.[^.]+\.json\.codex-gzip$/.test(name));
+  if(!keysName)throw new Error('Split renderer translation key table is missing');
+  const hash=keysName.match(/^keys\.([^.]+)\.json\.codex-gzip$/)[1];
+  const localizedName=names.find(name=>name.startsWith(`zh-CN.keys.${hash}.`)&&name.endsWith('.json.codex-gzip'));
+  if(!localizedName)throw new Error('Simplified Chinese renderer messages are missing');
+  const keys=JSON.parse(gunzipSync(fs.readFileSync(path.join(locales,keysName))).toString('utf8'));
+  const localizedFile=path.join(locales,localizedName);
+  const messages=JSON.parse(gunzipSync(fs.readFileSync(localizedFile)).toString('utf8'));
+  let changed=false;
+  for(const [key,expected,value] of [
+    ['composer.placeholder.workWithCodex','和 Codex 一起工作','和 AXHub 一起工作'],
+    ['sidebar.explore.codex','Codex','AXHub'],
+    ['sidebar.explore.codexMode','Codex','AXHub'],
+    ['sidebarElectron.productMode.chatGptWork.unavailable','ChatGPT 工作','AXHub Work'],
+    ['sidebarElectron.productMode.codex','Codex','AXHub'],
+  ]){
+    const index=keys.indexOf(key);
+    if(index<0||index>=messages.length)throw new Error(`AXHub brand translation moved: ${key}`);
+    if(messages[index]===expected){messages[index]=value;changed=true;}
+    else if(messages[index]!==value)throw new Error(`Simplified Chinese brand translation changed unexpectedly: ${key}`);
+  }
+  if(changed)record(localizedFile,'axhub-split-renderer-branding',gzipSync(JSON.stringify(messages)));
+}
 function unique(source, anchor, replacement) {
   if(source.includes(replacement)&&!source.includes(anchor))return source;
   if(source.split(anchor).length!==2)throw new Error(`Expected a unique desktop patch anchor: ${anchor.slice(0,140)}`);
@@ -179,6 +206,7 @@ record(htmlPath,'localized-settings-entry',html);
 const assets=path.join(rendererRoot,'webview/assets');
 if(splitArchives){
   patchSplitDesktop({main,assets,record});
+  patchChineseComposerPlaceholder(assets,record);
 }else{
 {
   const file=path.join(main,oneBundle('main-'));
@@ -256,9 +284,18 @@ for(const [prefix,id,patch] of [
 }
 for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
   if(!fs.existsSync(dir))continue;
-  for(const name of fs.readdirSync(dir)){
-    const file=path.join(dir,name);
-    if(!fs.statSync(file).isFile()||!/\.(js|json|html)$/.test(name)||name.startsWith('axhub-'))continue;
+  const candidates=[];
+  const visit=current=>{
+    for(const entry of fs.readdirSync(current,{withFileTypes:true})){
+      const file=path.join(current,entry.name);
+      if(entry.isDirectory()&&dir===assets&&splitArchives)visit(file);
+      else if(entry.isFile())candidates.push(file);
+    }
+  };
+  visit(dir);
+  for(const file of candidates){
+    const name=path.basename(file);
+    if(!/\.(js|json|html)$/.test(name)||name.startsWith('axhub-'))continue;
     const source=fs.readFileSync(file,'utf8');
     const patched=patchBrandStrings(source,name.endsWith('.json'));
     if(source!==patched)record(file,'axhub-display-branding',patched);

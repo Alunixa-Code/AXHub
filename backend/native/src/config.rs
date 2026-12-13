@@ -64,6 +64,16 @@ pub fn take_control_from_environment() -> Result<()> {
     }
 }
 
+fn apply_environment_credential(
+    mut route: Route,
+    read: impl FnOnce(&str) -> Option<String>,
+) -> Route {
+    if route.api_key.is_empty() && !route.provider.key_env.is_empty() {
+        route.api_key = read(&route.provider.key_env).unwrap_or_default();
+    }
+    route
+}
+
 pub(crate) fn control_route() -> Option<(String, String)> {
     CONTROL_ROUTE.get().cloned().or_else(|| {
         let endpoint = std::env::var("AXHUB_CONTROL_URL").ok()?;
@@ -651,11 +661,14 @@ pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
         if !peer.ip().is_loopback() || peer.port() != expected_port {
             bail!("AXHub control response was not loopback");
         }
-        return response
+        let route = response
             .error_for_status()?
             .json::<Route>()
             .await
             .context("Invalid runtime route");
+        return route.map(|route| {
+            apply_environment_credential(route, |name| std::env::var(name).ok())
+        });
     }
     let config = read_config().context("Invalid or missing axhub.config.toml")?;
     select(&config.axhub, thread, requested_model)
@@ -782,6 +795,28 @@ pub fn validate_endpoint(base: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn missing_control_credential_uses_vault_backed_provider_environment() {
+        let route = Route {
+            provider: Provider {
+                key_env: "AXHUB_PROVIDER_KEY_TEST_FIXTURE".into(),
+                ..Default::default()
+            },
+            model: Model::default(),
+            api_key: String::new(),
+            instructions: String::new(),
+        };
+        let route = apply_environment_credential(route, |name| {
+            assert_eq!(name, "AXHUB_PROVIDER_KEY_TEST_FIXTURE");
+            Some("test-vault-key".into())
+        });
+        assert_eq!(route.api_key, "test-vault-key");
+        let route = apply_environment_credential(route, |_| {
+            panic!("A control-supplied credential must win")
+        });
+        assert_eq!(route.api_key, "test-vault-key");
+    }
+
     #[test]
     fn image_only_route_needs_no_text_provider_or_model() {
         let config = HubConfig {

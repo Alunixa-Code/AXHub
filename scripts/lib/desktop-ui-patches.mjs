@@ -51,6 +51,7 @@ export function patchNativeModels(source) {
   return source;
 }
 function brand(value) {
+  value = value.replace(/\bChatGPT Work\b/g,'AXHub Work');
   if (/approval|approv|批准|审查|審查|承認|승인|aprob|autoriser|autorisation|genehmig|bestätig/i.test(value)) value = value.replace(/ChatGPT/g, 'AXHub');
   if (!value.includes('Codex') || /Codex\s+(?:Kernel|Built-in)|\b(?:kernel|harness)\b/i.test(value)) return value;
   if (/^(?:https?:\/\/|codex:\/\/|\.codex|CODEX_|\/[\w.]|[A-Z]:\\|--[a-z])/.test(value) || /^Codex\.(?:exe|app|json|toml)$/i.test(value)) return value;

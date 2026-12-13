@@ -23,6 +23,15 @@ const cases=[
 ];
 const fixtureFile='axhub-verification.txt';
 const notebookFixture='analysis.ipynb';
+const fixtureApiKey=id=>`axhub-test-${id}-api-key`;
+function hasFixtureAuthorization(protocol,headers,id,apiKey) {
+  apiKey??=fixtureApiKey(id);
+  const name=protocol==='anthropic_messages'?'x-api-key'
+    :protocol==='gemini_native'?'x-goog-api-key':'authorization';
+  const expected=protocol==='anthropic_messages'||protocol==='gemini_native'
+    ?apiKey:`Bearer ${apiKey}`;
+  return headers[name]===expected;
+}
 
 function fixtureEdit(scenario,body,ordinal) {
   const {name,from,to}=scenario.edit;
@@ -184,6 +193,7 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
   const officialInstructions=path.join(home,'AGENTS.md');
   const officialConfig='model = "official-config-must-not-be-used"\n';
   const officialInstructionMarker='AXHUB_OFFICIAL_GLOBAL_INSTRUCTIONS_SENTINEL';
+  const providerKeys=new Map();
   fs.mkdirSync(home,{recursive:true});
   fs.writeFileSync(sentinel,officialConfig);
   fs.writeFileSync(officialInstructions,officialInstructionMarker);
@@ -200,7 +210,9 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
         &&(c.protocol==='gemini_native'||body.model===`mock-${c.id}`));
       if(!scenario){res.writeHead(404).end();return;}
       const first=!log.some(entry=>entry.id===scenario.id);
-      log.push({id:scenario.id,url:req.url,body});
+      const authorized=hasFixtureAuthorization(scenario.protocol,req.headers,scenario.id,providerKeys.get(scenario.id));
+      log.push({id:scenario.id,url:req.url,body,authorized});
+      if(!authorized){res.writeHead(401,{'Content-Type':'application/json'}).end('{"error":{"message":"Missing API key"}}');return;}
       const responseText=`AXHub ${scenario.id} fixture`;
       const events=first&&scenario.edit?fixtureEdit(scenario,body,log.length):fixtureStream(scenario.protocol,responseText,log.length);
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
@@ -211,16 +223,25 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   let rpc,control;
   const result={ok:false,protocols:[],persistence:false,isolatedConfig:false,
-    claudeLocalTools:{ls:false,notebookRead:false,notebookEdit:false}};
+    authorizationHeaders:[],claudeLocalTools:{ls:false,notebookRead:false,notebookEdit:false}};
   try {
     const base=`http://127.0.0.1:${server.address().port}/v1`;
     const store=new HubStore(home,{ isEncryptionAvailable:()=>false });
+    store.data.proxy.enabled=true;
+    store.data.proxy.port=server.address().port;
+    store.gatewayProcessConfig();
+    const gatewayClientKey=store.keys['proxy-client'];
+    store.gatewayReady=true;
+    for(const scenario of cases)providerKeys.set(scenario.id,gatewayClientKey);
     for(const scenario of cases) {
       store.saveProvider({id:`p-${scenario.id}`,name:scenario.id,base_url:base,protocol:scenario.protocol});
       store.saveModel({id:scenario.id,name:`Mock ${scenario.id}`,provider_id:`p-${scenario.id}`,model:`mock-${scenario.id}`,kernel:scenario.kernel});
     }
+    store.gatewayProcessConfig();
+    store.gatewayReady=true;
     control=await startControl(store);
     const env={...process.env,CODEX_HOME:home,AXHUB_MODE:'1',AXHUB_CONFIG:store.file,AXHUB_CONTROL_URL:control.url,AXHUB_CONTROL_TOKEN:control.token};
+    for(const provider of store.data.providers)env[provider.key_env]=store.providerKey(provider);
     delete env.OPENAI_API_KEY;delete env.CODEX_API_KEY;
     rpc=new Rpc(binary,env,workspace,path.join(directory,'backend.stderr.log'));
     const init=await rpc.init();
@@ -229,8 +250,8 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
     assert.equal(account.requiresOpenaiAuth,false);
     result.accountFree=true;
     const environmentProbe=process.platform==='win32'
-      ? ['powershell.exe','-NoProfile','-NonInteractive','-Command',`if ($env:AXHUB_CONTROL_URL -or $env:AXHUB_CONTROL_TOKEN) { Write-Output 'unexpected-control'; exit 1 }; Write-Output 'isolated-control'`]
-      : ['/bin/sh','-c','if [ -n "${AXHUB_CONTROL_URL:-}${AXHUB_CONTROL_TOKEN:-}" ]; then printf unexpected-control; exit 1; fi; printf isolated-control'];
+      ? ['powershell.exe','-NoProfile','-NonInteractive','-Command',`if ($env:AXHUB_CONTROL_URL -or $env:AXHUB_CONTROL_TOKEN -or (Get-ChildItem Env: | Where-Object Name -like 'AXHUB_PROVIDER_KEY_*')) { Write-Output 'unexpected-control'; exit 1 }; Write-Output 'isolated-control'`]
+      : ['/bin/sh','-c','if [ -n "${AXHUB_CONTROL_URL:-}${AXHUB_CONTROL_TOKEN:-}" ] || env | grep -q "^AXHUB_PROVIDER_KEY_"; then printf unexpected-control; exit 1; fi; printf isolated-control'];
     const execution=await rpc.call('command/exec',{command:environmentProbe,cwd:workspace,timeoutMs:10000,sandboxPolicy:{type:'dangerFullAccess'}});
     assert.equal(execution.exitCode,0,'A child command inherited the AXHub control capability');
     assert.equal(execution.stdout.trim(),'isolated-control');
@@ -250,6 +271,13 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
       assert.equal(completed.turn.status,'completed',`${scenario.id}: ${JSON.stringify(completed.turn.error)}`);
       const request=log.find(entry=>entry.id===scenario.id);
       assert(request,`No native request to ${scenario.endpoint}`);
+      assert.equal(request.authorized,true,`${scenario.endpoint} did not carry its provider credential`);
+      result.authorizationHeaders.push({
+        protocol:scenario.protocol,
+        header:scenario.protocol==='anthropic_messages'?'x-api-key'
+          :scenario.protocol==='gemini_native'?'x-goog-api-key':'authorization',
+        valid:true,
+      });
       assert(JSON.stringify(request.body).includes(marker),`Transcript not carried into ${scenario.id}`);
       assert(!JSON.stringify(request.body).includes(officialInstructionMarker),'Official global instructions leaked into the AXHub request');
       assert(rpc.events.some(e=>e.method==='item/agentMessage/delta'&&e.params?.turnId===turn.id&&e.params.delta.includes(`AXHub ${scenario.id} fixture`)),`No streamed ${scenario.id} delta`);
@@ -338,7 +366,9 @@ export async function startDesktopProvider(home) {
       const body=JSON.parse(content);
       const scenario=cases.find(entry=>entry.endpoint===req.url);
       if(req.method!=='POST'||!scenario){res.writeHead(404).end();return;}
-      requests.push({protocol:scenario.protocol,body});
+      const authorized=hasFixtureAuthorization(scenario.protocol,req.headers,scenario.id);
+      requests.push({protocol:scenario.protocol,body,authorized});
+      if(!authorized){res.writeHead(401,{'Content-Type':'application/json'}).end('{"error":{"message":"Missing API key"}}');return;}
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
       for(const event of fixtureStream(scenario.id,'AXHub desktop streaming verified',requests.length)){
         res.write(`data: ${typeof event==='string'?event:JSON.stringify(event)}\n\n`);
@@ -348,7 +378,9 @@ export async function startDesktopProvider(home) {
   });
   await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
   const store=new HubStore(home,{isEncryptionAvailable:()=>false});
-  for(const provider of store.data.providers)provider.base_url=`http://127.0.0.1:${server.address().port}/v1`;
+  for(const provider of store.data.providers)store.saveProvider({
+    ...provider,base_url:`http://127.0.0.1:${server.address().port}/v1`,api_key:fixtureApiKey(provider.id),
+  });
   // Only this disposable fixture opts in to unrestricted local file execution.
   store.document.sandbox_mode='danger-full-access';
   store.document.approval_policy='never';

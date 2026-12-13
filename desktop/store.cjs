@@ -48,6 +48,10 @@ function id(value) {
   check(/^[a-zA-Z0-9_.-]+$/.test(v), 'Use letters, numbers, underscores, dots or hyphens for IDs');
   return v;
 }
+function providerCredentialEnvironment(value) {
+  const digest=crypto.createHash('sha256').update(id(value)).digest('hex').slice(0,24).toUpperCase();
+  return `AXHUB_PROVIDER_KEY_${digest}`;
+}
 function endpoint(value, protocol = 'responses') {
   const base = text(value, 'base URL');
   const u = new URL(base);
@@ -167,15 +171,24 @@ class HubStore {
     for (const model of this.data.models) delete model.reasoning_effort;
     for (const provider of this.data.providers) provider.base_url = endpoint(provider.base_url, provider.protocol);
     this.keys = this.loadVault();
-    let migratedMediaCredentials=false;
+    let migratedCredentials=false;
+    for (const provider of this.data.providers) {
+      provider.key_env=providerCredentialEnvironment(provider.id);
+      if (Object.hasOwn(provider,'api_key')) {
+        const key = text(provider.api_key ?? '', 'API key', 16384);
+        if (key && !this.keys[provider.id]) this.keys[provider.id] = key;
+        delete provider.api_key;
+        migratedCredentials=true;
+      }
+    }
     for(const provider of this.data.media_generation.providers){
       if(!Object.hasOwn(provider,'api_key'))continue;
       const key=provider.api_key,vaultKey=`media:${provider.kind}:${provider.id}`;
       if(typeof key==='string'&&key&&!this.keys[vaultKey])this.keys[vaultKey]=key;
       delete provider.api_key;
-      migratedMediaCredentials=true;
+      migratedCredentials=true;
     }
-    if(migratedMediaCredentials)this.saveVault();
+    if(migratedCredentials)this.saveVault();
     this.catalogFile=path.join(home,'axhub.models.json');
     const templatePath=process.env.AXHUB_MODEL_TEMPLATE||path.join(__dirname,'model-template.json');
     this.modelTemplate=parseJson(fs.readFileSync(templatePath,'utf8')).models[0];
@@ -252,7 +265,10 @@ class HubStore {
     this.document.feedback = { enabled: false };
     this.document.cli_auth_credentials_store = 'ephemeral';
     this.document.shell_environment_policy ??= {};
-    this.document.shell_environment_policy.exclude = [...new Set([...(this.document.shell_environment_policy.exclude ?? []),'AXHUB_CONTROL_*'])];
+    this.document.shell_environment_policy.exclude = [...new Set([
+      ...(this.document.shell_environment_policy.exclude ?? []),'AXHUB_CONTROL_*',
+      ...this.data.providers.map(provider=>provider.key_env).filter(Boolean),
+    ])];
     this.document.model_provider = 'axhub';
     this.document.model_catalog_json = this.catalogFile;
     this.document.model_providers ??= {};
@@ -377,7 +393,7 @@ class HubStore {
     return {
       ...publicData,
       selectable_models: structuredClone(this.selectableModels()),
-      providers: this.data.providers.map(p => ({ ...p, has_key: Boolean(this.keys[p.id]) })),
+      providers: this.data.providers.map(p => ({ ...p, has_key: Boolean(this.providerKey(p)) })),
       media_generation: {
         ...structuredClone(this.data.media_generation),
         providers: this.data.media_generation.providers.map(provider => {
@@ -689,6 +705,18 @@ class HubStore {
     this.save({ catalog: false });
     return this.state();
   }
+  providerKey(provider) {
+    // Keep the managed key available while the configured gateway is starting,
+    // so its first native request does not race the readiness probe.
+    const base = `http://127.0.0.1:${Number(this.data.proxy.port) || 8317}`;
+    const local = provider.base_url === `${base}/v1` || provider.base_url === `${base}/v1beta`;
+    if (local && this.data.proxy.enabled)
+      return this.gatewayReady ? this.keys['proxy-client'] ?? '' : '';
+    if (['proxy-client','proxy-management'].includes(provider.id)) return '';
+    const key = Object.hasOwn(this.keys, provider.id) ? this.keys[provider.id] : '';
+    if (!local && key === this.keys['proxy-client']) return '';
+    return key || '';
+  }
   connectGatewayProvider() {
     this.gatewayProcessConfig();
     const proxyKey=this.keys['proxy-client'];
@@ -705,7 +733,7 @@ class HubStore {
     const provider = {
       id: id(input.id), name: text(input.name, 'provider name', 160),
       base_url: endpoint(input.base_url, input.protocol), protocol: input.protocol,
-      key_env: '', headers: {},
+      key_env: providerCredentialEnvironment(input.id), headers: {},
     };
     check(PROTOCOLS.includes(provider.protocol), 'Unknown native protocol');
     check(provider.name.length > 0, 'Enter the provider name');
@@ -722,7 +750,8 @@ class HubStore {
       provider.headers[key] = text(value, 'HTTP header', 2048);
       check(!/[\r\n]/.test(provider.headers[key]), 'Invalid HTTP header');
     }
-    if (input.api_key !== undefined && input.api_key !== '') {
+    check(!['proxy-client','proxy-management'].includes(provider.id), 'Reserved gateway credential ID');
+    if (input.api_key?.trim()) {
       const key = text(input.api_key, 'API key', 16384);
       const old = this.keys[provider.id];
       this.keys[provider.id] = key;
@@ -867,7 +896,15 @@ class HubStore {
     if (thread && !selection) {
       this.setThreadRoute(thread, { model_id: model.id, provider_id: provider.id, kernel });
     }
-    return { provider, model: { ...model, kernel }, api_key: this.keys[model.image_generation ? 'imagegen' : provider.id] ?? '', instructions: model.image_generation ? '' : `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
+    const api_key = model.image_generation
+      ? this.keys.imagegen ?? ''
+      : this.providerKey(provider);
+    const gatewayBase = `http://127.0.0.1:${Number(this.data.proxy.port) || 8317}`;
+    const managedGateway = this.data.proxy.enabled
+      && (provider.base_url === `${gatewayBase}/v1` || provider.base_url === `${gatewayBase}/v1beta`);
+    check(!managedGateway || this.gatewayReady, 'The embedded gateway is not ready; wait for its authenticated health check before sending.');
+    check(api_key || !this.lockedVault || !managedGateway, this.credentialWarning);
+    return { provider, model: { ...model, kernel }, api_key, instructions: `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
   }
   proxyConfig(content) {
     const file = path.join(this.home, 'axhub-proxy', 'settings.json');
@@ -887,6 +924,7 @@ class HubStore {
     const previousPort=this.data.proxy.port;
     const provider=this.data.providers.find(item=>item.id==='axhub-gateway');
     const previousUrl=provider?.base_url;
+    this.gatewayReady=false;
     this.data.proxy.port=port;
     if(provider)provider.base_url=`http://127.0.0.1:${port}/v1`;
     try{this.save();}

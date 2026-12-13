@@ -148,6 +148,26 @@ export function patchSplitDesktop({ main, assets, record }) {
       'queryFn:async({queryKey:e,signal:t})=>{if(globalThis.axhubBridge&&r==="local"){globalThis.__axhubModelClients??=new WeakSet;if(!globalThis.__axhubModelClients.has(g)){globalThis.__axhubModelClients.add(g);window.addEventListener("axhub:models-changed",()=>g.invalidateQueries({queryKey:["models"]}))}}let n=null==g.getQueryData(e)');
     source = once(source, 'let L=t,U=M?.get("locale_source","IDE")', 'let L=globalThis.axhubBridge?!0:t,U=M?.get("locale_source","IDE")');
     source = once(source, 'let Y=E;O[11]', 'let Y=globalThis.axhubBridge?globalThis.__axhubLanguage.normalizeLocale(E):E;O[11]');
+    source = once(source, 'appUpdates:D.d',
+      'appUpdates:globalThis.axhubBridge?new Proxy(D.d,{get:(target,key)=>key==="checkForUpdates"?async()=>({status:"unavailable"}):key==="installUpdate"?async()=>false:Reflect.get(target,key)}):D.d');
+    const marker='appUpdate.recovery.updateChatGPT', position=source.indexOf(marker);
+    if(position<0)throw new Error('Split update recovery surface moved');
+    const tree=parse(source,{ecmaVersion:'latest',sourceType:'module'});
+    let component;
+    const findComponent=node=>{
+      if(!node||typeof node!=='object')return;
+      if(['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(node.type)
+        &&node.start<=position&&node.end>=position&&node.body?.type==='BlockStatement'
+        &&(!component||node.end-node.start<component.end-component.start))component=node;
+      for(const value of Object.values(node)){
+        if(Array.isArray(value))value.forEach(findComponent);
+        else if(value?.type)findComponent(value);
+      }
+    };
+    findComponent(tree);
+    if(!component)throw new Error('Split update recovery component moved');
+    if(!source.slice(component.body.start,component.end).includes('if(globalThis.axhubBridge)return null;'))
+      source=source.slice(0,component.body.start+1)+'if(globalThis.axhubBridge)return null;'+source.slice(component.body.start+1);
     return once(source, 'let V=w;return O[26]',
       'let axEnglish=(0,l.useSyncExternalStore)(globalThis.__axhubLanguage.subscribeLanguage,globalThis.__axhubLanguage.readEnglishEfforts,globalThis.__axhubLanguage.readEnglishEfforts);let V=globalThis.axhubBridge?globalThis.__axhubLanguage.effortMessages(w,Y,axEnglish):w;return O[26]');
   });
@@ -165,13 +185,24 @@ export function patchSplitDesktop({ main, assets, record }) {
   chunk('545487.b340e25ff0.js', 'split-local-settings-capabilities', source => once(source,
     'nm=f.HX.map(e=>{if(!eR',
     `nm=f.HX.map(e=>{if(globalThis.axhubBridge&&eR&&${JSON.stringify(localSettings)}.includes(e.slug))return{section:e,visible:!0,pending:!1,error:!1};if(!eR`));
-  chunk('610328.76ea21ce4f.js', 'split-native-settings-navigation-icon', source => once(source,
-    'n=(0,eL.y)(e.slug,ee)', 'n=(0,eL.y)(e.slug==="axhub"?"mcp-settings":e.slug,ee)'));
+  chunk('610328.76ea21ce4f.js', 'split-native-settings-navigation-icon', source => {
+    source = once(source,
+      'eX=["general-settings","notifications"',
+      'eX=["axhub","general-settings","notifications"');
+    source = once(source,
+      'slugs:["general-settings","appearance","accessibility"',
+      'slugs:["axhub","general-settings","appearance","accessibility"');
+    return once(source,
+      'n=(0,eL.y)(e.slug,ee)', 'n=(0,eL.y)(e.slug==="axhub"?"mcp-settings":e.slug,ee)');
+  });
   chunk('925098.35be929f0b.js', 'split-native-settings-route-and-thread', source => {
     source = once(source, 'if((0,eU.Zj)("2929582856")){',
       'if(!globalThis.axhubBridge&&(0,eU.Zj)("2929582856")){');
     source = once(source, 'c={"native-companion":o,',
       'c={axhub:(0,i.e)(async()=>(await import("../axhub-settings.js")).AxhubSettings),"native-companion":o,');
+    source = once(source,
+      'appearance:(0,i.e)(async()=>(await Promise.all([n.e(526419),n.e(448594)]).then(()=>n("JXf1"))).AppearanceSettings)',
+      'appearance:(0,i.e)(async()=>{let AxhubNative=(await Promise.all([n.e(526419),n.e(448594)]).then(()=>n("JXf1"))).AppearanceSettings,AxhubBackground=(await import("../axhub-appearance.js")).BackgroundSettings;return function AxhubAppearanceSettings(){let React=n("AApV");return React.createElement(React.Fragment,null,React.createElement(AxhubNative),React.createElement(AxhubBackground))}})');
     source = once(source, 'personalization:(0,i.e)(async()=>',
       'personalization:globalThis.axhubBridge?(0,i.e)(async()=>(await import("../axhub-local-rules.js")).LocalRules):(0,i.e)(async()=>');
     source = once(source, '{conversationId:s}=(0,R.g)();if(a[0]',
@@ -180,6 +211,14 @@ export function patchSplitDesktop({ main, assets, record }) {
   });
   chunk('526419.962d13c712.js', 'split-native-reasoning-language-setting', source => {
     source = once(source, 'if(!k)return null;M[8]', 'if(!k&&!globalThis.axhubBridge)return null;M[8]');
+    source = once(source, 'updates:{section:"general-settings",id:"classic-windows-updates"',
+      'updates:{section:"axhub-disabled",id:"classic-windows-updates"');
+    source = once(source, 'e(h.H).isAvailable&&t.push(B.desktopBeta)',
+      '!globalThis.axhubBridge&&e(h.H).isAvailable&&t.push(B.desktopBeta)');
+    source = once(source, 'e(g.h0)&&t.push(B.idleUpdates)',
+      '!globalThis.axhubBridge&&e(g.h0)&&t.push(B.idleUpdates)');
+    source = once(source, 'e(g.uf)&&t.push(B.updatesPolicy)',
+      '!globalThis.axhubBridge&&e(g.uf)&&t.push(B.updatesPolicy)');
     if (source.split('(0,s.jsx)(aG,{})').length !== 3) throw new Error('Split language rows moved');
     return source.replaceAll('(0,s.jsx)(aG,{})', '(0,s.jsxs)(s.Fragment,{children:[(0,s.jsx)(aG,{}),(0,s.jsx)(globalThis.__axhubReasoningLanguage,{})]})');
   });

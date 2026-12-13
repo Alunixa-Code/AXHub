@@ -1,3 +1,11 @@
+# AXHub 0.1.29
+
+- Restore authenticated custom-provider requests to the managed loopback gateway and preserve upgraded credential-vault entries.
+- Repair split-desktop branding, Settings navigation and Appearance controls; align menus, tooltips and reasoning controls with AXHub theme behavior.
+- Disable upstream desktop update checks, install prompts and update-network requests.
+
+---
+
 # AXHub 0.1.28
 
 - Give the initial native Appearance render the same bounded wait as other browser assertions, pin the fixture locale, and report DOM readiness and fixture request status on failure.

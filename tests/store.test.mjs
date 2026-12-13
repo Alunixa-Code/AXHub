@@ -79,8 +79,10 @@ test('configuration is isolated and API keys never enter TOML or GUI state', () 
   try {
     fs.writeFileSync(path.join(directory,'config.toml'),'official = true');
     store.saveProvider({id:'p',name:'Test',base_url:'https://example.com/v1',protocol:'responses',api_key:'fixture-secret'});
-    assert(!fs.readFileSync(store.file,'utf8').includes('fixture-secret'));
     assert(!JSON.stringify(store.state()).includes('fixture-secret'));
+    assert.match(store.data.providers[0].key_env,/^AXHUB_PROVIDER_KEY_[A-F0-9]{24}$/);
+    assert(store.document.shell_environment_policy.exclude.includes(store.data.providers[0].key_env));
+    assert(!fs.readFileSync(store.file,'utf8').includes('fixture-secret'));
     assert.equal(fs.readFileSync(path.join(directory,'config.toml'),'utf8'),'official = true');
     assert.equal(store.state().providers[0].has_key,true);
     assert.throws(()=>store.saveProvider({id:'bad',name:'Bad',base_url:'http://example.com',protocol:'responses'}));
@@ -164,7 +166,8 @@ test('embedded gateway config is loopback-only and maintains its generated clien
     const linked=store.connectGatewayProvider();
     assert.deepEqual(linked.providers.find(provider=>provider.id==='axhub-gateway'),{
       id:'axhub-gateway',name:'Embedded CLIProxyAPI',base_url:'http://127.0.0.1:8317/v1',
-      protocol:'responses',key_env:'',headers:{},has_key:true,
+      protocol:'responses',key_env:store.data.providers.find(provider=>provider.id==='axhub-gateway').key_env,
+      headers:{},has_key:true,
     });
     assert.equal(store.keys['axhub-gateway'],store.keys['proxy-client']);
     store.setGatewayPort(8320);
@@ -179,6 +182,33 @@ test('embedded gateway config is loopback-only and maintains its generated clien
     assert.equal(JSON.parse(fs.readFileSync(store.gatewayProcessConfig().file,'utf8')).routing.strategy,'weighted-round-robin');
     assert.throws(()=>store.setGatewayStrategy('external'),/supported account-pool strategy/);
   } finally {cleanup();}
+});
+
+test('custom gateway routes withhold credentials until the gateway passes authenticated readiness',()=>{
+  const {store,cleanup}=setup();
+  try{
+    store.data.proxy.enabled=true;
+    store.saveProvider({id:'existing-local',name:'Existing local provider',base_url:'http://127.0.0.1:8317/v1',protocol:'responses'});
+    store.saveModel({id:'local-model',name:'Local model',model:'fixture-model',provider_id:'existing-local',kernel:'codex'});
+    store.gatewayProcessConfig();
+    const key=store.keys['proxy-client'];
+    assert.equal(typeof key,'string');
+    assert.throws(()=>store.runtime('','local-model'),/gateway is not ready/);
+    assert.equal(store.providerKey(store.data.providers[0]),'');
+    store.gatewayReady=true;
+    assert.equal(store.runtime('','local-model').api_key,key);
+    assert.equal(store.providerKey(store.data.providers[0]),key);
+    store.gatewayProcessConfig();
+    assert.equal(store.keys['proxy-client'],key,'Rewriting gateway config must preserve its client key');
+    store.setGatewayPort(8321);
+    assert.equal(store.runtime('','local-model').api_key,'','Changing the gateway port invalidates readiness for old provider URLs');
+    store.data.proxy.enabled=false;
+    store.gatewayReady=false;
+    assert.equal(store.runtime('','local-model').api_key,'','A stopped gateway key must not be sent');
+    const external={id:'external',base_url:'https://provider.example/v1'};
+    store.keys.external='external-fixture-key';
+    assert.equal(store.providerKey(external),'external-fixture-key');
+  }finally{cleanup();}
 });
 
 test('image generation credentials stay in the vault and background media uses the scoped loopback server',async()=>{

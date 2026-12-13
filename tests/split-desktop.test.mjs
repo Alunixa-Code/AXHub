@@ -1,0 +1,63 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import * as asar from '@electron/asar';
+
+const root=path.resolve(import.meta.dirname,'..');
+const stageFile=path.join(root,'.artifacts/stage-manifest.json');
+const patchesFile=path.join(root,'.build/desktop-patches.json');
+test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers and update shutdown', {
+  skip:!fs.existsSync(stageFile)||!fs.existsSync(patchesFile),
+},t=>{
+  const stage=JSON.parse(fs.readFileSync(stageFile,'utf8'));
+  const patches=JSON.parse(fs.readFileSync(patchesFile,'utf8'));
+  if(!stage.patchedWebviewArchiveSha256||!patches.sourceVersion.startsWith('26.1209')){
+    t.skip('The staged runtime does not use the 26.1209 split renderer layout');
+    return;
+  }
+  const webview=path.join(stage.resources,'webview.asar');
+  const entries=new Set(patches.patches.map(item=>item.id));
+  for(const id of [
+    'split-native-settings-navigation-icon','split-native-settings-route-and-thread',
+    'split-native-reasoning-language-setting','split-model-catalog-and-native-i18n',
+    'split-native-menu-body-portal','split-native-settings-registry-and-portals',
+    'axhub-split-renderer-branding','split-host-startup-and-updater',
+  ])assert(entries.has(id),`Missing required split-renderer patch ${id}`);
+  const asset=name=>asar.extractFile(webview,path.join('webview','assets','async',name)).toString('utf8');
+  const nav=asset('610328.76ea21ce4f.js');
+  assert(nav.includes('eX=["axhub","general-settings"'),'AXHub settings must appear at the top of navigation ordering');
+  assert(nav.includes('slugs:["axhub","general-settings","appearance"'),'AXHub must be grouped with prominent application settings');
+  const settings=asset('925098.35be929f0b.js');
+  assert(settings.includes('AxhubBackground'),'Split Appearance must render AXHub background controls');
+  assert(settings.includes('ChatGPT Work')===false,'Split product-mode branding must not expose ChatGPT Work');
+  assert(settings.includes('defaultMessage:"AXHub"'),'Split product-mode branding must name AXHub');
+  const effort=asset('448563.36528c8104.js');
+  assert(effort.includes('axhubAllEfforts:Boolean(globalThis.axhubBridge)&&r==="local"'));
+  assert(effort.includes('if(globalThis.axhubBridge)return null;'),'Upstream update recovery must not render in AXHub');
+  assert(effort.includes('new Proxy(D.d'),'Upstream update service calls must remain unavailable in AXHub');
+  const settingsAndUpdates=asset('526419.962d13c712.js');
+  assert(settingsAndUpdates.includes('updates:{section:"axhub-disabled",id:"classic-windows-updates"'));
+  assert(settingsAndUpdates.includes('!globalThis.axhubBridge&&e(g.uf)&&t.push(B.updatesPolicy)'));
+  assert(settingsAndUpdates.includes('!globalThis.axhubBridge&&e(g.h0)&&t.push(B.idleUpdates)'));
+  const menu=asset('897228.23e5da3446.js');
+  assert(menu.includes('container:globalThis.axhubBridge?document.body'));
+  const bodyMenu=asset('667577.aea7d0a2b5.js');
+  assert(bodyMenu.includes('container:globalThis.axhubBridge?document.body'));
+  const css=asar.extractFile(webview,path.join('webview','assets','axhub.css')).toString('utf8');
+  assert(css.includes('body [data-radix-popper-content-wrapper]'));
+  assert(css.includes('color-mix(in srgb,var(--axhub-surface-base) 72%,transparent)'));
+  assert(css.includes('accent-color:var(--color-accent,var(--color-ring,currentColor))'));
+  const file=patches.patches.find(item=>item.id==='axhub-split-renderer-branding')?.file;
+  assert(file,'Simplified Chinese composer placeholder resource must be patched');
+  const locales=path.join(stage.resources,'webview.asar');
+  const localeRelative=path.normalize(file);
+  const compressed=asar.extractFile(locales,localeRelative);
+  const messages=JSON.parse(zlib.gunzipSync(compressed).toString('utf8'));
+  const keysFile=asar.listPackage(locales).find(item=>item.endsWith('\\locales\\keys.b37e71ccc17e4b44.json.codex-gzip'));
+  assert(keysFile,'Pinned renderer translation key table must exist');
+  const keysBuffer=asar.extractFile(locales,keysFile.replace(/^\\/,''));
+  const keys=JSON.parse(zlib.gunzipSync(keysBuffer).toString('utf8'));
+  assert.equal(messages[keys.indexOf('composer.placeholder.workWithCodex')],'和 AXHub 一起工作');
+});

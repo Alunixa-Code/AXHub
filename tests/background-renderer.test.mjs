@@ -334,7 +334,7 @@ window.settingsRoot.render(React.createElement(BackgroundSettings));window.mount
     assert.equal(saves.some(value => [35, 60].includes(value.surface_overlay_opacity)), false, 'Surface drags must persist only the debounced value');
     const panels = await inspectIndependent(), buttons = await inspectButtons();
     for (const [selector, style] of Object.entries(panels)) {
-      if (selector === '[role=menu]') assert(!style.background.startsWith('rgba'), `${theme}: menus must stay opaque`);
+      if (selector === '[role=menu]') assert.notEqual(style.background, 'rgba(0, 0, 0, 0)', `${theme}: menus must retain a readable frosted surface`);
       else assert.match(style.background, /0\.82\)$/, `${theme}:${selector} must use the independent opacity: ${style.background}`);
       assert.equal(style.filter, 'blur(10px)', `${theme}:${selector}`);
       assert.notEqual(style.shadow, 'none', `${theme}:${selector} needs a visible outline`);

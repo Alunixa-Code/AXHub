@@ -222,6 +222,7 @@ test('branding replaces display strings while retaining identifiers, URLs and ke
   const source='const codexId=`codex`;const label=`与 Codex 协作`;const kernel="Codex Kernel";const url="https://codex.example";const help={defaultMessage:`Codex`};';
   const result=patchBrandStrings(source);
   assert(result.includes('与 AXHub 协作'));assert(result.includes('defaultMessage:`AXHub`'));
+  assert.equal(patchBrandStrings('const product=`ChatGPT Work`;'),'const product=`AXHub Work`;');
   assert(result.includes('"Codex Kernel"'));assert(result.includes('`codex`'));assert(result.includes('https://codex.example'));
   assert.equal(patchBrandStrings('const title=`应如何批准 ChatGPT 操作？`;'),'const title=`应如何批准 AXHub 操作？`;');
   assert.equal(patchBrandStrings('const title=`How should ChatGPT actions be approved?`;'),'const title=`How should AXHub actions be approved?`;');

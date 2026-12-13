@@ -115,6 +115,17 @@ childProcess.spawn = function (file, args, options) {
       env.AXHUB_CONTROL_URL = control.url;
       env.AXHUB_CONTROL_TOKEN = control.token;
     }
+    if (args.includes('app-server')) {
+      let remaining=8192;
+      for(const provider of store.data.providers){
+        const name=provider.key_env,secret=store.providerKey(provider);
+        if(!secret||!/^AXHUB_PROVIDER_KEY_[A-F0-9]{24}$/.test(name))continue;
+        const size=Buffer.byteLength(name)+Buffer.byteLength(secret)+2;
+        if(size>remaining)continue;
+        env[name]=secret;
+        remaining-=size;
+      }
+    }
     delete env.OPENAI_API_KEY;
     delete env.CODEX_API_KEY;
     options = { ...options, env };
@@ -308,13 +319,19 @@ function installIPC() {
   });
 }
 
-function disableTelemetryTraffic() {
+function disableUpstreamTraffic() {
   const domains = [
     '*://*.sentry.io/*', '*://*.sentry.dev/*',
     '*://*.datadoghq.com/*', '*://*.datadoghq.eu/*',
     '*://*.browser-intake-datadoghq.com/*',
     '*://api.statsig.com/*', '*://events.statsigapi.net/*',
     '*://ab.chatgpt.com/*', '*://events.openai.com/*',
+    '*://persistent.oaistatic.com/codex-app-prod/*update*',
+    '*://persistent.oaistatic.com/codex-app-prod/windows-release.json',
+    '*://persistent.oaistatic.com/codex-app-prod/windows-store-update.json',
+    '*://persistent.oaistatic.com/codex-app-beta/*update*',
+    '*://persistent.oaistatic.com/codex-app-beta/windows-release.json',
+    '*://persistent.oaistatic.com/codex-app-beta/windows-store-update.json',
   ];
   const attach = target => target.webRequest.onBeforeRequest({ urls: domains }, (_details, callback) => callback({ cancel: true }));
   attach(session.defaultSession);
@@ -325,7 +342,9 @@ async function start() {
   traceStartup('configuration');
   fs.mkdirSync(home, { recursive: true });
   try { importProjects(home); } catch { diagnostics.write('optional project import unavailable'); }
-  if (process.platform !== 'win32') await app.whenReady();
+  // Legacy Windows vaults can still require Electron safeStorage.
+  await app.whenReady();
+  disableUpstreamTraffic();
   traceStartup('store');
   store = new HubStore(home, selectEncryption(electron,bin));
   // Complete migration before the native host can resume and append any shared thread.
@@ -341,7 +360,6 @@ async function start() {
   if (store.data.builtin_providers?.['9527code']) void builtins.measure('9527code').then(notify).catch(() => {});
   globalThis[Symbol.for('org.axhub.desktop.media-headers')] = headers => mediaResponseHeaders(headers, control.url);
   app.whenReady().then(() => installMediaCsp(electron, control.url));
-  app.whenReady().then(disableTelemetryTraffic);
   app.whenReady().then(() => {
     const icon=process.platform==='win32'?'axhub.ico':process.platform==='darwin'?'trayTemplate.png':'axhub.png';
     windowsIntegration = installWindowsTray(electron, path.join(__dirname, 'assets', icon), () => quitting);
