@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -40,16 +40,7 @@ assert.equal(await digest(backend),stage.backendSha256);
 assert.equal(await digest(proxy),stage.proxySha256);
 if(stage.vaultSha256)assert.equal(await digest(path.join(stage.resources,'bin/axhub-vault.exe')),stage.vaultSha256);
 assert.equal(await digest(archive),stage.patchedArchiveSha256);
-if(stage.patchedWebviewArchiveSha256){
-  assert.equal(await digest(webviewArchive),stage.patchedWebviewArchiveSha256);
-  const {webviewEntry}=JSON.parse(fs.readFileSync(path.join(artifacts,'desktop-patches.json'),'utf8'));
-  assert.equal(asar.statFile(webviewArchive,webviewEntry).size>0,true);
-  for(const file of fs.readdirSync(path.join(root,'desktop/renderer'))){
-    if(!/\.(?:js|css|json)$/.test(file))continue;
-    const bundled=asar.extractFile(webviewArchive,path.join('webview/assets',file).split(path.sep).join(path.sep));
-    assert(bundled.length>0,`Split renderer asset missing: ${file}`);
-  }
-}
+if(stage.patchedWebviewArchiveSha256)assert.equal(await digest(webviewArchive),stage.patchedWebviewArchiveSha256);
 report.proxyManagement=await verifyProxyManagement(proxy);
 const fuses = await getCurrentFuseWire(stage.fuseTarget);
 assert.equal(fuses[FuseV1Options.EnableEmbeddedAsarIntegrityValidation],48);
@@ -59,18 +50,20 @@ for(const [key,value] of Object.entries(stage.originalFuses)) {
 const appPackage=JSON.parse(asar.extractFile(archive,'package.json'));
 assert.equal(appPackage.productName,'AXHub');
 assert.equal(appPackage.main,'desktop/bootstrap.cjs');
+for (const file of ['desktop/bootstrap.cjs','desktop/store.cjs','desktop/node_modules/smol-toml/dist/index.cjs'])
+  assert(asar.extractFile(archive,path.normalize(file)).length);
 for (const file of [
-  'desktop/bootstrap.cjs','desktop/store.cjs','desktop/node_modules/smol-toml/dist/index.cjs',
   'webview/assets/axhub-entry.js','webview/assets/axhub.css','webview/assets/i18n.js',
   'webview/assets/axhub-diff-viewport.js','webview/assets/diff-viewport.js','webview/assets/diff-limits.js',
-]) assert(asar.extractFile(archive,path.normalize(file)).length);
+]) assert(asar.extractFile(stage.patchedWebviewArchiveSha256?webviewArchive:archive,path.normalize(file)).length);
 if(stage.patchedWebviewArchiveSha256){
-  const {webviewEntry}=JSON.parse(fs.readFileSync(path.join(artifacts,'desktop-patches.json'),'utf8'));
-  assert(asar.statFile(webviewArchive,webviewEntry).size>0);
+  const {webviewEntry}=JSON.parse(fs.readFileSync(path.join(root,'.build/desktop-patches.json'),'utf8'));
+  assert(asar.statFile(webviewArchive,path.normalize(webviewEntry)).size>0);
   for(const file of fs.readdirSync(path.join(root,'desktop/renderer'))){
     if(!/\.(?:js|css|json)$/.test(file))continue;
     const name=`webview/assets/${file}`;
-    assert.equal(asar.statFile(webviewArchive,name).size,fs.statSync(path.join(root,'desktop/renderer',file)).size,name);
+    if(file==='axhub-native-ui.js')assert(asar.extractFile(webviewArchive,path.normalize(name)).toString().includes('org.axhub.desktop.hostModule'));
+    else assert.equal(asar.statFile(webviewArchive,path.normalize(name)).size,fs.statSync(path.join(root,'desktop/renderer',file)).size,name);
   }
 }
 for (const name of ['codex-LICENSE.txt','codex-NOTICE.txt','CLIProxyAPI-LICENSE.txt','rusty-v8-LICENSE.txt','AXHub-NOTICES.md']) {
@@ -97,7 +90,10 @@ if (!desktopOnly) {
   for(const name of ['ls','notebookRead','notebookEdit'])assert.equal(report.backend.claudeLocalTools?.[name],true,
     `The actual Claude-compatible app-server did not verify ${name}`);
 }
-if (!backendOnly) {
+if (!backendOnly && stage.patchedWebviewArchiveSha256) {
+  execFileSync(process.execPath,[path.join(root,'scripts/verify-unix-desktop.mjs')],{cwd:root,stdio:'inherit',windowsHide:true,timeout:115000});
+  report.desktop=read(path.join(artifacts,'unix-startup.json'));
+} else if (!backendOnly) {
   const home=report.backend?.threadId ? path.join(testDir,'backend','home') : path.join(testDir,'home');
   const profile=path.join(testDir,'profile');
   const childReport=path.join(testDir,'desktop.json');

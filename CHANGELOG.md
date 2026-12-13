@@ -1,11 +1,14 @@
 # AXHub 0.1.24
 
-- Add the Persistent reasoning level, passing it through to Responses and using protocol-specific upper limits for other providers.
-
+- Preserve exact Responses reasoning effort values, including `max` and `persistent`, while translating other protocols to supported tiers.
+- Support the Windows 26.1209.21633 split desktop archives with native settings, body portals, language preferences and startup ordering.
+- Repair fresh and cleared model startup verification and close native fixtures without waiting on inherited plugin pipe handles.
 - Show separate live step and turn timers with an expandable, redacted list of concurrent tools, MCP calls, skills and media-generation activity.
 - Add isolated multi-provider image and video model settings, per-composer generation controls, async polling and inline image/video results.
 - Add the built-in `$video gen` tool across all kernels and require an explicit configured model before media tools execute.
 - Add persisted model-selector ordering with chat models first by default and media models at the end.
+
+---
 
 # AXHub 0.1.23
 

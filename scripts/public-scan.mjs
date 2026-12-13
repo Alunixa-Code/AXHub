@@ -12,7 +12,10 @@ const issues=[];
 // Pinned macOS Rust binary merges the literal project-key prefix with adjacent
 // error/format strings. This exact 43-byte constant was inspected privately;
 // the exception is content-addressed, not a credential-family suppression.
-const nonSecretConstantHashes=new Set(['b151f5a22ad80e5b94f6d04b38bcd73daf214a3591a14d4939a29c12c1f41276']);
+const nonSecretConstantHashes=new Set(['b151f5a22ad80e5b94f6d04b38bcd73daf214a3591a14d4939a29c12c1f41276',
+  // Official Windows sandbox service merges FedRAMP key-format prefixes with
+  // refresh-token error identifiers. This exact linker constant is not a key.
+  '50e2c161098486ef7c9c4627785f99b6df0c8c432d9470b558c030cad2dcc171']);
 async function scan(file,label){
   if(forbiddenName(path.basename(file)))issues.push({file:label,kind:'private-file'});
   let tail=Buffer.alloc(0);

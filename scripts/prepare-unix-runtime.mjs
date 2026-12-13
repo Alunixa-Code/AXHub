@@ -109,7 +109,7 @@ if(fs.existsSync(hostMetadata))fs.writeFileSync(hostMetadata,JSON.stringify({run
 fs.rmSync(path.join(resources,'app.asar.unpacked'),{recursive:true,force:true});
 await asar.createPackageWithOptions(unpacked,path.join(resources,'app.asar'),{unpack:'**/*.{node,dylib,so,dll,exe}',unpackDir:'**/build/Release'});
 const hash=await sha256(path.join(resources,'app.asar'));
-fs.writeFileSync(path.join(build,'upstream/provenance.json'),JSON.stringify({platform:process.platform,arch:process.arch,version:lock.desktop.version,source,archive:path.join(resources,'app.asar'),archiveSha256:hash,patchedBaseline:true,electronVersion,electronSha256:runtimeDigest,hostVersion},null,2));
+fs.writeFileSync(path.join(build,'upstream/provenance.json'),JSON.stringify({platform:process.platform,arch:process.arch,version:lock.desktop.legacyVersion,source,archive:path.join(resources,'app.asar'),archiveSha256:hash,patchedBaseline:true,electronVersion,electronSha256:runtimeDigest,hostVersion},null,2));
 // The downloaded Windows directory is never a fallback runtime on Unix.
 // Its immutable ASAR remains available for source-oriented regression fixtures.
 const report={source,archiveSha256:hash,electronSha256:runtimeDigest,electronVersion,hostVersion,modules:packages,

@@ -26,4 +26,4 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "codex-rs release build failed: $LASTEXITCODE" }
 } finally { Pop-Location }
 Copy-Item -LiteralPath '.build\cargo-target\release\codex.exe' -Destination '.build\bin\codex.exe' -Force
-Get-FileHash -LiteralPath '.build\bin\codex.exe' -Algorithm SHA256
+Get-Sha256Hex (Join-Path $root '.build\bin\codex.exe')

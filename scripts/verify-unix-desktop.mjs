@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import net from 'node:net';
+import {createRequire} from 'node:module';
 import {spawn,execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 
@@ -13,6 +15,13 @@ const home=path.join(directory,'home');
 fs.mkdirSync(home);
 const userData=path.join(home,process.platform==='darwin'?'Library/Application Support':process.platform==='win32'?'AppData/Roaming':'.config','AXHub');
 fs.mkdirSync(userData,{recursive:true});
+// Pick a disposable loopback port without touching the running user's gateway.
+const probe=net.createServer();
+await new Promise((resolve,reject)=>{probe.once('error',reject);probe.listen(0,'127.0.0.1',resolve);});
+const gatewayPort=probe.address().port;
+await new Promise(resolve=>probe.close(resolve));
+const {HubStore}=createRequire(import.meta.url)('../desktop/store.cjs');
+new HubStore(path.join(home,'.codex'),{isEncryptionAvailable:()=>false}).setGatewayPort(gatewayPort);
 const env={...process.env,HOME:home,USERPROFILE:home,XDG_CONFIG_HOME:path.join(home,'.config'),
   XDG_CACHE_HOME:path.join(home,'.cache'),AXHUB_HOME:path.join(home,'.codex'),CODEX_HOME:path.join(home,'.codex'),
   APPDATA:path.join(home,'AppData/Roaming'),LOCALAPPDATA:path.join(home,'AppData/Local'),
@@ -28,7 +37,7 @@ for(const key of ['ELECTRON_RUN_AS_NODE','NODE_OPTIONS','OPENAI_API_KEY','CODEX_
 const child=spawn(executable,['--axhub-unix-smoke',`--user-data-dir=${userData}`,'--enable-logging=stderr',
   ...(process.platform==='win32'?['--proxy-server=http://127.0.0.1:1']:[]),
   ...(process.platform==='darwin'?['--use-mock-keychain']:[]),
-  ...(process.platform==='linux'?['--no-sandbox','--password-store=basic']:[])],{env,stdio:['ignore','pipe','pipe']});
+  ...(process.platform==='linux'?['--no-sandbox','--password-store=basic']:[])],{env,windowsHide:true,stdio:['ignore','pipe','pipe']});
 let stderr='',failure;
 child.stderr.on('data',data=>{stderr=(stderr+data.toString()).slice(-24000);});
 child.stdout.on('data',data=>{stderr=(stderr+data.toString()).slice(-24000);});

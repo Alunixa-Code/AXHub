@@ -195,7 +195,9 @@ export async function verifyBackend(binary,directory,officialBinary=null) {
       let content='';
       for await(const chunk of req) content+=chunk.toString();
       const body=JSON.parse(content);
-      scenario=cases.find(c=>c.endpoint===req.url&&body.model===`mock-${c.id}`);
+      const requestPath=new URL(req.url,'http://localhost').pathname;
+      scenario=cases.find(c=>new URL(c.endpoint,'http://localhost').pathname===requestPath
+        &&(c.protocol==='gemini_native'||body.model===`mock-${c.id}`));
       if(!scenario){res.writeHead(404).end();return;}
       const first=!log.some(entry=>entry.id===scenario.id);
       log.push({id:scenario.id,url:req.url,body});

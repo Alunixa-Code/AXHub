@@ -4,6 +4,7 @@ const path=require('node:path');
 
 async function verifyDesktop({app,BrowserWindow},report,{store,gateway}){
   const result={ok:false,platform:process.platform,arch:process.arch,electron:process.versions.electron};
+  const observed=new WeakSet();
   try{
     result.emptyInstall=store.state().models.length===0&&store.state().providers.length===0
       &&JSON.parse(fs.readFileSync(store.catalogFile)).models[0]?.slug==='axhub-setup';
@@ -51,13 +52,35 @@ async function verifyDesktop({app,BrowserWindow},report,{store,gateway}){
       pty.onExit(()=>{clearTimeout(timeout);resolve();});
     });
     result.pty=output.includes('axhub-pty-ready');
-    const deadline=Date.now()+90000;
+    const deadline=Date.now()+65000;
     while(Date.now()<deadline){
       for(const window of BrowserWindow.getAllWindows()){
-        if(window.isDestroyed()||window.webContents.isLoading())continue;
-        const ready=await window.webContents.executeJavaScript('Boolean(document.getElementById("root")?.textContent.trim()&&document.querySelector(\'[contenteditable="true"],textarea\')&&window.axhubBridge)').catch(()=>false);
+        if(window.isDestroyed())continue;
+        if(!observed.has(window)){
+          observed.add(window);
+          result.rendererMessages??=[];
+          window.webContents.on('console-message',(_event,details)=>{
+            if(details.level==='error'&&result.rendererMessages.length<8)result.rendererMessages.push(String(details.message).slice(0,700));
+          });
+        }
+        const snapshot=await Promise.race([
+          window.webContents.executeJavaScript('({ready:Boolean(document.getElementById("root")?.textContent.trim()&&document.querySelector(\'[contenteditable="true"],textarea\')&&window.axhubBridge),text:document.getElementById("root")?.textContent.slice(0,400),bridge:Boolean(window.axhubBridge)})').catch(error=>({error:error.message})),
+          new Promise(resolve=>setTimeout(()=>resolve({error:'Renderer evaluation timed out'}),3000)),
+        ]);
+        result.renderer=snapshot;
+        const ready=snapshot.ready;
         if(!ready)continue;
         result.workspace=true;
+        if(fs.existsSync(path.join(process.resourcesPath,'webview.asar'))){
+          result.nativeSettings=await window.webContents.executeJavaScript(`(async()=>{
+            const ui=await import('/assets/axhub-native-ui.js');
+            ui.navigateSettings();
+            const deadline=Date.now()+8000;
+            while(!document.querySelector('[data-axhub-settings]')&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
+            return Boolean(document.querySelector('[data-axhub-settings]'));
+          })()`);
+          if(!result.nativeSettings)throw Error('Native AXHub settings route did not render');
+        }
         // Exercise the real packaged preload IPC and the actual chosen vault,
         // then construct a fresh store to verify what was committed to disk.
         await window.webContents.executeJavaScript(`(async () => {

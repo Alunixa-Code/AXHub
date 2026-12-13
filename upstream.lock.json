@@ -3,7 +3,7 @@
   "v8": { "repo": "https://github.com/openai-oss-forks/rusty_v8", "commit": "90a65f887a0c0f048f3784afbcb320b373c8a2e0", "version": "152.2.0", "profile": "ptrcomp_sandbox_release" },
   "codexForkReference": { "repo": "https://github.com/Haleclipse/codex", "commit": "50e098e10bca24d9495fede97693de702dd32322" },
   "proxy": { "repo": "https://github.com/router-for-me/CLIProxyAPI", "commit": "d1ea84f4b338f553d2818091ec9425a4ff742c78" },
-  "desktop": { "version": "26.1209.21633", "windowsPackageVersion": "26.1209.2433.0", "windowsX64Sha256": "ead6ccb138cbe9a7146cd69323eb8a3cef3b51784d45e708f7517fde2084f3e9", "windowsX64WebviewSha256": "3a50fe0fafb1e32b7a402dc33d60f5a629500ae7d3e898298fec7018102c2ed2", "source": "locally installed official Windows package; pinned independently from renderer archive" },
+  "desktop": { "version": "26.1209.21633", "legacyVersion": "26.1002.52244", "windowsPackageVersion": "26.1209.2433.0", "windowsX64Sha256": "ead6ccb138cbe9a7146cd69323eb8a3cef3b51784d45e708f7517fde2084f3e9", "windowsX64WebviewSha256": "3a50fe0fafb1e32b7a402dc33d60f5a629500ae7d3e898298fec7018102c2ed2", "source": "locally installed official Windows package; pinned independently from renderer archive" },
   "desktopCandidate": { "version": "26.1209.21633", "windowsPackageVersion": "26.1209.2433.0", "windowsX64Sha256": "ead6ccb138cbe9a7146cd69323eb8a3cef3b51784d45e708f7517fde2084f3e9", "windowsX64WebviewSha256": "3a50fe0fafb1e32b7a402dc33d60f5a629500ae7d3e898298fec7018102c2ed2" },
   "references": {
     "rebuild": { "repo": "https://github.com/siyuan-123/CodexDesktop-Rebuild", "commit": "164698818dbd25f56121b7732e484e3fc3b43156", "release": "v26.1123.91003", "observation": "official local package 26.1209.21633 is newer than the successor fork release" },

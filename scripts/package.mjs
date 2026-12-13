@@ -89,13 +89,12 @@ async function stageApp() {
     throw new Error('Patched renderer cannot be produced without a split baseline');
   if (patches.webviewOutput && await sha256(patches.webviewOutput) !== patches.patchedWebviewArchiveSha256)
     throw new Error('Patched webview archive checksum mismatch');
-  if(patches.webviewOutput!==path.join(root,'.build/desktop-bundle/webview.asar'))
+  if(patches.webviewOutput&&patches.webviewOutput!==path.join(root,'.build/desktop-bundle/webview.asar'))
     throw new Error('Patched webview output is outside the managed desktop build directory');
   const packageJson = JSON.parse(asar.extractFile(patched, 'package.json'));
   if (packageJson.version !== meta.version || packageJson.main !== 'desktop/bootstrap.cjs') throw new Error('Patched ASAR does not match the packaging version');
   for(const directory of ['desktop','desktop/renderer'])for(const entry of fs.readdirSync(path.join(root,directory),{withFileTypes:true})){
     if(!entry.isFile()||!/\.(?:js|cjs|css|json)$/.test(entry.name))continue;
-    if(directory==='desktop/renderer'&&provenance.webviewArchive)continue;
     if(directory==='desktop/renderer'&&provenance.webviewArchive)continue;
     // This extension is merged into the host preload rather than copied as a module.
     if(directory==='desktop'&&entry.name==='preload-extension.cjs')continue;
@@ -116,10 +115,6 @@ async function stageApp() {
   const bundle = platform === 'darwin' ? path.join(stage, 'AXHub.app') : stage;
   fs.cpSync(source, bundle, { recursive: true, verbatimSymlinks: true });
   const resources = path.join(bundle, platform === 'darwin' ? 'Contents/Resources' : 'resources');
-  if(platform==='win32'&&patches.webviewOutput&&resources!==path.join(fs.realpathSync(source),'resources'))
-    fs.copyFileSync(patches.webviewOutput,path.join(resources,'webview.asar'));
-  if(platform==='win32'&&patches.webviewOutput&&resources===path.join(fs.realpathSync(source),'resources'))
-    fs.copyFileSync(patches.webviewOutput,path.join(resources,'webview.asar'));
   for(const name of ['app.asar.bak','app.asar.next']) {
     const leftover=path.join(resources,name);
     if(fs.existsSync(leftover)&&fs.lstatSync(leftover).isFile())fs.unlinkSync(leftover);
@@ -183,7 +178,7 @@ async function stageApp() {
       .map(name=>path.join(frameworks,name,name.slice(0,-10))).filter(file=>fs.existsSync(file));
     fuseCandidates = [executable,...nativeFramework];
   } else {
-    const names = platform === 'win32' ? ['ChatGPT.exe', 'electron.exe', 'AXHub.exe'] : ['ChatGPT', 'chatgpt', 'codex-desktop', 'codex', 'electron'];
+    const names = platform === 'win32' ? ['ChatGPT.exe', 'Codex.exe', 'electron.exe', 'AXHub.exe'] : ['ChatGPT', 'chatgpt', 'codex-desktop', 'codex', 'electron'];
     const sourceName = names.find(name => fs.existsSync(path.join(stage, name)));
     if (!sourceName) throw new Error(`No supported Electron executable in ${source}`);
     executable = path.join(stage, `AXHub${suffix}`);

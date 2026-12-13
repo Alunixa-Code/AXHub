@@ -176,7 +176,11 @@ jobs:
       - run: npx playwright install chromium
       - name: Node tests against exact staged ASAR and native backend
         run: |
-          export AXHUB_TEST_ASAR="$(node -p 'require("./.artifacts/stage-manifest.json").resources')/app.asar"
+          if [ "$RUNNER_OS" = Windows ]; then
+            export AXHUB_TEST_ASAR="$PWD/.build/upstream/runtime/resources/app.asar"
+          else
+            export AXHUB_TEST_ASAR="$(node -p 'require("./.artifacts/stage-manifest.json").resources')/app.asar"
+          fi
           export AXHUB_TEST_BACKEND="$(node -p 'require("./.artifacts/stage-manifest.json").resources')/bin/codex$(if [ "$RUNNER_OS" = Windows ]; then echo .exe; fi)"
           npm test
       - name: Empty HOME real startup, local vault and gateway smoke

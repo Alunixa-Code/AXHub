@@ -13,6 +13,7 @@ const metadata=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8')
 const manifest=JSON.parse(fs.readFileSync(path.join(root,'.artifacts/stage-manifest.json'),'utf8'));
 const require=createRequire(import.meta.url);
 const installerZip=process.argv.includes('--installer-zip');
+const releaseDirectory=process.env.AXHUB_RELEASE_DIR?path.resolve(process.env.AXHUB_RELEASE_DIR):path.join(root,'.artifacts/releases');
 async function digest(file){
   const hash=createHash('sha256');await pipeline(fs.createReadStream(file),hash);return hash.digest('hex');
 }
@@ -25,7 +26,7 @@ for(const [file,expected]of [
 ])if(await digest(path.join(manifest.resources,file))!==expected)throw new Error(`Stage checksum mismatch: ${file}`);
 const builder=require('electron-builder');
 const artifacts=await builder.build({
-  projectDir:root,prepackaged:manifest.stage,config:path.join(root,'packaging/electron-builder.yml'),
+  projectDir:root,prepackaged:manifest.stage,config:{extends:path.join(root,'packaging/electron-builder.yml'),directories:{output:releaseDirectory}},
   targets:builder.Platform.WINDOWS.createTarget(installerZip?['nsis','portable','zip']:['portable'],builder.Arch.x64),publish:'never',
 });
 const files=await Promise.all(artifacts.map(async file=>({file,bytes:fs.statSync(file).size,sha256:await digest(file)})));
