@@ -88,9 +88,9 @@ jobs:
         env:
           MAC_RUN: ${{ inputs.mac_backend_run }}
           LINUX_RUN: ${{ inputs.linux_backend_run }}
-          # This packaging-only repair can reuse exact native artifacts from the
-          # previous run, which built all backends before failing the ASAR stage.
-          REPAIR_BACKEND_RUN: ${{ github.ref == 'refs/tags/v0.1.21' && '46442543897' || '' }}
+          # Reuse source-equivalent native artifacts across branch/tag cache
+          # scopes; both the fingerprint and artifact presence are checked below.
+          REPAIR_BACKEND_RUN: ${{ github.ref == 'refs/tags/v0.1.21' && '46442543897' || '49079180626' }}
         run: |
           node --input-type=module -e '
             import fs from "node:fs";
