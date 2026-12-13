@@ -62,15 +62,14 @@ const effortPatches = new Map([
       'b4:function(e){return Boolean(globalThis.axhubBridge)||"persistent"!==e}'],
   ]],
   ['440541.547c4916e6.js', [
-    ['function k(e){let{reasoningEffort:l}=e;return"persistent"!==l}',
-      'function k(e){let{reasoningEffort:l}=e;return Boolean(globalThis.axhubBridge)||"persistent"!==l}'],
+    ['nT=(0,d.L7)((0,i.yv)(eS.pN));lE[11]',
+      'nT=(0,d.L7)((0,i.yv)(eS.pN));if(globalThis.axhubBridge&&l9==="local")nT=new Set(p._.options);lE[11]'],
     ['function c(e){let{reasoningEffort:l}=e;return"persistent"!==l}',
       'function c(e){let{reasoningEffort:l}=e;return Boolean(globalThis.axhubBridge)||"persistent"!==l}'],
   ]],
-  ['970561.2d4105351c.js', [
-    ['function S(e){let{reasoningEffort:o}=e;return"persistent"!==o}',
-      'function S(e){let{reasoningEffort:o}=e;return Boolean(globalThis.axhubBridge)||"persistent"!==o}'],
-  ]],
+  // The native picker renders Persistent in its own orbit control. Keep its
+  // grouping filter intact so the ordinary rail ends at Max without duplicates.
+  ['970561.2d4105351c.js', []],
   ['609687.8ccf759165.js', [
     ['function W(e){return"persistent"!==e.reasoningEffort}',
       'function W(e){return Boolean(globalThis.axhubBridge)||"persistent"!==e.reasoningEffort}'],

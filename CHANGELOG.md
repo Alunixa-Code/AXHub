@@ -1,7 +1,8 @@
 # AXHub 0.1.29
 
-- Restore authenticated custom-provider requests to the managed loopback gateway and preserve upgraded credential-vault entries.
+- Restore authenticated custom-provider requests across the desktop utility host and managed loopback gateway, and preserve upgraded credential-vault entries.
 - Repair split-desktop branding, Settings navigation and Appearance controls; align menus, tooltips and reasoning controls with AXHub theme behavior.
+- Keep every local reasoning tier available while preserving separate Max and Persistent selections.
 - Disable upstream desktop update checks, install prompts and update-network requests.
 
 ---

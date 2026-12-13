@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import vm from 'node:vm';
+import {parseExpressionAt} from 'acorn';
 import * as asar from '@electron/asar';
 
 const root=path.resolve(import.meta.dirname,'..');
@@ -37,6 +39,25 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
   assert(effort.includes('axhubAllEfforts:Boolean(globalThis.axhubBridge)&&r==="local"'));
   assert(effort.includes('if(globalThis.axhubBridge)return null;'),'Upstream update recovery must not render in AXHub');
   assert(effort.includes('new Proxy(D.d'),'Upstream update service calls must remain unavailable in AXHub');
+  const composer=asset('440541.547c4916e6.js');
+  const unlock='if(globalThis.axhubBridge&&l9==="local")nT=new Set(p._.options);';
+  assert(composer.includes(unlock),'Local picker eligibility must include Max despite upstream four-stop preferences');
+  for(const host of ['local','remote']){
+    const context={axhubBridge:{},l9:host,nT:new Set(['low','medium','high','xhigh']),
+      p:{_:{options:['low','medium','high','xhigh','max','persistent']}}};
+    vm.runInNewContext(unlock,context);
+    assert.equal(context.nT.has('max'),host==='local');
+    assert.equal(context.nT.has('persistent'),host==='local');
+  }
+  for(const [file,name]of [['970561.2d4105351c.js','S'],['440541.547c4916e6.js','k']]){
+    const picker=asset(file),groupStart=picker.indexOf(`function ${name}(`);
+    assert(groupStart>=0,'The native effort grouping predicate must remain present');
+    const groupNode=parseExpressionAt(picker,groupStart,{ecmaVersion:'latest'});
+    const group=vm.runInNewContext(`(${picker.slice(groupNode.start,groupNode.end)})`,{axhubBridge:{}});
+    const levels=['low','medium','high','xhigh','max','persistent'];
+    assert.deepEqual(levels.filter(reasoningEffort=>group({reasoningEffort})),
+      ['low','medium','high','xhigh','max'],'Persistent must use its native orbit control instead of duplicating a rail stop');
+  }
   const settingsAndUpdates=asset('526419.962d13c712.js');
   assert(settingsAndUpdates.includes('updates:{section:"axhub-disabled",id:"classic-windows-updates"'));
   assert(settingsAndUpdates.includes('!globalThis.axhubBridge&&e(g.uf)&&t.push(B.updatesPolicy)'));
