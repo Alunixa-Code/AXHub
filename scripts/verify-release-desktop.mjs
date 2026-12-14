@@ -1,0 +1,129 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import {spawn,execFileSync} from 'node:child_process';
+import {setTimeout as delay} from 'node:timers/promises';
+import {createRequire} from 'node:module';
+import {createHash} from 'node:crypto';
+import {chromium} from 'playwright';
+import {Rpc} from './verify-backend.mjs';
+import {acceptReleaseDesktop} from './lib/release-desktop-acceptance.mjs';
+
+if(process.platform!=='win32')throw Error('This acceptance entry point requires the native Windows desktop');
+const root=path.resolve(import.meta.dirname,'..');
+const require=createRequire(import.meta.url),{HubStore}=require('../desktop/store.cjs');
+const {startControl}=require('../desktop/control.cjs');
+const stage=JSON.parse(fs.readFileSync(path.join(root,'.artifacts/stage-manifest.json')));
+const arg=process.argv.indexOf('--executable');
+const executable=arg<0?stage.executable:path.resolve(process.argv[arg+1]);
+const resources=path.join(path.dirname(executable),'resources');
+const backend=path.join(resources,'bin/codex.exe');
+const version=JSON.parse(fs.readFileSync(path.join(root,'package.json'))).version;
+const output=path.resolve(process.env.AXHUB_RELEASE_DIR||path.join(root,'.artifacts/release-desktop'));
+fs.mkdirSync(output,{recursive:true});
+const directory=fs.mkdtempSync(path.join(output,'live-')),home=path.join(directory,'home'),profile=path.join(directory,'profile');
+for(const child of ['home','profile','temp','workspace','AppData/Roaming','AppData/Local'])fs.mkdirSync(path.join(directory,child),{recursive:true});
+const proof={version,checks:{},wire:[],errors:[],payload:{}};
+for(const name of ['app.asar','webview.asar','bin/codex.exe'])
+  proof.payload[name]=createHash('sha256').update(fs.readFileSync(path.join(resources,name))).digest('hex');
+const save=()=>fs.writeFileSync(path.join(output,'packaged-live-proof.json'),JSON.stringify(proof,null,2));
+const key='fixture-desktop-acceptance-key';
+const server=http.createServer(async(req,res)=>{
+  let raw='';for await(const chunk of req)raw+=chunk;
+  let body;try{body=JSON.parse(raw)}catch{}
+  if(req.method!=='POST'||!body){res.writeHead(404).end();return;}
+  const ok=req.headers.authorization===`Bearer ${key}`||req.headers['x-api-key']===key;
+  proof.wire.push({path:req.url,ok,body:Object.fromEntries(['model','reasoning','reasoning_effort','thinking','output_config','generationConfig']
+    .filter(name=>body[name]!==undefined).map(name=>[name,body[name]]))});
+  if(!ok){res.writeHead(401).end('{"error":{"message":"Missing fixture API key"}}');return;}
+  const text='AXHub verified reply';
+  res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
+  if(req.url.endsWith('/messages')){
+    for(const [event,data]of [
+      ['message_start',{type:'message_start',message:{id:'msg_fixture',type:'message',role:'assistant',model:body.model,content:[],usage:{input_tokens:4,output_tokens:0}}}],
+      ['content_block_start',{type:'content_block_start',index:0,content_block:{type:'text',text:''}}],
+      ['content_block_delta',{type:'content_block_delta',index:0,delta:{type:'text_delta',text}}],
+      ['content_block_stop',{type:'content_block_stop',index:0}],
+      ['message_delta',{type:'message_delta',delta:{stop_reason:'end_turn'},usage:{output_tokens:4}}],
+      ['message_stop',{type:'message_stop'}],
+    ])res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  }else{
+    const item={id:'msg_fixture',type:'message',role:'assistant',content:[{type:'output_text',text}]};
+    for(const data of [
+      {type:'response.created',response:{id:'resp_fixture'}},
+      {type:'response.output_item.added',item:{...item,content:[]},output_index:0},
+      {type:'response.output_text.delta',delta:text,item_id:item.id,output_index:0,content_index:0},
+      {type:'response.output_item.done',item,output_index:0},
+      {type:'response.completed',response:{id:'resp_fixture',status:'completed',usage:{input_tokens:4,output_tokens:4,total_tokens:8}}},
+    ])res.write(`data: ${JSON.stringify(data)}\n\n`);
+  }
+  res.end();
+});
+await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+const store=new HubStore(home,{isEncryptionAvailable:()=>false});
+store.data.proxy.enabled=false;
+for(const [id,protocol,model,kernel]of [['openai','responses','gpt-5.4','codex'],['claude','anthropic_messages','claude-sonnet-5-5','claude']]){
+  store.saveProvider({id,name:id,protocol,base_url:`http://127.0.0.1:${server.address().port}/v1`,api_key:key});
+  store.saveModel({id:`${id}-fixture`,name:`${id} fixture`,provider_id:id,model,kernel});
+}
+store.data.default_model='openai-fixture';store.save();
+fs.writeFileSync(path.join(home,'axhub.desktop-state.json'),JSON.stringify({
+  'electron-saved-workspace-roots':[path.join(directory,'workspace')],'active-workspace-roots':[path.join(directory,'workspace')],
+}));
+const env={...process.env};
+for(const name of Object.keys(env))if(/TOKEN|SECRET|PASSWORD|API_KEY|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|AXHUB_CONTROL|^CODEX_THREAD/.test(name))delete env[name];
+Object.assign(env,{HOME:directory,USERPROFILE:directory,AXHUB_HOME:home,CODEX_HOME:home,AXHUB_USER_DATA:profile,CODEX_ELECTRON_USER_DATA_PATH:profile,
+  TEMP:path.join(directory,'temp'),TMP:path.join(directory,'temp'),APPDATA:path.join(directory,'AppData/Roaming'),LOCALAPPDATA:path.join(directory,'AppData/Local'),AXHUB_DISABLE_USAGE:'1'});
+let browser,page,child,control,seed,stderr='';
+try{
+  control=await startControl(store);
+  seed=new Rpc(backend,{...env,AXHUB_MODE:'1',AXHUB_CONFIG:store.file,AXHUB_CONTROL_URL:control.url,AXHUB_CONTROL_TOKEN:control.token},
+    path.join(directory,'workspace'),path.join(directory,'seed.stderr.log'));
+  await seed.init();
+  for(const name of ['Lobehub','Other fixture']){
+    const {thread}=await seed.call('thread/start',{cwd:path.join(directory,'workspace'),model:'openai-fixture',ephemeral:false,sandbox:'danger-full-access',approvalPolicy:'never'});
+    await seed.call('thread/name/set',{threadId:thread.id,name});
+    const {turn}=await seed.call('turn/start',{threadId:thread.id,input:[{type:'text',text:`${name} fixture`,textElements:[]}],effort:'medium'});
+    await seed.wait('turn/completed',p=>p.turn.id===turn.id);
+  }
+  await seed.stop();seed=null;await control.close();control=null;
+  child=spawn(executable,['--enable-logging=stderr','--lang=en-US','--remote-debugging-port=0',`--user-data-dir=${profile}`],
+    {cwd:directory,env,windowsHide:true,stdio:['ignore','ignore','pipe']});
+  child.stderr.on('data',bytes=>stderr=(stderr+bytes).slice(-128000));
+  const deadline=Date.now()+30000;
+  while(!/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[\w-]+)/.test(stderr)&&child.exitCode===null&&Date.now()<deadline)await delay(150);
+  const endpoint=stderr.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/[\w-]+)/)?.[1];
+  assert(endpoint,'The packaged desktop must expose its isolated CDP endpoint');
+  browser=await chromium.connectOverCDP(endpoint,{timeout:10000});
+  const context=browser.contexts()[0];
+  context.on('weberror',event=>proof.errors.push(event.error().message));
+  const rendererDeadline=Date.now()+30000;
+  while(!page&&Date.now()<rendererDeadline){page=context.pages().find(page=>page.url().startsWith('app://'));if(!page)await delay(100);}
+  assert(page,'The native renderer must be created');
+  page.setDefaultTimeout(20000);await page.bringToFront();
+  page.on('pageerror',error=>proof.errors.push(error.message));
+  await page.locator('[contenteditable=true]').first().waitFor({timeout:60000});
+  const skip=page.getByRole('button',{name:/without administrator access|没有管理员访问权限/});
+  if(await skip.count())await skip.first().click();
+  const icon=`data:image/png;base64,${fs.readFileSync(path.join(root,'desktop/assets/axhub.png')).toString('base64')}`;
+  await acceptReleaseDesktop({page,proof,home,save,output,version,icon});
+  console.log(JSON.stringify({ok:proof.ok,checks:proof.checks,wireRequests:proof.wire.length,payload:proof.payload}));
+}catch(error){
+  proof.failure=error.stack;
+  proof.lastBody=await page?.locator('body').innerText().catch(()=>null);
+  save();throw error;
+}finally{
+  await seed?.stop().catch(()=>{});await control?.close().catch(()=>{});
+  if(browser){
+    const session=await browser.newBrowserCDPSession().catch(()=>null);
+    await Promise.race([session?.send('Browser.close').catch(()=>{}),delay(1200)]);
+    await Promise.race([browser.close().catch(()=>{}),delay(1200)]);
+  }
+  if(child){
+    for(let i=0;i<30&&child.exitCode===null;i++)await delay(100);
+    if(child.exitCode===null)try{execFileSync('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore',timeout:5000})}catch{}
+  }
+  server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+  fs.writeFileSync(path.join(directory,'desktop.stderr.log'),stderr);
+}

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse, parseExpressionAt } from 'acorn';
 import {localSettings} from './desktop-integration-patches.mjs';
+import {patchSplitSidebarBrand} from './desktop-ui-patches.mjs';
 
 function replaceOnce(source, original, replacement, name) {
   if (source.includes(replacement)) return source;
@@ -118,8 +119,11 @@ export function prepareSplitDesktopRenderer(read) {
 // Rspack duplicates this module in lazy chunks. Patch every copy so the first
 // loaded importer cannot register an older dictionary that lacks Auto.
 export function patchSplitEffortLabels(source) {
+  const auto='case"auto":return e.formatMessage({id:"composer.mode.local.reasoning.auto.label",defaultMessage:"Auto"});';
   return source.replaceAll('({none:{id:"composer.mode.local.reasoning.none.label"',
-    '({auto:{id:"composer.mode.local.reasoning.auto.label",defaultMessage:"Auto"},none:{id:"composer.mode.local.reasoning.none.label"');
+    '({auto:{id:"composer.mode.local.reasoning.auto.label",defaultMessage:"Auto"},none:{id:"composer.mode.local.reasoning.none.label"')
+    .replaceAll('case"none":return e.formatMessage({id:"composer.mode.local.reasoning.none.label"',
+      (match,offset,input)=>input.slice(0,offset).endsWith(auto)?match:auto+match);
 }
 
 // These are the pinned 26.1209 Rspack modules, not the obsolete Vite exports.
@@ -161,6 +165,8 @@ export function patchSplitDesktop({ main, assets, record }) {
     const call = expression.type === 'SequenceExpression' ? expression.expressions[0] : expression;
     return source.slice(0, call.start) + 'void 0' + source.slice(call.end);
   });
+  edit(path.join(main,'early-bootstrap-719-53eb3f84c2a5ec2a.js'),'split-product-name',source=>once(source,
+    'o.app.setName((0,Y.V)(ep))','o.app.setName("AXHub")'));
   const chunk = (name, id, transform) => edit(path.join(assets, 'async', name), id, transform);
   for (const item of prepareSplitDesktopRenderer(file => fs.readFileSync(path.join(assets, '..', '..', file), 'utf8')))
     edit(path.join(assets, '..', '..', item.file), 'split-native-request-and-persistent-effort', () => item.source);
@@ -222,6 +228,7 @@ export function patchSplitDesktop({ main, assets, record }) {
       'n=(0,eL.y)(e.slug,ee)', 'n=(0,eL.y)(e.slug==="axhub"?"mcp-settings":e.slug,ee)');
   });
   chunk('925098.35be929f0b.js', 'split-native-settings-route-and-thread', source => {
+    source=patchSplitSidebarBrand(source);
     source = once(source, 'if((0,eU.Zj)("2929582856")){',
       'if(!globalThis.axhubBridge&&(0,eU.Zj)("2929582856")){');
     source = once(source, 'c={"native-companion":o,',

@@ -189,6 +189,9 @@ jobs:
         timeout-minutes: 5
         run: |
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node scripts/verify-unix-desktop.mjs; else node scripts/verify-unix-desktop.mjs; fi
+      - name: Packaged Windows settings, reasoning and bilingual branding acceptance
+        if: runner.os == 'Windows'
+        run: node scripts/verify-release-desktop.mjs
       - name: Public staged payload security gate
         run: node scripts/public-scan.mjs --stage
       - name: Native installer packages

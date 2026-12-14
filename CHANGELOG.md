@@ -6,6 +6,11 @@
 - Add a persisted Claude setting, “Replace Persistent with Adaptive Thinking,” with localized controls. Supported Claude models can choose their own thinking depth for Persistent without a forced effort; legacy models retain valid thinking budgets.
 - Fix chat preview cards appearing in the top-left corner by preserving zero-size native popover anchors and applying frosted styling to the card surface.
 - Cover all ten tiers and both Claude setting states with native unit tests, captured mock-upstream HTTP payloads and browser geometry regressions.
+- Replace the split sidebar's visible Codex SVG with an AXHub label that inherits native sizing, weight, alignment and light/dark theme colors.
+- Rename global search to AXHub in the lazy JavaScript bundle and compressed locale assets.
+- Correct the split host's product name so Help/About and File/Quit display AXHub, and retain Ctrl+Q.
+- Render the AXHub app icon, title and © Alunixa in the native About dialog; remove the unused upstream log-out menu entry.
+- Verify all five branding changes in packaged resource tests and a real isolated Windows desktop acceptance check.
 
 ---
 

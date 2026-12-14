@@ -9,7 +9,10 @@ import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
 import { patchSplitDesktop, splitNativeUi, patchSplitEffortLabels } from './lib/split-desktop-patches.mjs';
-import { patchNativeModels, patchBrandStrings, patchSidebarBrand, patchLegacyEffortSchema } from './lib/desktop-ui-patches.mjs';
+import {
+  patchNativeModels, patchBrandStrings, patchSidebarBrand, patchLegacyEffortSchema,
+  patchUnifiedSearchPlaceholder, patchGzippedSearchLocale, patchNativeAboutAndMenu,
+} from './lib/desktop-ui-patches.mjs';
 import { patchNativeLocaleProvider, patchNativeLanguageSettings, selectNativeLanguageBundle } from './lib/language-patches.mjs';
 import {
   patchNativeEdit, patchSettingsRegistry, patchLocalSettings, patchSettingsNavigation,
@@ -100,6 +103,29 @@ function patchChineseComposerPlaceholder(assets,record){
     else if(messages[index]!==value)throw new Error(`Simplified Chinese brand translation changed unexpectedly: ${key}`);
   }
   if(changed)record(localizedFile,'axhub-split-renderer-branding',gzipSync(JSON.stringify(messages)));
+}
+function patchGlobalSearchLocales(assets,record){
+  const locales=path.join(assets,'locales');
+  const names=fs.readdirSync(locales);
+  const schemas=new Map();
+  for(const name of names.filter(name=>/^keys\.[^.]+\.json\.codex-gzip$/.test(name))){
+    const file=path.join(locales,name);
+    const keys=JSON.parse(gunzipSync(fs.readFileSync(file)).toString('utf8'));
+    const hash=name.match(/^keys\.([^.]+)\./)[1];
+    if(keys.includes('codex.commandMenu.unifiedSearchPlaceholder'))schemas.set(hash,keys);
+  }
+  if(!schemas.size)throw new Error('Global search placeholder locale key is missing');
+  let changed=0;
+  for(const name of names.filter(name=>name.endsWith('.json.codex-gzip')&&!/^keys\./.test(name))){
+    const match=/\.keys\.([^.]+)\.[^.]+\.json\.codex-gzip$/.exec(name);
+    const keys=match&&schemas.get(match[1]);
+    if(!keys)continue;
+    const file=path.join(locales,name);
+    const bytes=fs.readFileSync(file);
+    const patched=patchGzippedSearchLocale(bytes,keys);
+    if(patched){record(file,'axhub-global-search-placeholder',patched);changed++;}
+  }
+  return changed;
 }
 function unique(source, anchor, replacement) {
   if(source.includes(replacement)&&!source.includes(anchor))return source;
@@ -207,6 +233,7 @@ const assets=path.join(rendererRoot,'webview/assets');
 if(splitArchives){
   patchSplitDesktop({main,assets,record});
   patchChineseComposerPlaceholder(assets,record);
+  patchGlobalSearchLocales(assets,record);
 }else{
 {
   const file=path.join(main,oneBundle('main-'));
@@ -282,6 +309,16 @@ for(const [prefix,id,patch] of [
   record(file,'independent-version-lifecycle-and-local-session-route',patchNativeLocaleProvider(patchSidebarBrand(patchNativeFloatingLayers(patchSettingsRegistry(patchNativeModels(source))))));
 }
 }
+{
+  const candidates=fs.readdirSync(main).filter(name=>name.endsWith('.js'));
+  const matches=candidates.filter(name=>/Powered by (?:Codex|AXHub) & OWL/.test(fs.readFileSync(path.join(main,name),'utf8')));
+  if(splitArchives&&matches.length!==1)throw new Error(`Expected one native About/menu bundle, found ${matches.length}`);
+  for(const name of matches){
+    const file=path.join(main,name);
+    const source=patchNativeAboutAndMenu(fs.readFileSync(file,'utf8'));
+    record(file,'axhub-native-about-and-menu-branding',source);
+  }
+}
 for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
   if(!fs.existsSync(dir))continue;
   const candidates=[];
@@ -297,8 +334,11 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
     const name=path.basename(file);
     if(!/\.(js|json|html)$/.test(name)||name.startsWith('axhub-'))continue;
     const source=fs.readFileSync(file,'utf8');
-    const patched=patchBrandStrings(splitArchives&&dir===assets&&name.endsWith('.js')
-      ?patchSplitEffortLabels(source):source,name.endsWith('.json'));
+    let branded=splitArchives&&dir===assets&&name.endsWith('.js')
+      ?patchSplitEffortLabels(source):source;
+    if(splitArchives&&dir===assets&&name.endsWith('.js'))
+      branded=patchUnifiedSearchPlaceholder(branded);
+    const patched=patchBrandStrings(branded,name.endsWith('.json'));
     if(source!==patched)record(file,'axhub-display-branding',patched);
   }
 }
@@ -341,7 +381,9 @@ function files(directory, base=unpacked) {
   }
 }
 files(unpacked);
-const bundleDir=path.join(buildRoot,'desktop-bundle');
+const bundleDir=process.env.AXHUB_RELEASE_DIR
+  ?path.join(path.resolve(process.env.AXHUB_RELEASE_DIR),'desktop-bundle')
+  :path.join(buildRoot,'desktop-bundle');
 fs.mkdirSync(bundleDir,{recursive:true});
 let webviewOutput,webviewPatchedSha256;
 if(splitArchives){

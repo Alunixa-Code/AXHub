@@ -1,5 +1,89 @@
-import { tokenizer } from 'acorn';
+import { tokenizer, parseExpressionAt } from 'acorn';
+import { gunzipSync, gzipSync } from 'node:zlib';
 
+export function patchUnifiedSearchPlaceholder(source) {
+  const original = 'unifiedSearchPlaceholder:{id:"codex.commandMenu.unifiedSearchPlaceholder",defaultMessage:"Search ChatGPT"}';
+  const replacement = 'unifiedSearchPlaceholder:{id:"codex.commandMenu.unifiedSearchPlaceholder",defaultMessage:"Search AXHub"}';
+  if (source.includes(replacement)) return source;
+  if (!source.includes(original)) {
+    if (source.includes('id:"codex.commandMenu.unifiedSearchPlaceholder"'))
+      throw new Error('Unified search placeholder anchor changed');
+    return source;
+  }
+  return source.replaceAll(original, replacement);
+}
+
+export function patchGzippedSearchLocale(bytes, keys) {
+  const index = keys.indexOf('codex.commandMenu.unifiedSearchPlaceholder');
+  if (index < 0) return null;
+  const messages = JSON.parse(gunzipSync(bytes).toString('utf8'));
+  if (!Array.isArray(messages) || index >= messages.length || typeof messages[index] !== 'string')
+    throw new Error('Unified search locale index is invalid');
+  const updated = messages[index].replaceAll('ChatGPT', 'AXHub');
+  if (updated === messages[index]) return null;
+  messages[index] = updated;
+  return gzipSync(JSON.stringify(messages));
+}
+
+export function patchNativeAboutAndMenu(source) {
+  const split=source.includes('eUY="codex.aboutDialog.title"');
+  const iconAnchor=split?'async function(e){let t="darwin"===process.platform':'async function JYe(e){';
+  const iconMarker='AXHub About icon is unavailable';
+  if(!source.includes(iconMarker)){
+    const start=source.indexOf(iconAnchor);
+    if(start<0||source.indexOf(iconAnchor,start+1)>=0)throw new Error('Native About icon loader anchor changed');
+    const parsed=parseExpressionAt(source,start,{ecmaVersion:'latest'});
+    const expression=parsed.type==='SequenceExpression'?parsed.expressions[0]:parsed;
+    const fn=expression.type==='CallExpression'?expression.callee:expression;
+    if(fn.type!=='FunctionExpression')throw new Error('Native About icon loader is not a function');
+    const electron=split?'tm':'m',paths=split?'td':'b';
+    const body=`{const icon=${electron}.nativeImage.createFromPath((0,${paths}.join)(${electron}.app.getAppPath(),"desktop/assets/axhub.png"));if(icon.isEmpty())throw Error("${iconMarker}");return{htmlIconDataUrl:icon.toDataURL(),windowIcon:icon}}`;
+    source=source.slice(0,fn.body.start)+body+source.slice(fn.body.end);
+  }
+  const replacements = split?[
+    [
+      'f=["Powered by Codex & OWL",m].join("\\n")',
+      'f=["Powered by AXHub & OWL",m].join("\\n")',
+      'About dialog build label',
+    ],
+    [
+      String.raw`\xa9 OpenAI`,
+      String.raw`\xa9 Alunixa`,
+      'About dialog copyright',
+    ],
+    [
+      '...l?[eV]:[],et,{type:"separator"}',
+      '...l?[eV]:[],{type:"separator"}',
+      'Unused log-out menu item',
+    ],
+    [
+      'e7.append(new tm.MenuItem(et)),',
+      '',
+      'Windows/Linux log-out menu insertion',
+    ],
+  ]:[
+    ['Powered by Codex & OWL','Powered by AXHub & OWL','About dialog build label'],
+    ['© OpenAI','© Alunixa','About dialog copyright'],
+    ['...c?[Tt]:[],ce,{type:`separator`}','...c?[Tt]:[],{type:`separator`}','Unused log-out menu item'],
+    ['Ht.append(new m.MenuItem(ce)),','','Windows/Linux log-out menu insertion'],
+  ];
+  for (const [original, replacement, label] of replacements) {
+    if (replacement&&source.includes(replacement)) continue;
+    if(!replacement&&!source.includes(original))continue;
+    if (source.split(original).length !== 2)
+      throw new Error(`${label} anchor changed`);
+    source = source.replace(original, replacement);
+  }
+  return source;
+}
+
+export function patchSplitSidebarBrand(source) {
+  const original='(0,r.jsx)(J,{"aria-hidden":"true",className:h,"data-no-autosize":!0})';
+  const replacement='(0,r.jsx)("span",{"aria-hidden":"true",className:h,"data-no-autosize":!0,"data-axhub-wordmark":!0,style:{display:"inline-flex",alignItems:"center",fontWeight:600,lineHeight:1},children:"AXHub"})';
+  if(source.includes(replacement))return source;
+  if(source.split(original).length!==2)throw new Error('Split sidebar vector wordmark anchor changed');
+  return source.replace(original,replacement);
+}
 export function patchLegacyEffortSchema(source) {
   const validate = 'function uZr(e){return e===`none`';
   const validated = 'function uZr(e){return Boolean(globalThis.axhubBridge)&&e===`auto`||e===`none`';

@@ -89,7 +89,10 @@ async function stageApp() {
     throw new Error('Patched renderer cannot be produced without a split baseline');
   if (patches.webviewOutput && await sha256(patches.webviewOutput) !== patches.patchedWebviewArchiveSha256)
     throw new Error('Patched webview archive checksum mismatch');
-  if(patches.webviewOutput&&patches.webviewOutput!==path.join(root,'.build/desktop-bundle/webview.asar'))
+  const desktopBundle=process.env.AXHUB_RELEASE_DIR
+    ?path.join(path.resolve(process.env.AXHUB_RELEASE_DIR),'desktop-bundle')
+    :path.join(root,'.build/desktop-bundle');
+  if(patches.webviewOutput&&patches.webviewOutput!==path.join(desktopBundle,'webview.asar'))
     throw new Error('Patched webview output is outside the managed desktop build directory');
   const packageJson = JSON.parse(asar.extractFile(patched, 'package.json'));
   if (packageJson.version !== meta.version || packageJson.main !== 'desktop/bootstrap.cjs') throw new Error('Patched ASAR does not match the packaging version');

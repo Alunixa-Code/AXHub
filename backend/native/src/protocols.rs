@@ -602,8 +602,7 @@ fn adaptive_effort(model: &str, effort: &str) -> &'static str {
         "xhigh" if claude_version(model).0 != Some(4)
             || claude_version(model).1.is_some_and(|minor| (7..100).contains(&minor)) => "xhigh",
         "max" | "ultra" | "persistent" if claude_version(model).0 != Some(4)
-            || (model.to_ascii_lowercase().replace('.', "-").contains("claude-opus-4-")
-                && claude_version(model).1.is_some_and(|minor| (6..100).contains(&minor))) => "max",
+            || claude_version(model).1.is_some_and(|minor| (6..100).contains(&minor)) => "max",
         _ => "high",
     }
 }
@@ -769,6 +768,8 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
             }
             let family = model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase();
             if let Some(effort) = effort {
+                // Gemini 3+ cannot disable thinking. None requests the lowest
+                // valid level; 2.5 Pro likewise requires a budget of at least 128.
                 if family.contains("gemini-3") || family.contains("gemini-4") {
                     let xhigh = family.contains("gemini-4-hydrogen")
                         || family.contains("gemini-4-neon");

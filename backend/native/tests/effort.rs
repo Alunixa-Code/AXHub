@@ -60,7 +60,7 @@ fn composer_effort_is_legal_for_every_chat_kernel() {
 
 #[test]
 fn claude_highest_levels_use_adaptive_thinking_without_budget_or_ultra() {
-    for model in ["claude-opus-4-6","claude-opus-4-7"] {
+    for model in ["claude-opus-4-6","claude-sonnet-4-6","claude-opus-4-7"] {
         for effort in ["xhigh", "extra high", "max", "ultra","persistent"] {
             let body = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, model, effort);
             assert_eq!(body["thinking"], json!({"type":"adaptive"}));
