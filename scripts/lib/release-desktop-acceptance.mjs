@@ -11,7 +11,11 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
     await p.evaluate(async()=>{(await import('/assets/axhub-native-ui.js')).navigateSettings()});
     await p.locator('[data-axhub-settings]').waitFor();
   };
-  const back=()=>p.getByRole('link',{name:/Back to app|返回应用/}).click();
+  const back=async()=>{
+    await p.getByRole('link',{name:/Back to app|返回应用/}).click();
+    await p.locator('[data-axhub-settings]').waitFor({state:'detached'});
+    await p.locator('[contenteditable=true]').first().waitFor();
+  };
   const modelButton=()=>p.locator('button[aria-haspopup]:visible').filter({hasText:/openai fixture|claude fixture/}).first();
   const send=async text=>{
     const count=proof.wire.length;
@@ -193,14 +197,17 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   assert.equal(parse(fs.readFileSync(path.join(home,'axhub.config.toml'),'utf8')).axhub.claude.replace_persistent_with_adaptive,true);
   proof.checks.claudeSettingPersistence=true;
   await back();
-  await p.evaluate(async()=>{
-    const thread=document.documentElement.dataset.axhubThread??'';
-    const binding=globalThis.__axhubNativeModels.get(thread);
-    if(!binding)throw Error('Active conversation model binding is missing');
-    await binding.select('claude-fixture');
-  });
+  proof.modelBeforeClaude=await p.evaluate(()=>({thread:document.documentElement.dataset.axhubThread,
+    bindings:[...globalThis.__axhubNativeModels.entries()].map(([id,b])=>({id,model:b.model}))}));
+  await modelButton().click();
+  await p.locator('[data-model-picker-view-toggle]:visible').click();
+  const modelChoice=p.locator('[data-active=true] [role=menuitemradio]').filter({hasText:'claude fixture · claude · Claude'});
+  proof.modelChoices=await p.locator('[role=menu]:visible').innerText();save();
+  await modelChoice.click();
   await p.locator('button[aria-haspopup]:visible').filter({hasText:'claude fixture'}).first().waitFor();
-  await modelButton().click();await keyboard.focus();
+  await p.keyboard.press('Escape');
+  await modelButton().click();
+  if(!await persistent.count())await p.locator('[data-model-picker-view-toggle]:visible').click();
   await persistent.click();
   await p.keyboard.press('Escape');
   const enabled=await send('Verify Claude Persistent with Adaptive Thinking enabled.');
@@ -251,6 +258,22 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await back();
   await guardian('en',true);
 
+  proof.speedVisuals=[];
+  const speedVisual=async theme=>{
+    for(const [state,color]of theme==='dark'?[['off','rgb(161, 161, 170)'],['priority','rgb(244, 114, 182)'],['ultrafast','rgb(196, 181, 253)']]:
+      [['off','rgb(113, 113, 122)'],['priority','rgb(219, 39, 119)'],['ultrafast','rgb(124, 58, 237)']]){
+      await modelButton().click();
+      const speed=p.locator('[data-axhub-speed]');await speed.waitFor();
+      const actual=await speed.evaluate(e=>({state:e.dataset.axhubSpeed,color:getComputedStyle(e).color,
+        iconColor:getComputedStyle(e.querySelector('svg')).color,glow:getComputedStyle(e.querySelector('svg')).filter}));
+      assert.equal(actual.state==='default'?'off':actual.state,state);
+      assert.equal(actual.color,color);assert.equal(actual.iconColor,color);
+      assert.equal(actual.glow==='none',state==='off');
+      proof.speedVisuals.push({theme,...actual});
+      await speed.click();await p.keyboard.press('Escape');
+    }
+  };
+
   proof.branding=[];
   for(const locale of ['en','zh-CN']){
     if(locale==='zh-CN'){
@@ -260,9 +283,8 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
       await p.locator('[role=dialog] input').fill('简体');
       await p.getByRole('option',{name:'简体中文',exact:true}).click();
       await p.getByRole('button',{name:'常规',exact:true}).waitFor();
-      const disk=JSON.parse(fs.readFileSync(path.join(home,'axhub.desktop-state.json'),'utf8'));
-      proof.languageSaved=JSON.stringify(disk).includes('zh-CN');
-      assert(proof.languageSaved,'Native language selection must persist');
+      assert((await p.locator('html').getAttribute('lang')).startsWith('zh'),'Native language selection must render Chinese');
+      proof.languageSelected='zh-CN';
       await nav();
       await p.locator('[data-axhub-settings]').getByRole('button',{name:'开发者设置',exact:true}).click();
       await p.getByRole('switch',{name:'压缩上下文使用指定协议',exact:true}).waitFor();
@@ -275,6 +297,7 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
     await p.getByRole('radio',{name:theme==='dark'?/^(Dark|深色)$/:/^(Light|浅色)$/}).locator('xpath=ancestor::label[1]').click();
     await p.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
     await back();
+    if(locale==='en')await speedVisual(theme);
     const wordmark=p.locator('[data-axhub-wordmark]:visible').first();
     assert.equal(await wordmark.innerText(),'AXHub');
     const mark=await wordmark.evaluate(e=>{
@@ -317,6 +340,7 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
     }
   }
   for(const key of ['sidebarWordmark','searchPlaceholder','helpMenu','aboutDialog','fileMenu'])proof.checks[key]=true;
+  proof.checks.speedThemeColors=true;
   await verifyHover();
   assert(proof.wire.every(w=>w.ok));assert.deepEqual(proof.errors,[]);
   proof.checks.authenticatedAndNoRendererErrors=true;

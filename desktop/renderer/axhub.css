@@ -151,6 +151,34 @@ input[type=range]{
 [data-model-picker-power-slider]{
   --blue-400:var(--color-accent,var(--color-ring,currentColor));
 }
+/* Keep speed distinct from the selected effort and Appearance accent. */
+[data-axhub-speed]{
+  --axhub-speed-color:#71717a;
+  --axhub-speed-glow:none;
+  color:var(--axhub-speed-color)!important;
+  filter:none!important;
+}
+[data-axhub-speed="priority"]{
+  --axhub-speed-color:#db2777;
+  --axhub-speed-glow:drop-shadow(0 0 6px rgba(219,39,119,.24));
+}
+[data-axhub-speed="ultrafast"]{
+  --axhub-speed-color:#7c3aed;
+  --axhub-speed-glow:drop-shadow(0 0 8px rgba(124,58,237,.28));
+}
+:is(html[data-theme="dark"],html.dark) [data-axhub-speed]{--axhub-speed-color:#a1a1aa}
+:is(html[data-theme="dark"],html.dark) [data-axhub-speed="priority"]{
+  --axhub-speed-color:#f472b6;
+  --axhub-speed-glow:drop-shadow(0 0 6px rgba(244,114,182,.45));
+}
+:is(html[data-theme="dark"],html.dark) [data-axhub-speed="ultrafast"]{
+  --axhub-speed-color:#c4b5fd;
+  --axhub-speed-glow:drop-shadow(0 0 8px rgba(168,85,247,.55));
+}
+[data-axhub-speed] svg{
+  color:inherit!important;
+  filter:var(--axhub-speed-glow)!important;
+}
 [role=slider]:focus-visible{
   outline:2px solid var(--color-accent,var(--color-ring,currentColor));
   outline-offset:2px;

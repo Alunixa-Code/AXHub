@@ -110,7 +110,7 @@ test('the catalogue exposes max and persistent and removes legacy model effort o
   assert.equal(store.runtime('', 'm').model.reasoning_effort, undefined);
   assert(!fs.readFileSync(store.file, 'utf8').includes('reasoning_effort'));
   const model = JSON.parse(fs.readFileSync(store.catalogFile, 'utf8')).models[0];
-  assert.deepEqual(model.supported_reasoning_levels.map(level => level.effort), ['low', 'medium', 'high', 'xhigh', 'max', 'persistent']);
+  assert.deepEqual(model.supported_reasoning_levels.map(level => level.effort), ['auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
   store.select({ model_id: 'm', kernel: 'claude' });
   assert.equal(store.runtime('', 'm').model.kernel, 'claude');
   store.select({ model_id: 'm', kernel: null });
