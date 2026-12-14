@@ -56,7 +56,7 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
     const group=vm.runInNewContext(`(${picker.slice(groupNode.start,groupNode.end)})`,{axhubBridge:{}});
     const levels=['auto','none','minimal','low','medium','high','xhigh','max','ultra','persistent'];
     assert.deepEqual(levels.filter(reasoningEffort=>group({reasoningEffort})),
-      levels,'All ten efforts must share the native rail without locks or duplicate Persistent controls');
+      levels.filter(level=>level!=='persistent'),'Nine efforts use the normal rail while Persistent keeps its native orbit');
     const nativeGroup=vm.runInNewContext(`(${picker.slice(groupNode.start,groupNode.end)})`,{});
     assert.equal(nativeGroup({reasoningEffort:'persistent'}),false,'The unmodified host retains its native grouping');
   }

@@ -23,6 +23,17 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
     await p.getByRole('button',{name:/Send$|^发送$/}).waitFor({timeout:30000});
     return proof.wire.at(-1).body;
   };
+  const guardian=async(locale,select=false)=>{
+    await p.getByRole('button',{name:/^(Change permissions|更改权限|更改权限模式)$/}).click();
+    const menu=p.locator('[role=menu]:visible');
+    const text=await menu.innerText();
+    assert(text.includes('AXHub')&&!text.includes('ChatGPT'),text);
+    const option=menu.getByRole('menuitem').filter({hasText:locale==='zh-CN'?/^替我审批/:/^Approve for me/});
+    await option.waitFor();assert.equal(await option.isEnabled(),true);
+    if(select){await option.click();await p.getByRole('button',{name:/^(Change permissions|更改权限|更改权限模式)$/}).filter({hasText:/Approve for me|替我审批/}).waitFor();}
+    else await p.keyboard.press('Escape');
+    proof.checks.guardianMenu=true;
+  };
 
   const verifyHover=async()=>{
   // Use the actual native sidebar interest target and record every ancestor.
@@ -95,8 +106,13 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await p.locator('[data-settings-panel-slug="appearance"]').click();
   await p.getByText('Window background',{exact:true}).first().waitFor();
   await p.getByRole('radio',{name:'Dark',exact:true}).locator('xpath=ancestor::label[1]').click();
-  await p.getByRole('button',{name:'Dark accent color',exact:true}).click();
+  await p.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+  const accent=p.getByRole('button',{name:'Dark accent color',exact:true});
   const purple=p.getByRole('menuitemradio',{name:'Purple',exact:true});
+  for(let attempt=0;attempt<3;attempt++){
+    await accent.click();
+    if(await purple.waitFor({timeout:2000}).then(()=>true,()=>false))break;
+  }
   if(await purple.isEnabled())await purple.click();
   else{
     await p.getByRole('menuitemradio',{name:'Custom',exact:true}).click();
@@ -107,8 +123,11 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await modelButton().click();
   const slider=p.locator('[data-model-picker-power-slider] [role=slider]').first();
   await slider.waitFor({state:'attached'});
-  assert.equal(await slider.getAttribute('aria-valuemax'),'9');
-  assert.equal(await p.locator('[data-reasoning-slider][role=menuitemcheckbox]').count(),0);
+  assert.equal(await p.locator('[data-model-picker-power-slider] .Section-eHlrUZ:not([data-variant=orbit]) .Tick-pg_l_t').count(),9);
+  assert.equal(await p.locator('[data-model-picker-power-slider] .Section-eHlrUZ[data-variant=orbit]').count(),1);
+  const persistent=p.locator('[data-reasoning-slider][role=menuitemcheckbox]').first();
+  assert.equal(await persistent.count(),1);
+  assert.equal(await persistent.isEnabled(),true);
   proof.sliderAccent=await p.locator('[data-model-picker-power-slider] .Range-CJS9gM').evaluateAll(nodes=>nodes.map(e=>{
     const probe=document.createElement('span');probe.style.color='var(--color-accent)';e.append(probe);
     const expected=getComputedStyle(probe).color;probe.remove();
@@ -120,18 +139,31 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await keyboard.focus();
   for(let i=0;i<10;i++)await p.keyboard.press('ArrowLeft');
   proof.tiers=[];
-  for(let i=0;i<10;i++){
+  for(let i=0;i<9;i++){
     await p.waitForFunction(value=>document.querySelector('[data-model-picker-power-slider] [role=slider]')?.getAttribute('aria-valuenow')===String(value),i);
     proof.tiers.push(await slider.getAttribute('aria-valuetext')??String(i));
-    if(i<9)await p.keyboard.press('ArrowRight');
+    if(i<8)await p.keyboard.press('ArrowRight');
   }
+  await persistent.click();
+  await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitemcheckbox]')?.getAttribute('aria-checked')==='true');
   await p.keyboard.press('Escape');
-  assert.equal((await send('Verify Persistent on the native ten-stop slider.')).reasoning.effort,'persistent');
+  assert.equal((await send('Verify the separate Persistent infinity mode.')).reasoning.effort,'persistent');
+  await modelButton().click();await persistent.click();
+  await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitemcheckbox]')?.getAttribute('aria-checked')==='false');
+  const rail=await p.locator('[data-model-picker-power-slider]').boundingBox();
+  await p.mouse.move(rail.x+rail.width-12,rail.y+rail.height/2);
+  await p.mouse.down();
+  await p.mouse.move(rail.x+rail.width+45,rail.y+rail.height/2,{steps:12});
+  await delay(1000);await p.mouse.up();
+  await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitemcheckbox]')?.getAttribute('aria-checked')==='true');
+  proof.checks.persistentInfinityClickAndSlide=true;
+  await persistent.click();
+  await p.keyboard.press('Escape');
   await modelButton().click();await keyboard.focus();
   for(let i=0;i<10;i++)await p.keyboard.press('ArrowLeft');
   await p.keyboard.press('Escape');
   assert(!(await send('Verify Auto omits the outbound reasoning field.')).reasoning);
-  proof.checks.tenTiers=true;
+  proof.checks.nineEfforts=true;
 
   proof.speed=[];
   for(const [before,after,wire] of [['off','priority','priority'],['priority','ultrafast','ultrafast'],['ultrafast','off',undefined]]){
@@ -162,12 +194,14 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   proof.checks.claudeSettingPersistence=true;
   await back();
   await p.evaluate(async()=>{
-    const binding=[...globalThis.__axhubNativeModels.values()].find(b=>b.model==='openai-fixture');
-    if(!binding)throw Error('Native composer model binding is missing');
+    const thread=document.documentElement.dataset.axhubThread??'';
+    const binding=globalThis.__axhubNativeModels.get(thread);
+    if(!binding)throw Error('Active conversation model binding is missing');
     await binding.select('claude-fixture');
   });
+  await p.locator('button[aria-haspopup]:visible').filter({hasText:'claude fixture'}).first().waitFor();
   await modelButton().click();await keyboard.focus();
-  for(let i=0;i<10;i++)await p.keyboard.press('ArrowRight');
+  await persistent.click();
   await p.keyboard.press('Escape');
   const enabled=await send('Verify Claude Persistent with Adaptive Thinking enabled.');
   assert.deepEqual(enabled.thinking,{type:'adaptive'});assert(!enabled.output_config);
@@ -215,6 +249,7 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await providerForm.getByRole('button',{name:'Cancel',exact:true}).click();
   proof.checks.providerSelect=true;
   await back();
+  await guardian('en',true);
 
   proof.branding=[];
   for(const locale of ['en','zh-CN']){
@@ -232,6 +267,7 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
       await p.locator('[data-axhub-settings]').getByRole('button',{name:'开发者设置',exact:true}).click();
       await p.getByRole('switch',{name:'压缩上下文使用指定协议',exact:true}).waitFor();
       await back();
+      await guardian('zh-CN');
     }
     for(const theme of ['dark','light']){
     await nav();

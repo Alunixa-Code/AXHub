@@ -59,8 +59,6 @@ const effortPatches = new Map([
       'let n=globalThis.axhubBridge?["auto","none","minimal","low","medium","high","xhigh","max","ultra"]:["none","minimal","low","medium","high","xhigh","max","ultra"]'],
   ]],
   ['448563.36528c8104.js', [
-    ['supportedReasoningEfforts.filter(e=>"persistent"!==e.reasoningEffort)',
-      'supportedReasoningEfforts.filter(e=>Boolean(globalThis.axhubBridge)||"persistent"!==e.reasoningEffort)'],
     ['MW:function(e,t,n){var r;return o(e,t,"persistent"===n?',
       'MW:function(e,t,n){var r;return o(e,t,!globalThis.axhubBridge&&"persistent"===n?'],
     ['b4:function(e){return"persistent"!==e}',
@@ -68,40 +66,22 @@ const effortPatches = new Map([
   ]],
   ['440541.547c4916e6.js', [
     ['variant:(0,m.jI)(e.reasoningEffort),isLocked:"default"===e9&&e.model===ex',
-      'variant:globalThis.axhubBridge?void 0:(0,m.jI)(e.reasoningEffort),isLocked:!globalThis.axhubBridge&&"default"===e9&&e.model===ex'],
+      'variant:globalThis.axhubBridge&&e.reasoningEffort!=="persistent"?void 0:(0,m.jI)(e.reasoningEffort),isLocked:!globalThis.axhubBridge&&"default"===e9&&e.model===ex'],
     ['t1=!nR&&null!=ty&&th.availableOptions.length>1',
       't1=Boolean(globalThis.axhubBridge&&l9==="local")||!nR&&null!=ty&&th.availableOptions.length>1'],
     ['nT=(0,d.L7)((0,i.yv)(eS.pN));lE[11]',
       'nT=(0,d.L7)((0,i.yv)(eS.pN));if(globalThis.axhubBridge&&l9==="local")nT=new Set(p._.options);lE[11]'],
-    ['function c(e){let{reasoningEffort:l}=e;return"persistent"!==l}',
-      'function c(e){let{reasoningEffort:l}=e;return Boolean(globalThis.axhubBridge)||"persistent"!==l}'],
-    ['function k(e){let{reasoningEffort:l}=e;return"persistent"!==l}',
-      'function k(e){let{reasoningEffort:l}=e;return Boolean(globalThis.axhubBridge)||"persistent"!==l}'],
-    ['t=e.find(o),h[8]!==l?', 't=globalThis.axhubBridge?void 0:e.find(o),h[8]!==l?'],
   ]],
-  // AXHub uses one unlocked ten-stop rail; the upstream host retains its orbit.
+  // Nine normal efforts plus the native Persistent orbit and its infinity toggle.
   ['970561.2d4105351c.js', [
     ['variant:(0,f.jI)(e.reasoningEffort),isLocked:"default"===e4&&e.model===ev',
-      'variant:globalThis.axhubBridge?void 0:(0,f.jI)(e.reasoningEffort),isLocked:!globalThis.axhubBridge&&"default"===e4&&e.model===ev'],
-    ['function S(e){let{reasoningEffort:o}=e;return"persistent"!==o}',
-      'function S(e){let{reasoningEffort:o}=e;return Boolean(globalThis.axhubBridge)||"persistent"!==o}'],
-    ['r=e.find(n),h[8]!==o?', 'r=globalThis.axhubBridge?void 0:e.find(n),h[8]!==o?'],
+      'variant:globalThis.axhubBridge&&e.reasoningEffort!=="persistent"?void 0:(0,f.jI)(e.reasoningEffort),isLocked:!globalThis.axhubBridge&&"default"===e4&&e.model===ev'],
     ['let n=(0,r.YK)({none:{id:"composer.mode.local.reasoning.none.label"',
       'let n=(0,r.YK)({auto:{id:"composer.mode.local.reasoning.auto.label",defaultMessage:"Auto"},none:{id:"composer.mode.local.reasoning.none.label"'],
   ]],
   ['526419.962d13c712.js', []],
-  ['609687.8ccf759165.js', [
-    ['function W(e){return"persistent"!==e.reasoningEffort}',
-      'function W(e){return Boolean(globalThis.axhubBridge)||"persistent"!==e.reasoningEffort}'],
-    ['function $(e){return"persistent"!==e.reasoningEffort}',
-      'function $(e){return Boolean(globalThis.axhubBridge)||"persistent"!==e.reasoningEffort}'],
-  ]],
-  ['729004.69b3e97eb0.js', [
-    ['function Y(e){return"persistent"!==e.reasoningEffort}',
-      'function Y(e){return Boolean(globalThis.axhubBridge)||"persistent"!==e.reasoningEffort}'],
-    ['function $(e){return"persistent"!==e.reasoningEffort}',
-      'function $(e){return Boolean(globalThis.axhubBridge)||"persistent"!==e.reasoningEffort}'],
-  ]],
+  ['609687.8ccf759165.js', []],
+  ['729004.69b3e97eb0.js', []],
 ]);
 
 export function prepareSplitDesktopRenderer(read) {
@@ -159,6 +139,30 @@ export function patchSplitSpeedPolicy(source) {
   code=code.replace(anchor[0],()=>policy+anchor[0]);
   code=code.replace(gate[0],()=>`if(!(globalThis.axhubBridge&&${setterHost}==="local")&&!\(0,${gate[1]}.uw\)(${gate[2]},${gate[3]}))return!1;`);
   return source.slice(0,module.start)+code+source.slice(module.end);
+}
+
+export function patchSplitGuardianPolicy(source) {
+  if(!source.includes('guardian_approval===!0')||!source.includes('isGuardianApprovalEnabledByStatsig:')||source.includes('/* AXHub local Guardian */'))return source;
+  const tree=parse(source,{ecmaVersion:'latest',sourceType:'module'}),edits=[];
+  const visit=node=>{
+    if(!node||typeof node!=='object')return;
+    if(node.type==='FunctionDeclaration'){
+      const code=source.slice(node.start,node.end);
+      if(code.includes('isGuardianApprovalEnabledByStatsig:')&&code.includes('guardian_approval===!0')){
+        const host=code.match(/hostId:([\w$]+),cwdOverride:/)?.[1];
+        const gate=code.match(/([\w$]+)=([\w$]+)\?\.guardian_approval===!0;return/);
+        const pending=code.match(/isConfigDataPending:([\w$]+),isGuardianApprovalEnabledByStatsig:/)?.[1];
+        if(!host||!gate||!pending)throw Error('Split Guardian bindings changed');
+        const anchor=gate.index+gate[0].length-'return'.length;
+        edits.push({start:node.start+anchor,end:node.start+anchor,text:`/* AXHub local Guardian */if(globalThis.axhubBridge&&${host}==="local"){${gate[1]}=true;${pending}=false}`});
+      }
+    }
+    for(const value of Object.values(node)){if(Array.isArray(value))value.forEach(visit);else if(value?.type)visit(value);}
+  };
+  visit(tree);
+  if(edits.length!==1)throw Error('Expected one split Guardian policy');
+  for(const edit of edits.sort((a,b)=>b.start-a.start))source=source.slice(0,edit.start)+edit.text+source.slice(edit.end);
+  return source;
 }
 
 // These are the pinned 26.1209 Rspack modules, not the obsolete Vite exports.

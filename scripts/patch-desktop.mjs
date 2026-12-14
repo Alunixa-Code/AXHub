@@ -8,7 +8,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
-import { patchSplitDesktop, splitNativeUi, patchSplitEffortLabels, patchSplitSpeedPolicy } from './lib/split-desktop-patches.mjs';
+import { patchSplitDesktop, splitNativeUi, patchSplitEffortLabels, patchSplitSpeedPolicy, patchSplitGuardianPolicy } from './lib/split-desktop-patches.mjs';
 import {
   patchNativeModels, patchBrandStrings, patchSidebarBrand, patchLegacyEffortSchema,
   patchUnifiedSearchPlaceholder, patchGzippedSearchLocale, patchNativeAboutAndMenu,
@@ -112,7 +112,7 @@ function patchGlobalSearchLocales(assets,record){
     const file=path.join(locales,name);
     const keys=JSON.parse(gunzipSync(fs.readFileSync(file)).toString('utf8'));
     const hash=name.match(/^keys\.([^.]+)\./)[1];
-    if(keys.includes('codex.commandMenu.unifiedSearchPlaceholder'))schemas.set(hash,keys);
+    if(keys.includes('codex.commandMenu.unifiedSearchPlaceholder')||keys.includes('composer.permissionsDropdown.title.chatgptDesktop'))schemas.set(hash,keys);
   }
   if(!schemas.size)throw new Error('Global search placeholder locale key is missing');
   let changed=0;
@@ -122,7 +122,14 @@ function patchGlobalSearchLocales(assets,record){
     if(!keys)continue;
     const file=path.join(locales,name);
     const bytes=fs.readFileSync(file);
-    const patched=patchGzippedSearchLocale(bytes,keys);
+    let patched=patchGzippedSearchLocale(bytes,keys);
+    const index=keys.indexOf('composer.permissionsDropdown.title.chatgptDesktop');
+    if(index>=0){
+      const messages=JSON.parse(gunzipSync(patched??bytes));
+      if(typeof messages[index]!=='string')throw Error('Permissions heading locale index changed');
+      const updated=messages[index].replaceAll('ChatGPT','AXHub');
+      if(updated!==messages[index]){messages[index]=updated;patched=gzipSync(JSON.stringify(messages));}
+    }
     if(patched){record(file,'axhub-global-search-placeholder',patched);changed++;}
   }
   return changed;
@@ -335,7 +342,7 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
     if(!/\.(js|json|html)$/.test(name)||name.startsWith('axhub-'))continue;
     const source=fs.readFileSync(file,'utf8');
     let branded=splitArchives&&dir===assets&&name.endsWith('.js')
-      ?patchSplitSpeedPolicy(patchSplitEffortLabels(source)):source;
+      ?patchSplitGuardianPolicy(patchSplitSpeedPolicy(patchSplitEffortLabels(source))):source;
     if(splitArchives&&dir===assets&&name.endsWith('.js'))
       branded=patchUnifiedSearchPlaceholder(branded);
     const patched=patchBrandStrings(branded,name.endsWith('.json'));
