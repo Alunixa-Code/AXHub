@@ -14,12 +14,12 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   const back=async()=>{
     await p.getByRole('link',{name:/Back to app|返回应用/}).click();
     await p.locator('[data-axhub-settings]').waitFor({state:'detached'});
-    await p.locator('[contenteditable=true]').first().waitFor();
+    await p.locator('[contenteditable=true]:visible').first().waitFor();
   };
   const modelButton=()=>p.locator('button[aria-haspopup]:visible').filter({hasText:/openai fixture|claude fixture/}).first();
   const send=async text=>{
     const count=proof.wire.length;
-    const editor=p.locator('[contenteditable=true]').first();
+    const editor=p.locator('[contenteditable=true]:visible').first();
     await editor.fill(text);await editor.press('Enter');
     const deadline=Date.now()+30000;
     while(proof.wire.length<=count&&Date.now()<deadline)await delay(100);
@@ -52,16 +52,24 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   const row=thread.locator('xpath=ancestor::*[@interestfor or @data-interest-for or @role="button"][1]');
   proof.hoverTarget=await row.evaluate(e=>({html:e.outerHTML.slice(0,1000),focused:document.hasFocus(),
     target:e.getAttribute('interestfor'),rect:e.getBoundingClientRect().toJSON()}));save();
+  await row.evaluate(e=>{
+    const target=document.getElementById(e.getAttribute('interestfor'));globalThis.__axhubHoverEvents=[];
+    for(const type of ['interest','beforetoggle','toggle'])target.addEventListener(type,event=>{
+      queueMicrotask(()=>globalThis.__axhubHoverEvents.push({type,prevented:event.defaultPrevented,newState:event.newState}));
+    });
+  });
   const surface=p.locator('[popover]:popover-open [data-anchor-positioning]').first();
   for(let attempt=0;attempt<3;attempt++){
+    await p.bringToFront();
     await p.mouse.move(650,250);
-    const bounds=await row.boundingBox();
-    await row.hover({position:{x:4,y:bounds.height/2}});
+    await delay(600);
+    await row.hover();
     if(await surface.waitFor({timeout:4000}).then(()=>true,()=>false))break;
   }
   proof.hoverObservation=await row.evaluate(e=>{const r=e.getBoundingClientRect();return{
     hovered:e.matches(':hover'),hit:document.elementFromPoint(r.x+40,r.y+12)?.outerHTML.slice(0,300),
-    focused:document.hasFocus(),open:[...document.querySelectorAll(':popover-open')].map(e=>e.outerHTML.slice(0,350)),
+    focused:document.hasFocus(),events:globalThis.__axhubHoverEvents,
+    open:[...document.querySelectorAll(':popover-open')].map(e=>e.outerHTML.slice(0,350)),
     interest:document.getElementById(e.getAttribute('interestfor'))?.outerHTML.slice(0,500)};});save();
   await surface.waitFor({timeout:1000});
   const rowBounds=await row.boundingBox();
@@ -82,6 +90,7 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await p.mouse.move(650,250);
   };
 
+  await verifyHover();
   await nav();
   await p.locator('[data-settings-panel-slug="general-settings"]').click();
   await p.getByText('App language',{exact:true}).first().waitFor();
@@ -341,7 +350,6 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   }
   for(const key of ['sidebarWordmark','searchPlaceholder','helpMenu','aboutDialog','fileMenu'])proof.checks[key]=true;
   proof.checks.speedThemeColors=true;
-  await verifyHover();
   assert(proof.wire.every(w=>w.ok));assert.deepEqual(proof.errors,[]);
   proof.checks.authenticatedAndNoRendererErrors=true;
   proof.claudeSettings=await invoke('state').then(state=>state.claude);
