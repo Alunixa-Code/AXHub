@@ -150,7 +150,8 @@ function sliderProps(selections, selected) {
   const control = find(rendered, node => node.props?.['data-reasoning-slider']);
   assert(slider);
   assert(control);
-  control.props.onKeyDown({ key: 'ArrowRight', preventDefault() {}, stopPropagation() {} });
+  if(selected.reasoningEffort!=='persistent')
+    control.props.onKeyDown({ key: 'ArrowRight', preventDefault() {}, stopPropagation() {} });
   return { options: JSON.parse(JSON.stringify(slider.props.options)), next: selection };
 }
 
@@ -198,8 +199,9 @@ test('native model query preserves max/ultra/persistent locally despite four-sto
       assert(!/Select effort|选择强度/.test(label));
     }
     const rendered = sliderProps(selections, selected);
-    assert.equal(rendered.options.length, efforts.length);
-    assert.equal(rendered.next.reasoningEffort, efforts[Math.min(index + 1, efforts.length - 1)]);
+    assert.deepEqual(rendered.options.map(option=>option.id),selections.filter(option=>option.reasoningEffort!=='persistent').map(option=>option.id));
+    if(selected.reasoningEffort!=='persistent')
+      assert.equal(rendered.next.reasoningEffort, efforts[Math.min(index + 1, efforts.length - 2)]);
   }
   assert.equal(patchNativeModels(patched.initial), patched.initial);
   assert.equal(patchEffortPicker(patched.primary), patched.primary);
@@ -342,16 +344,14 @@ client().createRoot(document.getElementById('fixture')).render(React.createEleme
   await slider.waitFor({ state: 'visible', timeout: 5000 }).catch(async error => {
     throw new Error(`${error.message}\n${(await page.locator('body').innerHTML()).slice(0, 6000)}\n${errors.join('\n')}`);
   });
-  assert.equal(await slider.getAttribute('aria-valuemax'), String(efforts.length - 1));
+  assert.equal(await slider.getAttribute('aria-valuemax'), String(efforts.length - 2));
   const renderedStops = await page.locator('[data-model-picker-power-slider] [data-selected]').count();
-  assert.equal(renderedStops, efforts.length);
+  assert.equal(renderedStops, efforts.length - 1);
   const track = page.locator('[data-model-picker-power-slider]').locator('[data-orientation="horizontal"]').first();
   const bounds = await track.boundingBox();
   assert(bounds?.width > 100);
   await slider.focus();
   await page.keyboard.press('End');
-  await page.waitForFunction(() => window.selectedOption.endsWith(':persistent'));
-  await page.keyboard.press('ArrowLeft');
   await page.waitForFunction(() => window.selectedOption.endsWith(':ultra'));
   await page.keyboard.press('ArrowLeft');
   await page.waitForFunction(() => window.selectedOption.endsWith(':max'));
@@ -362,15 +362,15 @@ client().createRoot(document.getElementById('fixture')).render(React.createEleme
   await page.mouse.down();
   await page.mouse.move(bounds.x + bounds.width - 1, bounds.y + bounds.height / 2, { steps: 8 });
   await page.mouse.up();
-  await page.waitForFunction(() => window.selectedOption.endsWith(':persistent'));
+  await page.waitForFunction(() => window.selectedOption.endsWith(':ultra'));
   assert.deepEqual(errors, []);
   const evidence = path.join(root, '.artifacts/effort-picker');
   fs.mkdirSync(evidence, { recursive: true });
   await page.screenshot({ path: path.join(evidence, 'native-slider.png') });
   fs.writeFileSync(path.join(evidence, 'verification.json'), JSON.stringify({
     archive, binary, efforts, catalogueModels: response.data.map(model => model.id),
-    liveCatalogueReload: true, nativeSliderMaximum: efforts.length - 1, renderedStops,
-    keyboardSelected: ['persistent', 'max', 'xhigh'], dragSelected: 'persistent',
+    liveCatalogueReload: true, nativeSliderMaximum: efforts.length - 2, renderedStops,
+    keyboardSelected: ['ultra', 'max', 'xhigh'], dragSelected: 'ultra',
     english: selections.map(selection => triggerText(selection, 'en')),
     chinese: selections.map(selection => triggerText(selection, 'zh-CN')),
   }, null, 2) + '\n');

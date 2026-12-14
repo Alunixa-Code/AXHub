@@ -198,8 +198,6 @@ export function patchEffortPicker(source) {
     'children:VAe}),(0,hW.jsx)(tU,{model:Ae,displayName:ke?.displayName,stripGptPrefix:!0})',
     'children:VAe}),(0,hW.jsx)(tU,{model:Ae,displayName:axhubModelName,stripGptPrefix:!0})');
   source = replace(source, `j.formatMessage(${descriptor})`, 'j.formatMessage(IH[Ze.reasoningEffort])');
-  source = replace(source, 'function $4e(e){let{reasoningEffort:t}=e;return t!==`persistent`}',
-    'function $4e(e){let{reasoningEffort:t}=e;return Boolean(globalThis.axhubBridge)||t!==`persistent`}');
   return source;
 }
 

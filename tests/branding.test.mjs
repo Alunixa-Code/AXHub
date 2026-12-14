@@ -97,17 +97,26 @@ test('packaged split resources contain AXHub wordmark, search, native menus and 
     const keys=JSON.parse(gunzipSync(asar.extractFile(web,path.normalize(file))));
     schemas.set(file.match(/keys\.([^.]+)\./)[1],keys);
   }
-  let checked=0;
+  let checked=0,permissionsChecked=0;
   for(const file of files.filter(file=>file.includes('/locales/')&&file.endsWith('.codex-gzip'))){
     const match=/\/([^/]+)\.keys\.([^.]+)\.[^.]+\.json\.codex-gzip$/.exec(file);
     if(!match)continue;
     const keys=schemas.get(match[2]),index=keys?.indexOf('codex.commandMenu.unifiedSearchPlaceholder');
-    if(index==null||index<0)continue;
+    if(!keys)continue;
     const messages=JSON.parse(gunzipSync(asar.extractFile(web,path.normalize(file))));
+    const heading=keys.indexOf('composer.permissionsDropdown.title.chatgptDesktop');
+    if(heading>=0){
+      assert.equal(typeof messages[heading],'string');
+      assert(!messages[heading].includes('ChatGPT'),file);
+      if(match[1]==='zh-CN')assert.equal(messages[heading],'应如何批准 AXHub 操作？');
+      permissionsChecked++;
+    }
+    if(index==null||index<0)continue;
     assert.equal(typeof messages[index],'string');
     assert(!messages[index].includes('ChatGPT'),file);
     if(match[1]==='zh-CN')assert.equal(messages[index],'搜索 AXHub');
     checked++;
   }
   assert(checked>=58,'All compressed global-search translations must be checked');
+  assert(permissionsChecked>=58,'All compressed permission headings must be checked');
 });

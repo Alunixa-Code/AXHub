@@ -150,11 +150,11 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   assert.equal((await send('Verify the separate Persistent infinity mode.')).reasoning.effort,'persistent');
   await modelButton().click();await persistent.click();
   await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitemcheckbox]')?.getAttribute('aria-checked')==='false');
-  const rail=await p.locator('[data-model-picker-power-slider]').boundingBox();
-  await p.mouse.move(rail.x+rail.width-12,rail.y+rail.height/2);
+  const rail=await p.locator('[data-model-picker-power-slider] .Section-eHlrUZ:not([data-variant=orbit])').boundingBox();
+  await p.mouse.move(rail.x+rail.width-8,rail.y+rail.height/2);
   await p.mouse.down();
-  await p.mouse.move(rail.x+rail.width+45,rail.y+rail.height/2,{steps:12});
-  await delay(1000);await p.mouse.up();
+  await p.mouse.move(rail.x+rail.width+100,rail.y+rail.height/2,{steps:12});
+  await delay(1250);await p.mouse.up();
   await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitemcheckbox]')?.getAttribute('aria-checked')==='true');
   proof.checks.persistentInfinityClickAndSlide=true;
   await persistent.click();
@@ -219,7 +219,7 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   const developer=p.locator('[data-compaction-protocol]');
   const override=developer.getByRole('switch');
   assert.equal(await override.getAttribute('aria-checked'),'false');
-  assert.equal(await developer.getByRole('button').count(),1,'Only the switch is visible while override is off');
+  assert.equal(await developer.getByRole('button').count(),0,'The protocol dropdown is hidden while override is off');
   await override.click();
   proof.compactionProtocols=[];
   for(const protocol of ['Google','Anthropic','Responses','Chat']){

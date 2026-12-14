@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import vm from 'node:vm';
-import {parseExpressionAt} from 'acorn';
+import {parse,parseExpressionAt} from 'acorn';
 import * as asar from '@electron/asar';
+import {patchSplitGuardianPolicy,patchSplitSpeedPolicy} from '../scripts/lib/split-desktop-patches.mjs';
 
 const root=path.resolve(import.meta.dirname,'..');
 const stageFile=path.join(root,'.artifacts/stage-manifest.json');
@@ -69,15 +70,35 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
     'Local third-party speed choices must survive the service tier policy');
   for(const file of ['970561.2d4105351c.js','609687.8ccf759165.js','729004.69b3e97eb0.js','526419.962d13c712.js'])
     assert(asset(file).includes('composer.mode.local.reasoning.auto.label'),file);
-  let dictionaries=0;
+  let dictionaries=0,guardianCopies=0,speedCopies=0;
   for(const entry of asar.listPackage(webview).filter(name=>name.endsWith('.js'))){
     const source=asar.extractFile(webview,entry.replace(/^[/\\]/,'')).toString();
+    if(source.includes('guardian_approval===!0')&&source.includes('isGuardianApprovalEnabledByStatsig:')){
+      guardianCopies++;
+      const policy=source.match(/\/\* AXHub local Guardian \*\/if\(globalThis.axhubBridge&&([\w$]+)==="local"\)\{([\w$]+)=true;([\w$]+)=false\}/);
+      assert(policy,`Unpatched lazy Guardian policy: ${entry}`);
+      for(const host of ['local','remote'])for(const bridge of [undefined,{}]){
+        const context={axhubBridge:bridge,[policy[1]]:host,[policy[2]]:false,[policy[3]]:true};
+        vm.runInNewContext(policy[0],context);
+        assert.equal(context[policy[2]],host==='local'&&Boolean(bridge));
+        assert.equal(context[policy[3]],!(host==='local'&&Boolean(bridge)));
+      }
+      assert.equal(patchSplitGuardianPolicy(source),source);
+      parse(source,{ecmaVersion:'latest',sourceType:'module'});
+    }
+    if(source.includes('Failed to set service tier')){
+      speedCopies++;
+      assert(source.includes('/* AXHub local speed policy */'),`Unpatched lazy speed policy: ${entry}`);
+      assert.equal(patchSplitSpeedPolicy(source),source);
+    }
     if(!source.includes('composer.mode.local.reasoning.none.label'))continue;
     dictionaries++;
     assert(!source.includes('({none:{id:"composer.mode.local.reasoning.none.label"'),`Unpatched lazy reasoning dictionary: ${entry}`);
     assert(source.includes('composer.mode.local.reasoning.auto.label'),`Missing Auto label: ${entry}`);
   }
   assert(dictionaries>=32,'Every duplicate dictionary in the pinned split runtime must be checked');
+  assert.equal(guardianCopies,7,'All seven lazy Guardian hooks must retain the local policy');
+  assert.equal(speedCopies,7,'All seven lazy speed hooks must retain the local policy');
   const settingsAndUpdates=asset('526419.962d13c712.js');
   assert(settingsAndUpdates.includes('updates:{section:"axhub-disabled",id:"classic-windows-updates"'));
   assert(settingsAndUpdates.includes('!globalThis.axhubBridge&&e(g.uf)&&t.push(B.updatesPolicy)'));
