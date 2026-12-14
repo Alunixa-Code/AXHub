@@ -80,6 +80,16 @@ fn claude_highest_levels_use_adaptive_thinking_without_budget_or_ultra() {
 }
 
 #[test]
+fn gemini_thinking_levels_follow_each_generation_capabilities() {
+    for model in ["gemini-4-carbon","gemini-4-argon","gemini-4-hydrogen","gemini-4-neon","gemini-3.8-flash","gemini-3.1-pro-preview"] {
+        for (effort, expected) in [("none","low"),("minimal","low"),("medium","medium")] {
+            assert_eq!(payload(NativeProtocol::GeminiNative,Kernel::Agy,model,effort)
+                ["generationConfig"]["thinkingConfig"]["thinkingLevel"],expected,"{model} {effort}");
+        }
+    }
+}
+
+#[test]
 fn all_picker_stops_resolve_per_protocol() {
     for (selected, gpt, deepseek, claude, gemini) in [
         ("minimal", "low", "low", "low", "minimal"),
@@ -148,7 +158,12 @@ fn all_ten_tiers_and_display_aliases_use_valid_wire_values() {
                 assert!(budget <= if model.contains("pro") {32768} else {24576});
                 if selected == "None" { assert_eq!(budget, if model.contains("pro") {128} else {0}); }
             } else {
-                assert!(matches!(thinking.unwrap()["thinkingLevel"].as_str(), Some("low" | "high")));
+                let expected = match selected {
+                    "None" | "Minimal" | "Light" => "low",
+                    "Medium" if model == "gemini-4-carbon" => "medium",
+                    _ => "high",
+                };
+                assert_eq!(thinking.unwrap()["thinkingLevel"],expected,"{model} {selected}");
             }
         }
     }

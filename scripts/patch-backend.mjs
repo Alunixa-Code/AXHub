@@ -166,7 +166,12 @@ patch('core/src/session/async_compaction.rs',s=>once(s,
   '    features.enabled(Feature::AsyncCompaction)',
   '    std::env::var_os("AXHUB_MODE").is_none() && features.enabled(Feature::AsyncCompaction)',
 ));
-patch('core/src/compact.rs',s=>once(s,
+patch('core/src/compact.rs',s=>{
+  s=once(s,'    let result = run_compact_task_inner_impl(',
+    '    let result = axhub_native::compaction::scope(run_compact_task_inner_impl(');
+  s=once(s,'        compaction_metadata,\n    )\n    .await;',
+    '        compaction_metadata,\n    ))\n    .await;');
+  return once(s,
   '    let compaction_item = TurnItem::ContextCompaction(ContextCompactionItem::new());',
   `    if std::env::var_os("AXHUB_MODE").is_some()
         && let Some(summary) = crate::axhub_compact::try_compact(
@@ -176,7 +181,8 @@ patch('core/src/compact.rs',s=>once(s,
         return Ok(summary);
     }
     let compaction_item = TurnItem::ContextCompaction(ContextCompactionItem::new());`,
-));
+);
+});
 patch('core/src/tools/handlers/mod.rs',s=>'pub(crate) mod axhub_tools;\n'+s);
 patch('core/src/tools/spec_plan.rs',s=>once(s,'    add_core_tool_sources(&context, &mut registry);\n\n    let registered_mcp_tools',`    add_core_tool_sources(&context, &mut registry);
     if std::env::var_os("AXHUB_MODE").is_some() {

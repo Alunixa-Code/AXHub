@@ -21,10 +21,10 @@ pub(crate) async fn try_compact(
     replacement_step_context: &Arc<StepContext>,
     world_state: &Arc<WorldState>,
 ) -> Result<Option<String>> {
-    let route =
+    let route = axhub_native::compaction::route(
         axhub_native::config::resolve(&sess.thread_id.to_string(), &turn_context.model_info().slug)
             .await
-            .map_err(|e| CodexErr::InvalidRequest(e.to_string()))?;
+            .map_err(|e| CodexErr::InvalidRequest(e.to_string()))?);
     if route.provider.protocol != NativeProtocol::Responses {
         return Ok(None);
     }

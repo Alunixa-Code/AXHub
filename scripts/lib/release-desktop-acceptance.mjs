@@ -24,18 +24,31 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
     return proof.wire.at(-1).body;
   };
 
+  const verifyHover=async()=>{
   // Use the actual native sidebar interest target and record every ancestor.
   await p.getByText('Lobehub',{exact:true}).first().click();
   await p.getByText('AXHub verified reply',{exact:true}).first().waitFor();
   await p.getByText('Other fixture',{exact:true}).first().click();
   const dismiss=p.getByRole('button',{name:/Don.t show again|不再显示/});
-  if(await dismiss.count())await dismiss.first().click();
+  if(await dismiss.first().waitFor({timeout:5000}).then(()=>true,()=>false))await dismiss.first().click();
+  await p.keyboard.press('Escape');
   await p.mouse.move(650,250);
   const thread=p.getByText('Lobehub',{exact:true}).first();
   const row=thread.locator('xpath=ancestor::*[@interestfor or @data-interest-for or @role="button"][1]');
-  await row.hover({position:{x:40,y:12}});
+  proof.hoverTarget=await row.evaluate(e=>({html:e.outerHTML.slice(0,1000),focused:document.hasFocus(),
+    target:e.getAttribute('interestfor'),rect:e.getBoundingClientRect().toJSON()}));save();
   const surface=p.locator('[popover]:popover-open [data-anchor-positioning]').first();
-  await surface.waitFor();
+  for(let attempt=0;attempt<3;attempt++){
+    await p.mouse.move(650,250);
+    const bounds=await row.boundingBox();
+    await row.hover({position:{x:4,y:bounds.height/2}});
+    if(await surface.waitFor({timeout:4000}).then(()=>true,()=>false))break;
+  }
+  proof.hoverObservation=await row.evaluate(e=>{const r=e.getBoundingClientRect();return{
+    hovered:e.matches(':hover'),hit:document.elementFromPoint(r.x+40,r.y+12)?.outerHTML.slice(0,300),
+    focused:document.hasFocus(),open:[...document.querySelectorAll(':popover-open')].map(e=>e.outerHTML.slice(0,350)),
+    interest:document.getElementById(e.getAttribute('interestfor'))?.outerHTML.slice(0,500)};});save();
+  await surface.waitFor({timeout:1000});
   const rowBounds=await row.boundingBox();
   proof.hover=await surface.evaluate(e=>{
     const properties=['position','top','left','transform','inset','position-anchor','backdrop-filter','filter','contain','will-change','overflow'];
@@ -52,10 +65,14 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   assert.equal(proof.hover[1].computed['backdrop-filter'],'none');
   proof.checks.threadHover=true;save();
   await p.mouse.move(650,250);
+  };
 
   await nav();
   await p.locator('[data-settings-panel-slug="general-settings"]').click();
   await p.getByText('App language',{exact:true}).first().waitFor();
+  await p.waitForFunction(()=>[...document.querySelectorAll('div.rounded-2xl.border')].filter(e=>{
+    const r=e.getBoundingClientRect();return r.width>300&&r.height>30;
+  }).length>=2);
   proof.cards=await p.locator('div.rounded-2xl.border').evaluateAll(nodes=>nodes.filter(e=>{
     const r=e.getBoundingClientRect();return r.width>300&&r.height>30;
   }).map(e=>{
@@ -77,7 +94,7 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
 
   await p.locator('[data-settings-panel-slug="appearance"]').click();
   await p.getByText('Window background',{exact:true}).first().waitFor();
-  await p.getByRole('radio',{name:'Dark',exact:true}).click();
+  await p.getByRole('radio',{name:'Dark',exact:true}).locator('xpath=ancestor::label[1]').click();
   await p.getByRole('button',{name:'Dark accent color',exact:true}).click();
   const purple=p.getByRole('menuitemradio',{name:'Purple',exact:true});
   if(await purple.isEnabled())await purple.click();
@@ -105,7 +122,7 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   proof.tiers=[];
   for(let i=0;i<10;i++){
     await p.waitForFunction(value=>document.querySelector('[data-model-picker-power-slider] [role=slider]')?.getAttribute('aria-valuenow')===String(value),i);
-    proof.tiers.push(await keyboard.innerText());
+    proof.tiers.push(await slider.getAttribute('aria-valuetext')??String(i));
     if(i<9)await p.keyboard.press('ArrowRight');
   }
   await p.keyboard.press('Escape');
@@ -115,6 +132,25 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await p.keyboard.press('Escape');
   assert(!(await send('Verify Auto omits the outbound reasoning field.')).reasoning);
   proof.checks.tenTiers=true;
+
+  proof.speed=[];
+  for(const [before,after,wire] of [['off','priority','priority'],['priority','ultrafast','ultrafast'],['ultrafast','off',undefined]]){
+    await modelButton().click();
+    const speed=p.locator('[data-axhub-speed]');
+    await speed.waitFor();
+    assert(['off','default'].includes(before)?['off','default'].includes(await speed.getAttribute('data-axhub-speed')):
+      await speed.getAttribute('data-axhub-speed')===before);
+    assert.equal(await speed.isEnabled(),true);
+    await speed.click();
+    if(!await speed.isVisible())await modelButton().click();
+    await p.waitForFunction(after=>{const current=document.querySelector('[data-axhub-speed]')?.dataset.axhubSpeed;
+      return after==='off'?current==='off'||current==='default':current===after},after);
+    await p.keyboard.press('Escape');
+    const body=await send(`Verify native speed ${after}.`);
+    assert.equal(body.service_tier,wire);
+    proof.speed.push({before,after,wire:wire??'omitted'});
+  }
+  proof.checks.speedModes=true;
 
   await nav();
   await p.locator('[data-axhub-settings]').getByRole('button',{name:'Claude',exact:true}).click();
@@ -144,6 +180,42 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   assert.deepEqual(disabled.thinking,{type:'adaptive'});assert.deepEqual(disabled.output_config,{effort:'max'});
   proof.checks.claudeWireOnOff=true;save();
 
+  await nav();
+  await p.locator('[data-axhub-settings]').getByRole('button',{name:'Developer settings',exact:true}).click();
+  const developer=p.locator('[data-compaction-protocol]');
+  const override=developer.getByRole('switch');
+  assert.equal(await override.getAttribute('aria-checked'),'false');
+  assert.equal(await developer.getByRole('button').count(),1,'Only the switch is visible while override is off');
+  await override.click();
+  proof.compactionProtocols=[];
+  for(const protocol of ['Google','Anthropic','Responses','Chat']){
+    await developer.getByRole('button',{name:/^(Google|Anthropic|Responses|Chat)$/}).click();
+    const menu=p.locator('[role=menu]:visible');
+    assert.deepEqual(await menu.getByRole('menuitem').allTextContents(),['Google','Anthropic','Responses','Chat']);
+    assert.equal(await menu.locator('[role=menuitemradio],input[type=radio],.RadioItem-dTdpig').count(),0);
+    assert.equal(await menu.evaluate(e=>e.closest('[data-axhub-settings]')===null),true,'The native menu must use its body Portal');
+    await menu.getByRole('menuitem',{name:protocol,exact:true}).click();
+    const key=protocol.toLowerCase();
+    await p.waitForFunction(key=>axhubBridge.invoke('state').then(s=>s.developer.compaction_protocol_override===key),key);
+    const saved=parse(fs.readFileSync(path.join(home,'axhub.config.toml'),'utf8')).axhub.developer;
+    assert.equal(saved.compaction_protocol_override_enabled,true);assert.equal(saved.compaction_protocol_override,key);
+    proof.compactionProtocols.push(protocol);
+  }
+  await override.click();
+  await p.waitForFunction(()=>axhubBridge.invoke('state').then(s=>!s.developer.compaction_protocol_override_enabled));
+  proof.checks.compactionSettingAndSelect=true;
+  await p.locator('[data-axhub-settings]').getByRole('button',{name:'Models & kernels',exact:true}).click();
+  await p.getByRole('button',{name:'Add model',exact:true}).click();
+  const providerForm=p.locator('form[data-axhub-record-form]');
+  await providerForm.getByRole('button',{name:'Choose a provider',exact:true}).click();
+  const providers=p.locator('[role=menu]:visible');
+  assert.equal(await providers.locator('[role=menuitemradio],input[type=radio],.RadioItem-dTdpig').count(),0);
+  await providers.getByRole('menuitem',{name:'openai',exact:true}).click();
+  assert.equal(await providerForm.getByRole('button',{name:'openai',exact:true}).count(),1);
+  await providerForm.getByRole('button',{name:'Cancel',exact:true}).click();
+  proof.checks.providerSelect=true;
+  await back();
+
   proof.branding=[];
   for(const locale of ['en','zh-CN']){
     if(locale==='zh-CN'){
@@ -156,12 +228,15 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
       const disk=JSON.parse(fs.readFileSync(path.join(home,'axhub.desktop-state.json'),'utf8'));
       proof.languageSaved=JSON.stringify(disk).includes('zh-CN');
       assert(proof.languageSaved,'Native language selection must persist');
+      await nav();
+      await p.locator('[data-axhub-settings]').getByRole('button',{name:'开发者设置',exact:true}).click();
+      await p.getByRole('switch',{name:'压缩上下文使用指定协议',exact:true}).waitFor();
       await back();
     }
     for(const theme of ['dark','light']){
     await nav();
     await p.locator('[data-settings-panel-slug="appearance"]').click();
-    await p.getByRole('radio',{name:theme==='dark'?/^(Dark|深色)$/:/^(Light|浅色)$/}).click();
+    await p.getByRole('radio',{name:theme==='dark'?/^(Dark|深色)$/:/^(Light|浅色)$/}).locator('xpath=ancestor::label[1]').click();
     await p.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
     await back();
     const wordmark=p.locator('[data-axhub-wordmark]:visible').first();
@@ -206,6 +281,7 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
     }
   }
   for(const key of ['sidebarWordmark','searchPlaceholder','helpMenu','aboutDialog','fileMenu'])proof.checks[key]=true;
+  await verifyHover();
   assert(proof.wire.every(w=>w.ok));assert.deepEqual(proof.errors,[]);
   proof.checks.authenticatedAndNoRendererErrors=true;
   proof.claudeSettings=await invoke('state').then(state=>state.claude);

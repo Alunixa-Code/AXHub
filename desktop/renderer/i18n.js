@@ -974,3 +974,13 @@ for (const [locale, values] of Object.entries({
   fr:['Configurez Persistent pour les modèles Claude avec réflexion adaptative.','Remplacer Persistent par la réflexion adaptative','Si activé, Claude choisit la profondeur ; sinon, il utilise le niveau maximal pris en charge. Les anciens modèles conservent leur budget.'],
   de:['Persistent für Claude-Modelle mit adaptivem Denken einstellen.','Persistent durch adaptives Denken ersetzen','Aktiviert bestimmt Claude die Denktiefe; deaktiviert gilt die höchste unterstützte Stufe. Ältere Modelle behalten ihr Tokenbudget.'],
 })) Object.assign(dictionaries[locale],{claude:'Claude',claudeAdaptiveHint:values[0],claudePersistentAdaptive:values[1],claudePersistentAdaptiveHint:values[2]});
+for (const locale of Object.keys(dictionaries)) Object.assign(dictionaries[locale],{
+  developer:'Developer settings',compactionProtocolOff:'Override compaction protocol',
+  compactionProtocolOn:'Use {protocol} protocol for compaction',
+  compactionProtocolHint:'Only context compaction uses the selected protocol. The provider endpoint and credentials stay the same; regular turns keep their default protocol.',
+});
+Object.assign(dictionaries['zh-CN'],{
+  developer:'开发者设置',compactionProtocolOff:'压缩上下文使用指定协议',
+  compactionProtocolOn:'压缩上下文使用 {protocol} 协议',
+  compactionProtocolHint:'仅上下文压缩使用所选协议，保留当前服务商地址和凭据；普通对话继续使用默认协议。',
+});

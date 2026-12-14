@@ -87,6 +87,52 @@ fn compact_has_its_own_native_json_schema() {
     assert!(prepare_compact(&other).is_err());
 }
 
+#[tokio::test]
+async fn compaction_override_is_scoped_and_all_four_wire_payloads_keep_auth_and_endpoint() {
+    use axhub_native::compaction::{route as compaction_route, scope, portable_input};
+    use axhub_native::protocols::prepare;
+    let home = tempfile::tempdir().unwrap();
+    for (selected, suffix, key) in [
+        (NativeProtocol::GeminiNative, "/models/fixture-model:streamGenerateContent?alt=sse", "contents"),
+        (NativeProtocol::AnthropicMessages, "/messages", "messages"),
+        (NativeProtocol::Responses, "/responses", "input"),
+        (NativeProtocol::ChatCompletions, "/chat/completions", "messages"),
+    ] {
+        let mut original = route();
+        original.model.compaction_protocol_override = Some(selected);
+        original.provider.headers.insert("x-fixture-header".into(), "preserved".into());
+        assert_eq!(compaction_route(original.clone()).provider.protocol, NativeProtocol::Responses);
+        let request = NativeRequest { route: original.clone(), instructions: "summarize".into(),
+            input: vec![message("user","retained transcript"),json!({"type":"reasoning","encrypted_content":"opaque-reasoning","summary":[]})],
+            tools:vec![], service_tier:None, output_schema:None };
+        let prepared = scope(async {
+            let mut compact = request.clone();
+            compact.route = compaction_route(compact.route);
+            portable_input(&mut compact, home.path()).unwrap();
+            if selected != NativeProtocol::Responses {
+                assert!(compact.input[1].get("encrypted_content").is_none());
+            }
+            assert_eq!(compact.route.provider.base_url, original.provider.base_url);
+            let concurrent = tokio::spawn({let route=original.clone(); async move {compaction_route(route)}}).await.unwrap();
+            assert_eq!(concurrent.provider.protocol, NativeProtocol::Responses);
+            prepare(&compact).unwrap()
+        }).await;
+        assert!(prepared.url.ends_with(suffix), "{}", prepared.url);
+        assert!(prepared.body[key].is_array());
+        assert!(prepared.body.to_string().contains("retained transcript"));
+        assert_eq!(prepared.headers["x-fixture-header"], "preserved");
+        let auth = if selected == NativeProtocol::AnthropicMessages {"x-api-key"} else if selected == NativeProtocol::GeminiNative {"x-goog-api-key"} else {"authorization"};
+        assert!(prepared.headers[auth].contains("route-credential-not-transcript"));
+        assert_eq!(prepare(&request).unwrap().url,"https://api.example.com/v1/responses");
+        let mut off=original;
+        off.model.compaction_protocol_override=None;
+        assert_eq!(scope(async {compaction_route(off)}).await.provider.protocol,NativeProtocol::Responses);
+    }
+    let parsed: axhub_native::config::HubConfig = toml::from_str("[developer]\ncompaction_protocol_override_enabled=true\ncompaction_protocol_override='google'").unwrap();
+    assert!(parsed.developer.compaction_protocol_override_enabled);
+    assert_eq!(parsed.developer.compaction_protocol_override,NativeProtocol::GeminiNative);
+}
+
 #[test]
 fn compaction_envelope_is_strict_and_keeps_the_entire_window() {
     let valid = json!({"id":"cmp_1","object":"response.compaction","output":output()});

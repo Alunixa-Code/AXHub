@@ -7,7 +7,7 @@ import {patchSplitSidebarBrand} from './desktop-ui-patches.mjs';
 function replaceOnce(source, original, replacement, name) {
   if (source.includes(replacement)) return source;
   if (source.split(original).length !== 2) throw new Error(`Split Desktop anchor changed: ${name}`);
-  return source.replace(original, replacement);
+  return source.replace(original, () => replacement);
 }
 
 const requestStart = 'async sendRequest(e,t,n,r){if(null==this.transport)throw Error("AppServerRequestClient is missing a message dispatcher");let i=n??L;';
@@ -67,6 +67,10 @@ const effortPatches = new Map([
       'b4:function(e){return Boolean(globalThis.axhubBridge)||"persistent"!==e}'],
   ]],
   ['440541.547c4916e6.js', [
+    ['variant:(0,m.jI)(e.reasoningEffort),isLocked:"default"===e9&&e.model===ex',
+      'variant:globalThis.axhubBridge?void 0:(0,m.jI)(e.reasoningEffort),isLocked:!globalThis.axhubBridge&&"default"===e9&&e.model===ex'],
+    ['t1=!nR&&null!=ty&&th.availableOptions.length>1',
+      't1=Boolean(globalThis.axhubBridge&&l9==="local")||!nR&&null!=ty&&th.availableOptions.length>1'],
     ['nT=(0,d.L7)((0,i.yv)(eS.pN));lE[11]',
       'nT=(0,d.L7)((0,i.yv)(eS.pN));if(globalThis.axhubBridge&&l9==="local")nT=new Set(p._.options);lE[11]'],
     ['function c(e){let{reasoningEffort:l}=e;return"persistent"!==l}',
@@ -77,6 +81,8 @@ const effortPatches = new Map([
   ]],
   // AXHub uses one unlocked ten-stop rail; the upstream host retains its orbit.
   ['970561.2d4105351c.js', [
+    ['variant:(0,f.jI)(e.reasoningEffort),isLocked:"default"===e4&&e.model===ev',
+      'variant:globalThis.axhubBridge?void 0:(0,f.jI)(e.reasoningEffort),isLocked:!globalThis.axhubBridge&&"default"===e4&&e.model===ev'],
     ['function S(e){let{reasoningEffort:o}=e;return"persistent"!==o}',
       'function S(e){let{reasoningEffort:o}=e;return Boolean(globalThis.axhubBridge)||"persistent"!==o}'],
     ['r=e.find(n),h[8]!==o?', 'r=globalThis.axhubBridge?void 0:e.find(n),h[8]!==o?'],
@@ -124,6 +130,35 @@ export function patchSplitEffortLabels(source) {
     '({auto:{id:"composer.mode.local.reasoning.auto.label",defaultMessage:"Auto"},none:{id:"composer.mode.local.reasoning.none.label"')
     .replaceAll('case"none":return e.formatMessage({id:"composer.mode.local.reasoning.none.label"',
       (match,offset,input)=>input.slice(0,offset).endsWith(auto)?match:auto+match);
+}
+
+export function patchSplitSpeedPolicy(source) {
+  if(!source.includes('Failed to set service tier')||source.includes('/* AXHub local speed policy */'))return source;
+  const tree=parse(source,{ecmaVersion:'latest',sourceType:'module'});
+  let module;
+  const visit=node=>{
+    if(!node||typeof node!=='object')return;
+    if(node.type==='Property'&&(node.key.name??node.key.value)==='gAqY')module=node.value;
+    for(const value of Object.values(node)){if(Array.isArray(value))value.forEach(visit);else if(value?.type)visit(value);}
+  };
+  visit(tree);
+  if(!module)throw Error('Split speed policy module moved');
+  let code=source.slice(module.start,module.end);
+  const alias=id=>code.match(new RegExp('([\\w$]+)='+module.params[2].name+'\\("'+id+'"\\)'))?.[1];
+  const fields=code.match(/availableOptions:([\w$]+),confirmedNewThreadServiceTier:[\w$]+,isLoading:([\w$]+),pendingServiceTier:[\w$]+,selectedServiceTier:([\w$]+),selectedServiceTierForModel:([\w$]+),serviceTierForRequest:([\w$]+)/);
+  const runtime=code.match(/models:([\w$]+),hasManagedNewThreadSettings:[\w$]+,hostId:([\w$]+),configHostId:[\w$]+,serviceTierAccess:([\w$]+)/);
+  const latest=code.match(/latestThreadServiceTier:([\w$]+),activeProfileForWrite:/)?.[1];
+  const anchor=code.match(/let ([\w$]+)=([\w$]+)\?\.serviceTier\?\?null;return ([\w$]+)\[64\]/);
+  const gate=code.match(/if\(!\(0,([\w$]+)\.uw\)\(([\w$]+),([\w$]+)\)\)return!1;/);
+  const setterHost=code.match(/serviceTierSettings:[\w$]+,hasManagedNewThreadSettings:[\w$]+,hostId:([\w$]+),configHostId:/)?.[1];
+  if(!fields||!runtime||!latest||!anchor||!gate||!setterHost||!alias('l2g8')||!alias('ER5p'))throw Error('Split speed policy bindings changed');
+  const [,options,loading,selected,forModel,forRequest]=fields;
+  const [,models,host,access]=runtime;
+  const pending=anchor[2];
+  const policy=`/* AXHub local speed policy */if(globalThis.axhubBridge&&${host}==="local"){let axTier=${pending}?${pending}.serviceTier:t.serviceTier!==void 0?t.serviceTier:${latest}??null;${forRequest}=axTier;${selected}=axTier;${forModel}=()=>axTier;${options}=(0,${alias('l2g8')}.HN)((0,${alias('ER5p')}.bs)(${models},t.model));${access}=true;${loading}=false}`;
+  code=code.replace(anchor[0],()=>policy+anchor[0]);
+  code=code.replace(gate[0],()=>`if(!(globalThis.axhubBridge&&${setterHost}==="local")&&!\(0,${gate[1]}.uw\)(${gate[2]},${gate[3]}))return!1;`);
+  return source.slice(0,module.start)+code+source.slice(module.end);
 }
 
 // These are the pinned 26.1209 Rspack modules, not the obsolete Vite exports.
@@ -242,6 +277,11 @@ export function patchSplitDesktop({ main, assets, record }) {
       '{conversationId:s}=(0,R.g)();if(globalThis.axhubBridge&&document.documentElement.dataset.axhubThread!==(s??""))document.documentElement.dataset.axhubThread=s??"";if(a[0]');
     return once(source, 'return i||r?"login":e.isLoading?', 'return globalThis.axhubBridge?"app":i||r?"login":e.isLoading?');
   });
+  chunk('491653.440caa1080.js','split-auto-effort-icon',source=>once(source,
+    'let a={none:r.A,minimal:r.A,','let a={auto:r.A,none:r.A,minimal:r.A,'));
+  chunk('491653.440caa1080.js','split-native-speed-cycle',source=>once(source,
+    'e0=s}let e5=$&&ev&&"ultra"===eg',
+    'e0=s}if(globalThis.axhubBridge&&W!=null){let axSpeed=J==="ultrafast"?{id:"serviceTier.ultrafast.label",defaultMessage:"UltraFast"}:J!=null&&J!=="default"?{id:"serviceTier.fast.label",defaultMessage:"Fast"}:{id:"serviceTier.standard.label",defaultMessage:"Standard"};e0=(0,l.jsx)(c.ms.Item,{"aria-label":em.formatMessage(axSpeed),className:ey.A.FastModeToggle,"data-axhub-speed":J??"off",onSelect:e=>{e.preventDefault();W(J==null||J==="default"?"priority":J==="ultrafast"?null:"ultrafast")},tooltipSide:"top",tooltipText:(0,l.jsx)(o.A,{...axSpeed}),variant:"unstyled",children:(0,l.jsx)("span",{className:ey.A.FastModeToggleContent,children:J==="ultrafast"?(0,l.jsx)(eS.A,{"aria-hidden":!0,className:ey.A.UltrafastIcon}):(0,l.jsx)(J!=null&&J!=="default"?d.gti:d.h2I,{})})})}let e5=$&&ev&&"ultra"===eg'));
   chunk('526419.962d13c712.js', 'split-native-reasoning-language-setting', source => {
     source = once(source, 'if(!k)return null;M[8]', 'if(!k&&!globalThis.axhubBridge)return null;M[8]');
     source = once(source, 'updates:{section:"general-settings",id:"classic-windows-updates"',
@@ -256,6 +296,8 @@ export function patchSplitDesktop({ main, assets, record }) {
     return source.replaceAll('(0,s.jsx)(aG,{})', '(0,s.jsxs)(s.Fragment,{children:[(0,s.jsx)(aG,{}),(0,s.jsx)(globalThis.__axhubReasoningLanguage,{})]})');
   });
   chunk('440541.547c4916e6.js', 'split-native-composer-model-binding', source => {
+    source=once(source,'if(!G||"ultra"!==l||"ultra"===V)return i(o);',
+      'if(globalThis.axhubBridge&&P==="local"||!G||"ultra"!==l||"ultra"===V)return i(o);');
     source = once(source, 'k=function(e,l,n,t){let o=', 'k=async function(e,l,n,t){if(globalThis.axhubBridge&&P==="local"&&e!==B)await globalThis.axhubBridge.invoke("select",{thread_id:C??"",model_id:e,kernel:null});let o=');
     source = once(source, 'let Z=k;return I[33]',
       'let Z=k;if(globalThis.axhubBridge&&P==="local"){globalThis.__axhubNativeModels??=new Map;globalThis.__axhubNativeModels.set(C??"",{model:B,select:e=>Z(e,V,()=>{})})}return I[33]');
@@ -283,7 +325,7 @@ const Menu=require('Pqk8').W1, dialog=require('t6CX');
 const {Dialog,DialogContent,DialogPortal,DialogTitle,DialogDescription,DialogClose}=dialog;
 function Select({options,value,onChange,renderLabel,disabled,...props}){
   return h(Menu,null,h(Menu.Trigger,null,h(Button,{type:'button',color:'secondary',size:'toolbar',disabled,...props},renderLabel?.(value)??options.find(option=>option.value===value)?.label??value)),
-    h(Menu.Content,{container:document.body,align:'end'},h(Menu.RadioGroup,{value,onChange},...options.map(option=>h(Menu.RadioItem,{key:option.value,value:option.value,disabled:option.disabled},option.label)))));
+    h(Menu.Content,{container:document.body,align:'end','data-axhub-select':true},...options.map(option=>h(Menu.Item,{key:option.value,disabled:option.disabled,'aria-label':option.label,onSelect:()=>onChange(option.value)},option.label))));
 }
 const createRoot=element=>require('f45R').createRoot(element);
 function navigateSettings(){require('TL6G').O1.dispatchHostMessage({type:'navigate-to-route',path:'/settings/axhub'});}

@@ -8,7 +8,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
-import { patchSplitDesktop, splitNativeUi, patchSplitEffortLabels } from './lib/split-desktop-patches.mjs';
+import { patchSplitDesktop, splitNativeUi, patchSplitEffortLabels, patchSplitSpeedPolicy } from './lib/split-desktop-patches.mjs';
 import {
   patchNativeModels, patchBrandStrings, patchSidebarBrand, patchLegacyEffortSchema,
   patchUnifiedSearchPlaceholder, patchGzippedSearchLocale, patchNativeAboutAndMenu,
@@ -335,7 +335,7 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
     if(!/\.(js|json|html)$/.test(name)||name.startsWith('axhub-'))continue;
     const source=fs.readFileSync(file,'utf8');
     let branded=splitArchives&&dir===assets&&name.endsWith('.js')
-      ?patchSplitEffortLabels(source):source;
+      ?patchSplitSpeedPolicy(patchSplitEffortLabels(source)):source;
     if(splitArchives&&dir===assets&&name.endsWith('.js'))
       branded=patchUnifiedSearchPlaceholder(branded);
     const patched=patchBrandStrings(branded,name.endsWith('.json'));

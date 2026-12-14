@@ -16,6 +16,7 @@ pub(crate) async fn stream(
     let mut route = axhub_native::config::resolve(thread_id, model)
         .await
         .map_err(|e| CodexErr::InvalidRequest(e.to_string()))?;
+    route = axhub_native::compaction::route(route);
     // The native composer owns this setting, including clearing a legacy override.
     route.model.reasoning_effort = effort.map(|value| value.to_string());
     let cwd = axhub_native::config::workspace(thread_id);
@@ -39,7 +40,9 @@ pub(crate) async fn stream(
         tools.extend(native);
     }
     let input = prompt.input.iter().map(serde_json::to_value).collect::<std::result::Result<Vec<_>,_>>()?;
-    let request = NativeRequest {route,instructions,input,tools,service_tier,output_schema:prompt.output_schema.clone()};
+    let mut request = NativeRequest {route,instructions,input,tools,service_tier,output_schema:prompt.output_schema.clone()};
+    axhub_native::compaction::portable_input(&mut request, &axhub_native::config::home())
+        .map_err(|e| CodexErr::InvalidRequest(e.to_string()))?;
     let (tx_native,mut rx_native) = mpsc::channel(64);
     let (tx,rx_event) = mpsc::channel(64);
     let thread = thread_id.to_owned();

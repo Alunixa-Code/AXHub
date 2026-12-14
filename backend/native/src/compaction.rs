@@ -9,6 +9,43 @@ use std::time::Duration;
 const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 8 * 1024;
 
+tokio::task_local! {
+    static COMPACTING: bool;
+}
+
+/// This scope covers server Compact and the host's summarizer fallback, including
+/// automatic compaction. Tokio task locals isolate concurrent ordinary turns.
+pub async fn scope<T>(future: impl std::future::Future<Output = T>) -> T {
+    COMPACTING.scope(true, future).await
+}
+
+pub fn route(mut route: crate::Route) -> crate::Route {
+    if COMPACTING.try_with(|value| *value).unwrap_or(false) {
+        if let Some(protocol) = route.model.compaction_protocol_override {
+            route.provider.protocol = protocol;
+        }
+    }
+    route
+}
+
+/// Recover locally owned opaque checkpoints before removing Responses-only
+/// reasoning ciphertext. Missing imported checkpoints fail without losing data.
+pub fn portable_input(request: &mut NativeRequest, home: &std::path::Path) -> Result<()> {
+    if COMPACTING.try_with(|value| *value).unwrap_or(false)
+        && request.route.provider.protocol != NativeProtocol::Responses
+    {
+        request.input = crate::portable_history::for_route(home, &request.route, &request.input)?;
+        for item in &mut request.input {
+            if item["type"] == "reasoning" {
+                if let Some(object) = item.as_object_mut() {
+                    object.remove("encrypted_content");
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Relays may implement ordinary Responses streaming but reject Compact.
 /// Authentication, rate limits and malformed successful replies are not fallbacks.
 pub fn should_fallback(error: &anyhow::Error) -> bool {

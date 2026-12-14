@@ -34,10 +34,14 @@ const server=http.createServer(async(req,res)=>{
   let body;try{body=JSON.parse(raw)}catch{}
   if(req.method!=='POST'||!body){res.writeHead(404).end();return;}
   const ok=req.headers.authorization===`Bearer ${key}`||req.headers['x-api-key']===key;
-  proof.wire.push({path:req.url,ok,body:Object.fromEntries(['model','reasoning','reasoning_effort','thinking','output_config','generationConfig']
+  proof.wire.push({path:req.url,ok,body:Object.fromEntries(['model','reasoning','reasoning_effort','thinking','output_config','generationConfig','service_tier','speed','serviceTier']
     .filter(name=>body[name]!==undefined).map(name=>[name,body[name]]))});
   if(!ok){res.writeHead(401).end('{"error":{"message":"Missing fixture API key"}}');return;}
   const text='AXHub verified reply';
+  if(req.url.endsWith('/responses/compact')){
+    res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({id:'cmp_fixture',object:'response.compaction',
+      output:[...body.input.filter(item=>item.type==='message'&&item.role==='user'),{type:'compaction',encrypted_content:`fixture-cipher-${proof.wire.length}`}]}));return;
+  }
   res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
   if(req.url.endsWith('/messages')){
     for(const [event,data]of [
@@ -48,6 +52,10 @@ const server=http.createServer(async(req,res)=>{
       ['message_delta',{type:'message_delta',delta:{stop_reason:'end_turn'},usage:{output_tokens:4}}],
       ['message_stop',{type:'message_stop'}],
     ])res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  }else if(req.url.endsWith('/chat/completions')){
+    res.write(`data: ${JSON.stringify({id:'chat_fixture',choices:[{index:0,delta:{role:'assistant',content:text},finish_reason:'stop'}]})}\n\ndata: [DONE]\n\n`);
+  }else if(req.url.includes(':streamGenerateContent')){
+    res.write(`data: ${JSON.stringify({responseId:'gemini_fixture',candidates:[{content:{role:'model',parts:[{text}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:4,candidatesTokenCount:4}})}\n\n`);
   }else{
     const item={id:'msg_fixture',type:'message',role:'assistant',content:[{type:'output_text',text}]};
     for(const data of [
@@ -105,13 +113,14 @@ try{
   page.on('pageerror',error=>proof.errors.push(error.message));
   await page.locator('[contenteditable=true]').first().waitFor({timeout:60000});
   const skip=page.getByRole('button',{name:/without administrator access|没有管理员访问权限/});
-  if(await skip.count())await skip.first().click();
+  if(await skip.first().waitFor({timeout:8000}).then(()=>true,()=>false))await skip.first().click();
   const icon=`data:image/png;base64,${fs.readFileSync(path.join(root,'desktop/assets/axhub.png')).toString('base64')}`;
   await acceptReleaseDesktop({page,proof,home,save,output,version,icon});
   console.log(JSON.stringify({ok:proof.ok,checks:proof.checks,wireRequests:proof.wire.length,payload:proof.payload}));
 }catch(error){
   proof.failure=error.stack;
   proof.lastBody=await page?.locator('body').innerText().catch(()=>null);
+  await page?.screenshot({path:path.join(output,'packaged-live-failure.png')}).catch(()=>{});
   save();throw error;
 }finally{
   await seed?.stop().catch(()=>{});await control?.close().catch(()=>{});

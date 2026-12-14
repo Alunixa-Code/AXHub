@@ -7,7 +7,7 @@ import { BuiltinProviderSettings } from './builtin-providers.js';
 
 const { useState, useEffect, useRef, useCallback } = React;
 const invoke = (action, data = {}) => window.axhubBridge.invoke(action, data);
-const categories = ['providers', 'builtins', 'models', 'claude', 'imageGeneration', 'videoGeneration', 'modelOrder', 'instructions', 'accounts', 'runtime', 'about'];
+const categories = ['providers', 'builtins', 'models', 'claude', 'imageGeneration', 'videoGeneration', 'modelOrder', 'instructions', 'developer', 'accounts', 'runtime', 'about'];
 const kernels = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['agy', 'AGY (Antigravity)'], ['custom', 'Custom']];
 const protocols = [['responses', 'OpenAI Responses'], ['chat_completions', 'Chat Completions'], ['anthropic_messages', 'Anthropic Messages'], ['gemini_native', 'Gemini Native']];
 const oauthProviders = [['codex', 'providerCodex'], ['claude', 'providerClaude'], ['antigravity', 'providerAntigravity'], ['kimi', 'providerKimi'], ['kimi-ai', 'providerKimiAi'], ['xai', 'providerXai'], ['devin', 'providerDevin'], ['meta', 'providerMeta']];
@@ -429,6 +429,19 @@ function Runtime({ state, tr, run }) {
       button(tr('saveProxy'), async () => { await run('save-proxy-config', { content: config }); setConfig(null); }, { disabled: !stopped })) : null);
 }
 
+function DeveloperSettings({state,tr,run}) {
+  const settings=state.developer;
+  const enabled=settings.compaction_protocol_override_enabled;
+  const options=[['google','Google'],['anthropic','Anthropic'],['responses','Responses'],['chat','Chat']];
+  const protocol=options.find(([value])=>value===settings.compaction_protocol_override)[1];
+  const save=changes=>run('save-developer-settings',{...settings,...changes});
+  const label=enabled?tr('compactionProtocolOn').replace('{protocol}',protocol):tr('compactionProtocolOff');
+  return h(Group,null,h(Group.Header,{title:tr('developer'),subtitle:tr('compactionProtocolHint')}),
+    h(Block,null,h(Row,{label,control:accessibility=>h('div',{className:'flex items-center gap-2','data-compaction-protocol':true},
+      h(Switch,{...accessibility,checked:enabled,onChange:value=>save({compaction_protocol_override_enabled:value}).catch(()=>{})}),
+      enabled?choice(options,settings.compaction_protocol_override,value=>save({compaction_protocol_override:value})):null)})));
+}
+
 export function AxhubSettings() {
   const tr = useLocale(), [page, setPage] = useState('providers'), [state, setState] = useState(null);
   const [error, setError] = useState(''), [pending, setPending] = useState(false), alive = useRef(true), version = useRef(null);
@@ -460,6 +473,7 @@ export function AxhubSettings() {
       page === 'videoGeneration' ? h(MediaProviders,{kind:'video',state,tr,run}) :
       page === 'modelOrder' ? h(ModelOrder,{state,tr,run}) :
       page === 'claude' ? h(ClaudeSettings,{state,tr,run}) :
+      page === 'developer' ? h(DeveloperSettings,{state,tr,run}) :
       page === 'builtins' ? h(BuiltinProviderSettings, { tr }) :
       page === 'about' ? h(About, { state, tr }) :
         page === 'instructions' ? h(Instructions, { state, tr, run }) : page === 'accounts' ? h(Accounts, { state, tr, run }) : h(Runtime, { state, tr, run })),

@@ -2,6 +2,7 @@
 
 - Restore complete Settings card borders, rounded corners and row padding in the split desktop layout.
 - Bind the native reasoning slider fill to the live Appearance accent color.
+- Restore the unlocked Standard / Fast / UltraFast lightning control in the split effort popover and preserve speed fields on outbound provider requests.
 - Expose Auto, None, Minimal, Light, Medium, High, Extra high, Max, Ultra and Persistent for every conversation model, with protocol-specific wire values and generation-aware Gemini thinking levels.
 - Add a persisted Claude setting, “Replace Persistent with Adaptive Thinking,” with localized controls. Supported Claude models can choose their own thinking depth for Persistent without a forced effort; legacy models retain valid thinking budgets.
 - Fix chat preview cards appearing in the top-left corner by preserving zero-size native popover anchors and applying frosted styling to the card surface.
@@ -11,6 +12,9 @@
 - Correct the split host's product name so Help/About and File/Quit display AXHub, and retain Ctrl+Q.
 - Render the AXHub app icon, title and © Alunixa in the native About dialog; remove the unused upstream log-out menu entry.
 - Verify all five branding changes in packaged resource tests and a real isolated Windows desktop acceptance check.
+- Add a default-off Developer setting to override only manual and automatic compaction with Google, Anthropic, Responses or Chat. Preserve provider credentials and base URLs, recover local encrypted checkpoints, and remove incompatible Responses reasoning ciphertext when switching protocols.
+- Replace the split native Select's oversized radio indicator with plain native menu items, including the Provider and compaction protocol dropdowns.
+- Keep API capability limits: Gemini models that cannot disable thinking use their lowest valid level or budget for None; Claude 4.6 uses high for Extra high.
 
 ---
 

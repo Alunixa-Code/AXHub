@@ -67,6 +67,9 @@ export async function verifyCompaction(binary,directory,Rpc,officialBinary=null)
       assert.equal(req.method,'POST');
       assert(protocol,`Unexpected provider endpoint ${req.url}`);
       const entry={url:req.url,protocol,body,compact:isCompact};
+      assert.equal(req.headers['x-fixture-header'],'preserved');
+      assert.equal(req.headers[protocol==='anthropic_messages'?'x-api-key':protocol==='gemini_native'?'x-goog-api-key':'authorization'],
+        protocol==='anthropic_messages'||protocol==='gemini_native'?'fixture-compaction-key':'Bearer fixture-compaction-key');
       requests.push(entry);
       if(isCompact) {
         assert.deepEqual(Object.keys(body).sort(),['input','instructions','model']);
@@ -112,7 +115,8 @@ export async function verifyCompaction(binary,directory,Rpc,officialBinary=null)
   try {
     const store=new HubStore(home,{isEncryptionAvailable:()=>false});
     for(const spec of protocols) {
-      store.saveProvider({id:spec.id,name:spec.id,base_url:`http://127.0.0.1:${server.address().port}${spec.base}`,protocol:spec.protocol});
+      store.saveProvider({id:spec.id,name:spec.id,base_url:`http://127.0.0.1:${server.address().port}${spec.base}`,protocol:spec.protocol,
+        api_key:'fixture-compaction-key',headers:{'x-fixture-header':'preserved'}});
       store.saveModel({id:spec.id,name:spec.id,provider_id:spec.id,model:`fixture-${spec.id}`,kernel:spec.kernel});
     }
     control=await startControl(store);
@@ -260,6 +264,31 @@ export async function verifyCompaction(binary,directory,Rpc,officialBinary=null)
       await turn(`continue after fallback ${status}`,fallback.id);
     }
     result.relaySummaryFallback=[400,404,405];
+    result.protocolOverrides=[];
+    for(const [choice,protocol]of Object.entries({google:'gemini_native',anthropic:'anthropic_messages',responses:'responses',chat:'chat_completions'})){
+      const {thread:overridden}=await rpc.call('thread/start',{...common,config:{...common.config,
+        model_auto_compact_token_limit:200_000,model_context_window:1_000_000,'features.token_budget':true}});
+      select('r',overridden.id);
+      store.saveDeveloperSettings({compaction_protocol_override_enabled:true,compaction_protocol_override:choice});
+      nextUsage=300_000;
+      await turn(`override ${choice} source`,overridden.id);
+      assert.equal(requests.at(-1).protocol,'responses','Ordinary turns must keep the selected provider protocol');
+      let before=requests.length;
+      const continuation=await turn(`override ${choice} automatic compaction`,overridden.id);
+      const automatic=requests.slice(before);
+      assert(automatic.some(entry=>entry.protocol===protocol&&(choice!=='responses'||entry.compact)));
+      assert(rpc.events.slice(continuation.after).some(e=>e.method==='item/completed'&&e.params?.item?.type==='contextCompaction'));
+      assert.equal(requests.at(-1).protocol,'responses');
+      before=requests.length;
+      await compact(overridden.id);
+      assert(requests.slice(before).every(entry=>entry.protocol===protocol));
+      assert(requests.slice(before).every(entry=>entry.url.startsWith('/v1/')));
+      store.saveDeveloperSettings({compaction_protocol_override_enabled:false,compaction_protocol_override:choice});
+      before=requests.length;
+      await compact(overridden.id);
+      assert(requests.slice(before).some(entry=>entry.compact&&entry.protocol==='responses'));
+      result.protocolOverrides.push({choice,manual:true,automatic:true,defaultOff:true,ordinaryTurnsUnchanged:true});
+    }
     if(officialBinary) {
       await rpc.stop();
       const officialEnv={...env};

@@ -61,6 +61,12 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
     assert.equal(nativeGroup({reasoningEffort:'persistent'}),false,'The unmodified host retains its native grouping');
   }
   assert(asset('186717.f64aa26a00.js').includes('["auto","none","minimal","low","medium","high","xhigh","max","ultra"]'));
+  assert(asset('491653.440caa1080.js').includes('let a={auto:r.A,none:r.A,minimal:r.A,'),
+    'Selecting Auto must have a valid native effort icon component');
+  assert(asset('491653.440caa1080.js').includes('"data-axhub-speed":J??"off"'),
+    'The actual split popover must expose the unlocked native speed cycle');
+  assert(asset('526419.962d13c712.js').includes('/* AXHub local speed policy */'),
+    'Local third-party speed choices must survive the service tier policy');
   for(const file of ['970561.2d4105351c.js','609687.8ccf759165.js','729004.69b3e97eb0.js','526419.962d13c712.js'])
     assert(asset(file).includes('composer.mode.local.reasoning.auto.label'),file);
   let dictionaries=0;

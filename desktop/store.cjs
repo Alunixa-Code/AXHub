@@ -170,6 +170,11 @@ class HubStore {
     this.data.claude = {
       replace_persistent_with_adaptive: this.data.claude?.replace_persistent_with_adaptive === true,
     };
+    this.data.developer = {
+      compaction_protocol_override_enabled: this.data.developer?.compaction_protocol_override_enabled === true,
+      compaction_protocol_override: ['google','anthropic','responses','chat'].includes(this.data.developer?.compaction_protocol_override)
+        ? this.data.developer.compaction_protocol_override : 'responses',
+    };
     this.draftThreads = new Set();
     for (const model of this.data.models) delete model.reasoning_effort;
     for (const provider of this.data.providers) provider.base_url = endpoint(provider.base_url, provider.protocol);
@@ -643,6 +648,16 @@ class HubStore {
     catch (error) { this.data.claude = previous; throw error; }
     return this.state();
   }
+  saveDeveloperSettings(input = {}) {
+    check(Object.keys(input).length === 2 &&
+      typeof input.compaction_protocol_override_enabled === 'boolean' &&
+      ['google','anthropic','responses','chat'].includes(input.compaction_protocol_override), 'Invalid developer setting');
+    const previous = this.data.developer;
+    this.data.developer = { ...input };
+    try { this.save({ catalog: false }); }
+    catch (error) { this.data.developer = previous; throw error; }
+    return this.state();
+  }
   saveImageGeneration(input = {}) {
     const next = { ...IMAGE_DEFAULTS, ...this.data.image_generation, ...input };
     delete next.api_key;
@@ -916,7 +931,9 @@ class HubStore {
     check(!managedGateway || this.gatewayReady, 'The embedded gateway is not ready; wait for its authenticated health check before sending.');
     check(api_key || !this.lockedVault || !managedGateway, this.credentialWarning);
     return { provider, model: { ...model, kernel,
-      claude_persistent_adaptive: this.data.claude.replace_persistent_with_adaptive },
+      claude_persistent_adaptive: this.data.claude.replace_persistent_with_adaptive,
+      compaction_protocol_override: this.data.developer.compaction_protocol_override_enabled
+        ? ({google:'gemini_native',anthropic:'anthropic_messages',responses:'responses',chat:'chat_completions'})[this.data.developer.compaction_protocol_override] : null },
       api_key, instructions: model.image_generation ? '' : `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
   }
   proxyConfig(content) {

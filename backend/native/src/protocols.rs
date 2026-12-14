@@ -773,10 +773,14 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
                 if family.contains("gemini-3") || family.contains("gemini-4") {
                     let xhigh = family.contains("gemini-4-hydrogen")
                         || family.contains("gemini-4-neon");
+                    let minimal = family.contains("gemini-3") && family.contains("flash")
+                        && !family.contains("gemini-3.8");
+                    let medium = family.contains("gemini-4") || family.contains("flash")
+                        || family.contains("gemini-3.1");
                     let level = match effort {
-                        "none" | "minimal" if family.contains("flash") => "minimal",
+                        "none" | "minimal" if minimal => "minimal",
                         "none" | "minimal" | "low" => "low",
-                        "medium" if family.contains("flash") || xhigh => "medium",
+                        "medium" if medium => "medium",
                         "xhigh" | "max" | "ultra" | "persistent" if xhigh => "xhigh",
                         _ => "high",
                     };

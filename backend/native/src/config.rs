@@ -129,6 +129,7 @@ pub enum NativeProtocol {
     #[serde(alias = "anthropic")]
     AnthropicMessages,
     #[serde(alias = "gemini")]
+    #[serde(alias = "google")]
     GeminiNative,
 }
 
@@ -172,6 +173,8 @@ pub struct Model {
     pub thinking_budget: Option<u32>,
     /// Runtime policy copied from the global Claude settings for each turn.
     pub claude_persistent_adaptive: bool,
+    /// Applied only inside the compaction task scope, never to regular turns.
+    pub compaction_protocol_override: Option<NativeProtocol>,
     pub max_output_tokens: Option<u32>,
     pub custom_prompt: Option<String>,
     #[serde(deserialize_with = "deserialize_context_window")]
@@ -278,6 +281,14 @@ pub struct HubConfig {
     pub image_generation: Option<ImageGenerationConfig>,
     pub media_generation: MediaGenerationConfig,
     pub claude: ClaudeSettings,
+    pub developer: DeveloperSettings,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeveloperSettings {
+    pub compaction_protocol_override_enabled: bool,
+    pub compaction_protocol_override: NativeProtocol,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -570,6 +581,8 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
     // Persisted model entries from older versions must never override turn settings.
     model.reasoning_effort = None;
     model.claude_persistent_adaptive = config.claude.replace_persistent_with_adaptive;
+    model.compaction_protocol_override = config.developer.compaction_protocol_override_enabled
+        .then_some(config.developer.compaction_protocol_override);
     if let Some(kernel) = selection.and_then(|s| s.kernel) {
         model.kernel = kernel;
     }
