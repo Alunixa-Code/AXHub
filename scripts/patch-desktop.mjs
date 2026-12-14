@@ -96,6 +96,8 @@ function patchChineseComposerPlaceholder(assets,record){
     ['sidebar.explore.codexMode','Codex','AXHub'],
     ['sidebarElectron.productMode.chatGptWork.unavailable','ChatGPT 工作','AXHub Work'],
     ['sidebarElectron.productMode.codex','Codex','AXHub'],
+    ['composer.permissionsDropdown.guardianApproval.optionLabel','帮我批准','替我审批'],
+    ['composer.permissionsDropdown.guardianApproval.triggerLabel','帮我批准','替我审批'],
   ]){
     const index=keys.indexOf(key);
     if(index<0||index>=messages.length)throw new Error(`AXHub brand translation moved: ${key}`);

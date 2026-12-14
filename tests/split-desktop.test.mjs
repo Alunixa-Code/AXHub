@@ -122,4 +122,6 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
   const keysBuffer=asar.extractFile(locales,keysFile.replace(/^\\/,''));
   const keys=JSON.parse(zlib.gunzipSync(keysBuffer).toString('utf8'));
   assert.equal(messages[keys.indexOf('composer.placeholder.workWithCodex')],'和 AXHub 一起工作');
+  for(const key of ['composer.permissionsDropdown.guardianApproval.optionLabel','composer.permissionsDropdown.guardianApproval.triggerLabel'])
+    assert.equal(messages[keys.indexOf(key)],'替我审批');
 });
