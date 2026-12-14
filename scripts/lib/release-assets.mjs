@@ -8,6 +8,7 @@ export async function writePublicManifest(root,stage,files){
   const report={version,sourceRevision:stage.sourceRevision,platform:stage.platform,arch:stage.arch,
     patchedArchiveSha256:stage.patchedArchiveSha256,backendSha256:stage.backendSha256,proxySha256:stage.proxySha256,artifacts};
   const file=path.join(root,'.artifacts/releases',`AXHub-${version}-${stage.platform}-${stage.arch}-manifest.json`);
+  fs.mkdirSync(path.dirname(file),{recursive:true});
   fs.writeFileSync(file,JSON.stringify(report,null,2)+'\n');
   return report;
 }
