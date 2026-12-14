@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 import { once } from 'node:events';
 import { parseExpressionAt } from 'acorn';
-import { patchNativeModels } from '../scripts/lib/desktop-ui-patches.mjs';
+import { patchNativeModels, patchLegacyEffortSchema } from '../scripts/lib/desktop-ui-patches.mjs';
 import { patchSettingsRegistry, patchEffortPicker } from '../scripts/lib/desktop-integration-patches.mjs';
 import { reasoningLabels } from '../desktop/renderer/effort-labels.js';
 import { Rpc } from '../scripts/verify-backend.mjs';
@@ -17,8 +17,10 @@ const require = createRequire(import.meta.url);
 const asar = require('@electron/asar');
 const { HubStore } = require('../desktop/store.cjs');
 const root = path.resolve(import.meta.dirname, '..');
-const efforts = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
-const pickerEfforts = ['low', 'medium', 'high', 'xhigh', 'max', 'persistent'];
+const efforts = ['auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
+const labels = locale => ['Auto', ...reasoningLabels[locale]];
+const pickerEfforts = ['auto', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
+const nativePreferenceEfforts = ['low', 'medium', 'high', 'xhigh', 'persistent'];
 const baseline = path.join(root, '.build/upstream/runtime/resources/app.asar');
 const archive = process.env.AXHUB_TEST_ASAR || baseline;
 const binary = process.env.AXHUB_TEST_BACKEND || path.join(root, '.build/bin/codex.exe');
@@ -100,7 +102,7 @@ function triggerText(selection, locale = 'en', open = false) {
   const property = config.properties.find(node => node.key.name === (open ? 'openLabel' : 'selectedLabel'));
   assert(property);
   const jsx = (type, props) => ({ type, props });
-  const descriptors = Object.fromEntries(efforts.map((effort, index) => [effort, { defaultMessage: reasoningLabels[locale][index] }]));
+  const descriptors = Object.fromEntries(efforts.map((effort, index) => [effort, { defaultMessage: labels(locale)[index] }]));
   const context = vm.createContext({
     axhubBridge: {}, hW: { jsx, jsxs: jsx }, q: 'message', tU: 'model', cV: 'effort',
     Ae: selection.model, ke: { displayName: selection.modelLabel }, axhubModelName: selection.modelLabel,
@@ -127,7 +129,7 @@ function sliderProps(selections, selected) {
     GH: { useId: () => 'fixture', useState: value => [value, () => {}] },
     Ve: () => formatter, KH: { jsx, jsxs: jsx, Fragment: 'fragment' },
     UH: {}, q: 'message', RH: {}, Ud: { Item: 'item' }, VH: 'slider', KR: 'fixture',
-    S4e: Object.fromEntries(efforts.map((effort, index) => [effort, { defaultMessage: reasoningLabels.en[index] }])),
+    S4e: Object.fromEntries(efforts.map((effort, index) => [effort, { defaultMessage: labels('en')[index] }])),
   });
   for (const name of ['$4e', 'X4e', 'Z4e', 'Q4e', 'e3e', 'Y4e']) vm.runInContext(functionSource(patched.primary, name), context);
   vm.runInContext(`var nbe=(${functionSource(patched.initial, 'Tsi')});`, context);
@@ -160,19 +162,31 @@ test('every model template includes the complete low through persistent range', 
   }
 });
 
+test('legacy effort validation accepts Auto only in AXHub and keeps the original host schema', {skip:!nativeAvailable},()=>{
+  const original=asset('app-shared-').source;
+  const patched=patchLegacyEffortSchema(original);
+  assert.equal(patchLegacyEffortSchema(patched),patched);
+  for(const bridge of [undefined,{}]){
+    const valid=vm.runInNewContext(`(${functionSource(patched,'uZr')})`,{axhubBridge:bridge});
+    assert.equal(valid('auto'),Boolean(bridge));
+    for(const effort of efforts.slice(1))assert.equal(valid(effort),true);
+    assert.equal(valid('unsupported-effort'),false);
+  }
+});
+
 test('native model query preserves max/ultra/persistent locally despite four-stop preferences and a disabled ultra flag', { skip: !nativeAvailable }, () => {
   const models = [{
     model: 'fixture', displayName: 'Fixture', isDefault: true, hidden: false,
     supportedReasoningEfforts: efforts.map(reasoningEffort => ({ reasoningEffort, description: reasoningEffort })),
   }];
   const before = project(models, { source: asset('app-initial-').source });
-  if (!process.env.AXHUB_TEST_ASAR) assert.deepEqual(before.models[0].supportedReasoningEfforts.map(option => option.reasoningEffort), [...pickerEfforts.slice(0, 4), 'persistent']);
+  if (!process.env.AXHUB_TEST_ASAR) assert.deepEqual(before.models[0].supportedReasoningEfforts.map(option => option.reasoningEffort), nativePreferenceEfforts);
   const after = project(models);
   assert.deepEqual(after.models[0].supportedReasoningEfforts.map(option => option.reasoningEffort), efforts);
   assert(after.hasModelSupportingMaxReasoningEffort);
   assert(after.hasModelSupportingUltraReasoningEffort);
   const remote = project(models, { hostId: 'remote' });
-  assert.deepEqual(remote.models[0].supportedReasoningEfforts.map(option => option.reasoningEffort), [...pickerEfforts.slice(0, 4), 'persistent']);
+  assert.deepEqual(remote.models[0].supportedReasoningEfforts.map(option => option.reasoningEffort), nativePreferenceEfforts);
   const selections = nativeSelections(after.models);
   assert.deepEqual(selections.map(selection => selection.reasoningEffort), efforts);
   for (const [index, selected] of selections.entries()) {
@@ -180,7 +194,7 @@ test('native model query preserves max/ultra/persistent locally despite four-sto
     for (const locale of ['en', 'zh-CN']) for (const open of [false, true]) {
       const label = triggerText(selected, locale, open);
       assert(label.includes('Fixture'));
-      assert(label.includes(reasoningLabels[locale][index]), label);
+      assert(label.includes(labels(locale)[index]), label);
       assert(!/Select effort|选择强度/.test(label));
     }
     const rendered = sliderProps(selections, selected);
@@ -328,15 +342,17 @@ client().createRoot(document.getElementById('fixture')).render(React.createEleme
   await slider.waitFor({ state: 'visible', timeout: 5000 }).catch(async error => {
     throw new Error(`${error.message}\n${(await page.locator('body').innerHTML()).slice(0, 6000)}\n${errors.join('\n')}`);
   });
-  assert.equal(await slider.getAttribute('aria-valuemax'), String(pickerEfforts.length - 1));
+  assert.equal(await slider.getAttribute('aria-valuemax'), String(efforts.length - 1));
   const renderedStops = await page.locator('[data-model-picker-power-slider] [data-selected]').count();
-  assert.equal(renderedStops, pickerEfforts.length);
+  assert.equal(renderedStops, efforts.length);
   const track = page.locator('[data-model-picker-power-slider]').locator('[data-orientation="horizontal"]').first();
   const bounds = await track.boundingBox();
   assert(bounds?.width > 100);
   await slider.focus();
   await page.keyboard.press('End');
   await page.waitForFunction(() => window.selectedOption.endsWith(':persistent'));
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(() => window.selectedOption.endsWith(':ultra'));
   await page.keyboard.press('ArrowLeft');
   await page.waitForFunction(() => window.selectedOption.endsWith(':max'));
   await page.keyboard.press('ArrowLeft');
@@ -353,7 +369,7 @@ client().createRoot(document.getElementById('fixture')).render(React.createEleme
   await page.screenshot({ path: path.join(evidence, 'native-slider.png') });
   fs.writeFileSync(path.join(evidence, 'verification.json'), JSON.stringify({
     archive, binary, efforts, catalogueModels: response.data.map(model => model.id),
-    liveCatalogueReload: true, nativeSliderMaximum: pickerEfforts.length - 1, renderedStops,
+    liveCatalogueReload: true, nativeSliderMaximum: efforts.length - 1, renderedStops,
     keyboardSelected: ['persistent', 'max', 'xhigh'], dragSelected: 'persistent',
     english: selections.map(selection => triggerText(selection, 'en')),
     chinese: selections.map(selection => triggerText(selection, 'zh-CN')),

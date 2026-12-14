@@ -53,6 +53,10 @@ export function patchSplitDesktopRequests(source) {
 }
 
 const effortPatches = new Map([
+  ['186717.f64aa26a00.js', [
+    ['let n=["none","minimal","low","medium","high","xhigh","max","ultra"]',
+      'let n=globalThis.axhubBridge?["auto","none","minimal","low","medium","high","xhigh","max","ultra"]:["none","minimal","low","medium","high","xhigh","max","ultra"]'],
+  ]],
   ['448563.36528c8104.js', [
     ['supportedReasoningEfforts.filter(e=>"persistent"!==e.reasoningEffort)',
       'supportedReasoningEfforts.filter(e=>Boolean(globalThis.axhubBridge)||"persistent"!==e.reasoningEffort)'],
@@ -66,10 +70,19 @@ const effortPatches = new Map([
       'nT=(0,d.L7)((0,i.yv)(eS.pN));if(globalThis.axhubBridge&&l9==="local")nT=new Set(p._.options);lE[11]'],
     ['function c(e){let{reasoningEffort:l}=e;return"persistent"!==l}',
       'function c(e){let{reasoningEffort:l}=e;return Boolean(globalThis.axhubBridge)||"persistent"!==l}'],
+    ['function k(e){let{reasoningEffort:l}=e;return"persistent"!==l}',
+      'function k(e){let{reasoningEffort:l}=e;return Boolean(globalThis.axhubBridge)||"persistent"!==l}'],
+    ['t=e.find(o),h[8]!==l?', 't=globalThis.axhubBridge?void 0:e.find(o),h[8]!==l?'],
   ]],
-  // The native picker renders Persistent in its own orbit control. Keep its
-  // grouping filter intact so the ordinary rail ends at Max without duplicates.
-  ['970561.2d4105351c.js', []],
+  // AXHub uses one unlocked ten-stop rail; the upstream host retains its orbit.
+  ['970561.2d4105351c.js', [
+    ['function S(e){let{reasoningEffort:o}=e;return"persistent"!==o}',
+      'function S(e){let{reasoningEffort:o}=e;return Boolean(globalThis.axhubBridge)||"persistent"!==o}'],
+    ['r=e.find(n),h[8]!==o?', 'r=globalThis.axhubBridge?void 0:e.find(n),h[8]!==o?'],
+    ['let n=(0,r.YK)({none:{id:"composer.mode.local.reasoning.none.label"',
+      'let n=(0,r.YK)({auto:{id:"composer.mode.local.reasoning.auto.label",defaultMessage:"Auto"},none:{id:"composer.mode.local.reasoning.none.label"'],
+  ]],
+  ['526419.962d13c712.js', []],
   ['609687.8ccf759165.js', [
     ['function W(e){return"persistent"!==e.reasoningEffort}',
       'function W(e){return Boolean(globalThis.axhubBridge)||"persistent"!==e.reasoningEffort}'],
@@ -88,6 +101,11 @@ export function prepareSplitDesktopRenderer(read) {
   return Array.from(effortPatches, ([name, replacements]) => {
     const file = `webview/assets/async/${name}`;
     let source = read(file);
+    if (!source.includes('composer.mode.local.reasoning.auto.label') &&
+        source.includes('({none:{id:"composer.mode.local.reasoning.none.label"')) {
+      source = replaceOnce(source, '({none:{id:"composer.mode.local.reasoning.none.label"',
+        '({auto:{id:"composer.mode.local.reasoning.auto.label",defaultMessage:"Auto"},none:{id:"composer.mode.local.reasoning.none.label"', name);
+    }
     if (name.startsWith('448563.')) source = patchSplitDesktopRequests(source);
     for (const [original, replacement] of replacements) {
       source = replaceOnce(source, original, replacement, name);
@@ -95,6 +113,13 @@ export function prepareSplitDesktopRenderer(read) {
     parse(source, { ecmaVersion: 'latest', sourceType: 'module' });
     return { file, source };
   });
+}
+
+// Rspack duplicates this module in lazy chunks. Patch every copy so the first
+// loaded importer cannot register an older dictionary that lacks Auto.
+export function patchSplitEffortLabels(source) {
+  return source.replaceAll('({none:{id:"composer.mode.local.reasoning.none.label"',
+    '({auto:{id:"composer.mode.local.reasoning.auto.label",defaultMessage:"Auto"},none:{id:"composer.mode.local.reasoning.none.label"');
 }
 
 // These are the pinned 26.1209 Rspack modules, not the obsolete Vite exports.
@@ -203,7 +228,7 @@ export function patchSplitDesktop({ main, assets, record }) {
       'c={axhub:(0,i.e)(async()=>(await import("../axhub-settings.js")).AxhubSettings),"native-companion":o,');
     source = once(source,
       'appearance:(0,i.e)(async()=>(await Promise.all([n.e(526419),n.e(448594)]).then(()=>n("JXf1"))).AppearanceSettings)',
-      'appearance:(0,i.e)(async()=>{let AxhubNative=(await Promise.all([n.e(526419),n.e(448594)]).then(()=>n("JXf1"))).AppearanceSettings,AxhubBackground=(await import("../axhub-appearance.js")).BackgroundSettings;return function AxhubAppearanceSettings(){let React=n("AApV");return React.createElement(React.Fragment,null,React.createElement(AxhubNative),React.createElement(AxhubBackground))}})');
+      'appearance:(0,i.e)(async()=>{let AxhubNative=(await Promise.all([n.e(526419),n.e(448594)]).then(()=>n("JXf1"))).AppearanceSettings,AxhubBackground=(await import("../axhub-appearance.js")).BackgroundSettings;return function AxhubAppearanceSettings(){let React=n("AApV");return React.createElement("div",{className:"axhub-appearance-page"},React.createElement(AxhubNative),React.createElement("div",{className:"axhub-appearance-extras"},React.createElement(AxhubBackground)))}})');
     source = once(source, 'personalization:(0,i.e)(async()=>',
       'personalization:globalThis.axhubBridge?(0,i.e)(async()=>(await import("../axhub-local-rules.js")).LocalRules):(0,i.e)(async()=>');
     source = once(source, '{conversationId:s}=(0,R.g)();if(a[0]',

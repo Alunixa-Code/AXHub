@@ -52,7 +52,7 @@ export function effortMessages(messages, locale, useEnglish) {
   // Keep all other host translations and actual effort IDs untouched.
   const key = String(locale).toLowerCase().replaceAll('_', '-');
   const selected = key.startsWith('zh') ? (/hant|tw|hk/.test(key) ? 'zh-TW' : 'zh-CN') : key.split('-')[0];
-  const labels = useEnglish ? ['None','Minimal','Light','Med','High','XHigh','Max','Ultra','Persistent'] : reasoningLabels[selected];
+  const labels = useEnglish ? ['None','Minimal','Light','Medium','High','Extra high','Max','Ultra','Persistent'] : reasoningLabels[selected];
   if (!labels) return messages;
   const original = messages ?? emptyMessages;
   let variants = messageCache.get(original);
@@ -60,6 +60,8 @@ export function effortMessages(messages, locale, useEnglish) {
   const variant = `${key}:${Boolean(useEnglish)}`;
   if (variants.has(variant)) return variants.get(variant);
   const result = { ...original };
+  result['composer.mode.local.reasoning.auto.label'] = useEnglish ? 'Auto' :
+    ({'zh-CN':'自动','zh-TW':'自動',ja:'自動',ko:'자동',es:'Automático',fr:'Automatique',de:'Automatisch',en:'Auto'}[selected] ?? 'Auto');
   effortNames.forEach((effort, index) => {
     result[`composer.mode.local.reasoning.${effort}.label`] = labels[index];
     if (effort === 'low') result['composer.mode.local.reasoning.low.label.v2'] = labels[index];

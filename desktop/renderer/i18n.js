@@ -822,9 +822,9 @@ const imageModeLabels = {
 for (const [locale, values] of Object.entries(imageModeLabels))
   ['imageDirectHint', 'imageSizesHint'].forEach((key, index) => { dictionaries[locale][key] = values[index]; });
 const languagePreferenceLabels = {
-  en: ['Use English reasoning labels', 'Off: follow the app language. On: show Light, Med, High, XHigh, Max and Ultra. Does not change the requested reasoning level.', 'Unable to save the interface preference. Try again.'],
-  'zh-CN': ['思考等级使用英文标签', '关闭时跟随界面语言；开启时显示 Light、Med、High、XHigh、Max、Ultra 等英文标签，不改变实际请求的思考等级。', '界面偏好保存失败，请重试。'],
-  'zh-TW': ['思考等級使用英文標籤', '關閉時跟隨介面語言；開啟時顯示 Light、Med、High、XHigh、Max、Ultra 等英文標籤，不影響實際思考等級。', '介面偏好儲存失敗，請重試。'],
+  en: ['Use English reasoning labels', 'Off: follow the app language. On: show English labels for all reasoning levels. Does not change the requested reasoning level.', 'Unable to save the interface preference. Try again.'],
+  'zh-CN': ['思考等级使用英文标签', '关闭时跟随界面语言；开启时所有思考等级使用英文标签，不改变实际请求的思考等级。', '界面偏好保存失败，请重试。'],
+  'zh-TW': ['思考等級使用英文標籤', '關閉時跟隨介面語言；開啟時所有思考等級使用英文標籤，不影響實際思考等級。', '介面偏好儲存失敗，請重試。'],
   ja: ['推論レベルを英語で表示', 'オフ: アプリの言語に合わせます。オン: Light、Med、High、XHigh、Max、Ultra を表示します。実際の推論レベルは変わりません。', '表示設定を保存できません。再試行してください。'],
   ko: ['추론 수준을 영어로 표시', '끄면 앱 언어를 따릅니다. 켜면 Light, Med, High, XHigh, Max, Ultra로 표시합니다. 실제 추론 수준은 변경되지 않습니다.', '화면 설정을 저장하지 못했습니다. 다시 시도하세요.'],
   es: ['Etiquetas de razonamiento en inglés', 'Desactivado: sigue el idioma de la app. Activado: muestra Light, Med, High, XHigh, Max y Ultra sin cambiar el nivel solicitado.', 'No se pudo guardar la preferencia. Inténtalo de nuevo.'],
@@ -964,3 +964,13 @@ for (const [locale, values] of Object.entries({
   fr:{modelOrderLabel:'Ordre des modèles',videoDirectHint:'Modèle vidéo sélectionné. Saisissez une consigne et joignez des images de référence si nécessaire.'},
   de:{modelOrderLabel:'Modellreihenfolge',videoDirectHint:'Videomodell ausgewählt. Prompt eingeben und bei Bedarf Referenzbilder anhängen.'},
 })) Object.assign(dictionaries[locale],values);
+for (const [locale, values] of Object.entries({
+  en:['Control Persistent reasoning for Claude models with adaptive thinking.','Replace Persistent with Adaptive Thinking','When enabled, Claude chooses its thinking depth for Persistent. When disabled, Persistent uses the highest supported effort. Legacy models keep their token budget.'],
+  'zh-CN':['为支持自适应思维的 Claude 模型设置 Persistent 的行为。','把 Persistent 替换成自适应思维','开启后，由 Claude 自主决定 Persistent 的思考深度；关闭后使用模型支持的最高档位。旧模型继续使用 Token 预算。'],
+  'zh-TW':['為支援自適應思考的 Claude 模型設定 Persistent 行為。','把 Persistent 替換成自適應思考','啟用後由 Claude 自行決定 Persistent 的思考深度；停用後使用模型支援的最高等級。舊模型仍使用 Token 預算。'],
+  ja:['適応的思考に対応した Claude モデルの Persistent 動作を設定します。','Persistent を適応的思考に置き換える','有効時は Claude が思考の深さを決め、無効時は対応する最高レベルを使います。旧モデルはトークン予算を維持します。'],
+  ko:['적응형 사고를 지원하는 Claude 모델의 Persistent 동작을 설정합니다.','Persistent를 적응형 사고로 대체','켜면 Claude가 사고 깊이를 결정하고, 끄면 지원하는 최고 수준을 사용합니다. 이전 모델은 토큰 예산을 유지합니다.'],
+  es:['Configura Persistent en modelos Claude con pensamiento adaptativo.','Reemplazar Persistent por pensamiento adaptativo','Al activarlo, Claude decide la profundidad; al desactivarlo, usa el máximo nivel compatible. Los modelos anteriores conservan su presupuesto.'],
+  fr:['Configurez Persistent pour les modèles Claude avec réflexion adaptative.','Remplacer Persistent par la réflexion adaptative','Si activé, Claude choisit la profondeur ; sinon, il utilise le niveau maximal pris en charge. Les anciens modèles conservent leur budget.'],
+  de:['Persistent für Claude-Modelle mit adaptivem Denken einstellen.','Persistent durch adaptives Denken ersetzen','Aktiviert bestimmt Claude die Denktiefe; deaktiviert gilt die höchste unterstützte Stufe. Ältere Modelle behalten ihr Tokenbudget.'],
+})) Object.assign(dictionaries[locale],{claude:'Claude',claudeAdaptiveHint:values[0],claudePersistentAdaptive:values[1],claudePersistentAdaptiveHint:values[2]});

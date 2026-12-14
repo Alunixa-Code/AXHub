@@ -8,8 +8,8 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
-import { patchSplitDesktop, splitNativeUi } from './lib/split-desktop-patches.mjs';
-import { patchNativeModels, patchBrandStrings, patchSidebarBrand } from './lib/desktop-ui-patches.mjs';
+import { patchSplitDesktop, splitNativeUi, patchSplitEffortLabels } from './lib/split-desktop-patches.mjs';
+import { patchNativeModels, patchBrandStrings, patchSidebarBrand, patchLegacyEffortSchema } from './lib/desktop-ui-patches.mjs';
 import { patchNativeLocaleProvider, patchNativeLanguageSettings, selectNativeLanguageBundle } from './lib/language-patches.mjs';
 import {
   patchNativeEdit, patchSettingsRegistry, patchLocalSettings, patchSettingsNavigation,
@@ -234,7 +234,7 @@ for (const [directory, prefix, id, transform] of [
   [main, 'browser-background-switches-', 'background-media-response-csp', patchBackgroundResponseHeaders],
   [main, 'application-network-startup-', 'axhub-windows-pipe', patchWindowsPipe],
   [main, 'main-', 'axhub-windows-tray-owner', patchWindowsTray],
-  [assets, 'app-shared-', 'native-edit-resend', source => patchNativeActivity(patchNativeDraftBindings(patchNativeEdit(source)))],
+  [assets, 'app-shared-', 'native-edit-resend', source => patchLegacyEffortSchema(patchNativeActivity(patchNativeDraftBindings(patchNativeEdit(source))))],
   [assets, 'use-visible-settings-sections-', 'local-settings-capabilities', patchLocalSettings],
   [assets, 'settings-page-', 'native-settings-navigation', patchSettingsNavigation],
   [assets, 'appearance-settings-', 'native-appearance-background', patchAppearanceSettings],
@@ -297,7 +297,8 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
     const name=path.basename(file);
     if(!/\.(js|json|html)$/.test(name)||name.startsWith('axhub-'))continue;
     const source=fs.readFileSync(file,'utf8');
-    const patched=patchBrandStrings(source,name.endsWith('.json'));
+    const patched=patchBrandStrings(splitArchives&&dir===assets&&name.endsWith('.js')
+      ?patchSplitEffortLabels(source):source,name.endsWith('.json'));
     if(source!==patched)record(file,'axhub-display-branding',patched);
   }
 }

@@ -1,3 +1,14 @@
+# AXHub 0.1.30
+
+- Restore complete Settings card borders, rounded corners and row padding in the split desktop layout.
+- Bind the native reasoning slider fill to the live Appearance accent color.
+- Expose Auto, None, Minimal, Light, Medium, High, Extra high, Max, Ultra and Persistent for every conversation model, with protocol-specific wire values and generation-aware Gemini thinking levels.
+- Add a persisted Claude setting, “Replace Persistent with Adaptive Thinking,” with localized controls. Supported Claude models can choose their own thinking depth for Persistent without a forced effort; legacy models retain valid thinking budgets.
+- Fix chat preview cards appearing in the top-left corner by preserving zero-size native popover anchors and applying frosted styling to the card surface.
+- Cover all ten tiers and both Claude setting states with native unit tests, captured mock-upstream HTTP payloads and browser geometry regressions.
+
+---
+
 # AXHub 0.1.29
 
 - Restore authenticated custom-provider requests across the desktop utility host and managed loopback gateway, and preserve upgraded credential-vault entries.

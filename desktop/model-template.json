@@ -41,6 +41,18 @@
       "default_reasoning_level": "low",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -59,6 +71,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",
@@ -213,6 +229,18 @@
       "default_reasoning_level": "low",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -231,6 +259,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",
@@ -389,6 +421,18 @@
       "default_reasoning_level": "low",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "description": "Fast responses with lighter reasoning",
           "effort": "low"
         },
@@ -407,6 +451,10 @@
         {
           "description": "Maximum reasoning depth for the hardest problems",
           "effort": "max"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "description": "Maximum reasoning with automatic task delegation",
@@ -565,6 +613,18 @@
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -583,6 +643,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",
@@ -736,6 +800,18 @@
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -754,6 +830,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",
@@ -908,6 +988,18 @@
       "default_reasoning_level": "low",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -926,6 +1018,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",
@@ -1049,6 +1145,18 @@
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -1067,6 +1175,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",
@@ -1190,6 +1302,18 @@
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -1208,6 +1332,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",
@@ -1331,6 +1459,18 @@
       "default_reasoning_level": "low",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -1349,6 +1489,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",
@@ -1447,6 +1591,18 @@
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -1465,6 +1621,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",
@@ -1561,6 +1721,18 @@
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -1579,6 +1751,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",
@@ -1694,6 +1870,18 @@
       "default_reasoning_level": "medium",
       "supported_reasoning_levels": [
         {
+          "effort": "auto",
+          "description": "Use the model default reasoning policy"
+        },
+        {
+          "effort": "none",
+          "description": "Disable reasoning when supported"
+        },
+        {
+          "effort": "minimal",
+          "description": "Minimal reasoning"
+        },
+        {
           "effort": "low",
           "description": "Fast responses with lighter reasoning"
         },
@@ -1712,6 +1900,10 @@
         {
           "effort": "max",
           "description": "Maximum reasoning depth for the hardest problems"
+        },
+        {
+          "effort": "ultra",
+          "description": "Highest supported reasoning effort"
         },
         {
           "effort": "persistent",

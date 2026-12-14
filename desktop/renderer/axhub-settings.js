@@ -7,7 +7,7 @@ import { BuiltinProviderSettings } from './builtin-providers.js';
 
 const { useState, useEffect, useRef, useCallback } = React;
 const invoke = (action, data = {}) => window.axhubBridge.invoke(action, data);
-const categories = ['providers', 'builtins', 'models', 'imageGeneration', 'videoGeneration', 'modelOrder', 'instructions', 'accounts', 'runtime', 'about'];
+const categories = ['providers', 'builtins', 'models', 'claude', 'imageGeneration', 'videoGeneration', 'modelOrder', 'instructions', 'accounts', 'runtime', 'about'];
 const kernels = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['agy', 'AGY (Antigravity)'], ['custom', 'Custom']];
 const protocols = [['responses', 'OpenAI Responses'], ['chat_completions', 'Chat Completions'], ['anthropic_messages', 'Anthropic Messages'], ['gemini_native', 'Gemini Native']];
 const oauthProviders = [['codex', 'providerCodex'], ['claude', 'providerClaude'], ['antigravity', 'providerAntigravity'], ['kimi', 'providerKimi'], ['kimi-ai', 'providerKimiAi'], ['xai', 'providerXai'], ['devin', 'providerDevin'], ['meta', 'providerMeta']];
@@ -323,6 +323,15 @@ function Records({ kind, state, tr, run, navigate }) {
   );
 }
 
+function ClaudeSettings({ state, tr, run }) {
+  return h(Group, null, h(Group.Header, { title: 'Claude', subtitle: tr('claudeAdaptiveHint') }),
+    h(Block, null, h(Row, { label: tr('claudePersistentAdaptive'), description: tr('claudePersistentAdaptiveHint'),
+      control: accessibility => h(Switch, { ...accessibility,
+        checked: state.claude?.replace_persistent_with_adaptive === true,
+        onChange: value => run('save-claude-settings', { replace_persistent_with_adaptive: value }).catch(() => {}),
+      }) })));
+}
+
 function Instructions({ state, tr, run }) {
   const [scope, setScope] = useState('global'), [content, setContent] = useState(''), [saved, setSaved] = useState('');
   useEffect(() => {
@@ -450,6 +459,7 @@ export function AxhubSettings() {
         h(MediaProviders,{kind:'image',state,tr,run})) :
       page === 'videoGeneration' ? h(MediaProviders,{kind:'video',state,tr,run}) :
       page === 'modelOrder' ? h(ModelOrder,{state,tr,run}) :
+      page === 'claude' ? h(ClaudeSettings,{state,tr,run}) :
       page === 'builtins' ? h(BuiltinProviderSettings, { tr }) :
       page === 'about' ? h(About, { state, tr }) :
         page === 'instructions' ? h(Instructions, { state, tr, run }) : page === 'accounts' ? h(Accounts, { state, tr, run }) : h(Runtime, { state, tr, run })),

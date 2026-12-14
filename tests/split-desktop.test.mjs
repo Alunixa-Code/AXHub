@@ -54,10 +54,24 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
     assert(groupStart>=0,'The native effort grouping predicate must remain present');
     const groupNode=parseExpressionAt(picker,groupStart,{ecmaVersion:'latest'});
     const group=vm.runInNewContext(`(${picker.slice(groupNode.start,groupNode.end)})`,{axhubBridge:{}});
-    const levels=['low','medium','high','xhigh','max','persistent'];
+    const levels=['auto','none','minimal','low','medium','high','xhigh','max','ultra','persistent'];
     assert.deepEqual(levels.filter(reasoningEffort=>group({reasoningEffort})),
-      ['low','medium','high','xhigh','max'],'Persistent must use its native orbit control instead of duplicating a rail stop');
+      levels,'All ten efforts must share the native rail without locks or duplicate Persistent controls');
+    const nativeGroup=vm.runInNewContext(`(${picker.slice(groupNode.start,groupNode.end)})`,{});
+    assert.equal(nativeGroup({reasoningEffort:'persistent'}),false,'The unmodified host retains its native grouping');
   }
+  assert(asset('186717.f64aa26a00.js').includes('["auto","none","minimal","low","medium","high","xhigh","max","ultra"]'));
+  for(const file of ['970561.2d4105351c.js','609687.8ccf759165.js','729004.69b3e97eb0.js','526419.962d13c712.js'])
+    assert(asset(file).includes('composer.mode.local.reasoning.auto.label'),file);
+  let dictionaries=0;
+  for(const entry of asar.listPackage(webview).filter(name=>name.endsWith('.js'))){
+    const source=asar.extractFile(webview,entry.replace(/^[/\\]/,'')).toString();
+    if(!source.includes('composer.mode.local.reasoning.none.label'))continue;
+    dictionaries++;
+    assert(!source.includes('({none:{id:"composer.mode.local.reasoning.none.label"'),`Unpatched lazy reasoning dictionary: ${entry}`);
+    assert(source.includes('composer.mode.local.reasoning.auto.label'),`Missing Auto label: ${entry}`);
+  }
+  assert(dictionaries>=32,'Every duplicate dictionary in the pinned split runtime must be checked');
   const settingsAndUpdates=asset('526419.962d13c712.js');
   assert(settingsAndUpdates.includes('updates:{section:"axhub-disabled",id:"classic-windows-updates"'));
   assert(settingsAndUpdates.includes('!globalThis.axhubBridge&&e(g.uf)&&t.push(B.updatesPolicy)'));

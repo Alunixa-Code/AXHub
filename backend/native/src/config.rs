@@ -170,6 +170,8 @@ pub struct Model {
     pub kernel: Kernel,
     pub reasoning_effort: Option<String>,
     pub thinking_budget: Option<u32>,
+    /// Runtime policy copied from the global Claude settings for each turn.
+    pub claude_persistent_adaptive: bool,
     pub max_output_tokens: Option<u32>,
     pub custom_prompt: Option<String>,
     #[serde(deserialize_with = "deserialize_context_window")]
@@ -275,6 +277,13 @@ pub struct HubConfig {
     pub sessions: BTreeMap<String, Selection>,
     pub image_generation: Option<ImageGenerationConfig>,
     pub media_generation: MediaGenerationConfig,
+    pub claude: ClaudeSettings,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClaudeSettings {
+    pub replace_persistent_with_adaptive: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -560,6 +569,7 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
         .clone();
     // Persisted model entries from older versions must never override turn settings.
     model.reasoning_effort = None;
+    model.claude_persistent_adaptive = config.claude.replace_persistent_with_adaptive;
     if let Some(kernel) = selection.and_then(|s| s.kernel) {
         model.kernel = kernel;
     }

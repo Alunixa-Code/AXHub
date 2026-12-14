@@ -236,6 +236,7 @@ function installIPC() {
         case 'reset-model-order': store.resetModelOrder(); value = state(); notify(); break;
         case 'save-background': store.saveBackground(request.data); value = state(); notify(); break;
         case 'save-ui-preferences': store.saveUiPreferences(request.data); value = state(); notify(); break;
+        case 'save-claude-settings': store.saveClaudeSettings(request.data); value = state(); notify(); break;
         case 'save-startup-animation': store.saveStartupAnimation(request.data); value = state(); notify(); break;
         case 'select': store.select(request.data); value = state(); notify(); break;
         case 'register-draft': store.rememberDraft(request.data); value = null; break;

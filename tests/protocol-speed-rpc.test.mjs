@@ -109,7 +109,7 @@ test('actual app-server routes all four protocols and preserves the three speed 
       const expected = {
         chat_completions: { low:'low', xhigh:'high', max:'max', persistent:'max', medium:'high', high:'high' },
         anthropic_messages: { low:'low', xhigh:'xhigh', max:'max', persistent:'max', medium:'medium', high:'high', minimal:'low' },
-        gemini_native: { low:'low', xhigh:'high', max:'high', persistent:'high', medium:'high', high:'high' },
+        gemini_native: { low:'low', xhigh:'xhigh', max:'xhigh', persistent:'xhigh', medium:'medium', high:'high' },
       };
       const outbound = sent.body.reasoning?.effort ?? sent.body.reasoning_effort ??
         sent.body.output_config?.effort ?? sent.body.generationConfig?.thinkingConfig?.thinkingLevel;

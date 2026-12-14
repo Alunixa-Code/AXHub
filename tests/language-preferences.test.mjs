@@ -57,7 +57,7 @@ test('reasoning label overrides preserve UI translations and all actual effort I
     const english = effortMessages(messages, locale, true);
     efforts.forEach((effort, index) => {
       assert.equal(localized[`composer.mode.local.reasoning.${effort}.label`], reasoningLabels[locale][index]);
-      assert.equal(english[`composer.mode.local.reasoning.${effort}.label`], ['None','Minimal','Light','Med','High','XHigh','Max','Ultra','Persistent'][index]);
+      assert.equal(english[`composer.mode.local.reasoning.${effort}.label`], ['None','Minimal','Light','Medium','High','Extra high','Max','Ultra','Persistent'][index]);
     });
     assert.equal(english['settings.general'], '通用');
     assert.equal(english.unrelated, '未改动');

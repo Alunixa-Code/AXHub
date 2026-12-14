@@ -60,11 +60,15 @@ fn composer_effort_is_legal_for_every_chat_kernel() {
 
 #[test]
 fn claude_highest_levels_use_adaptive_thinking_without_budget_or_ultra() {
-    for effort in ["xhigh", "extra high", "max", "ultra"] {
-        let body = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, "claude-opus-4-6", effort);
-        assert_eq!(body["thinking"], json!({"type":"adaptive"}));
-        assert_eq!(body["output_config"], json!({"effort":if matches!(effort, "max" | "ultra") {"max"} else {"high"}}));
-        assert!(!body.to_string().contains("ultra"));
+    for model in ["claude-opus-4-6","claude-opus-4-7"] {
+        for effort in ["xhigh", "extra high", "max", "ultra","persistent"] {
+            let body = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, model, effort);
+            assert_eq!(body["thinking"], json!({"type":"adaptive"}));
+            let expected = if matches!(effort, "max" | "ultra" | "persistent") {"max"}
+                else if model.ends_with("4-7") {"xhigh"} else {"high"};
+            assert_eq!(body["output_config"], json!({"effort":expected}));
+            assert!(!body.to_string().contains("ultra"));
+        }
     }
     let low = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, "claude-sonnet-4-6", "low");
     assert_eq!(low["output_config"]["effort"], "low");
@@ -102,7 +106,83 @@ fn responses_preserves_picker_effort_even_for_custom_models() {
     }
     for effort in ["max", "persistent"] {
         let chat = payload(NativeProtocol::ChatCompletions, Kernel::Codex, "gpt-5.4", effort);
-        assert_eq!(chat["reasoning_effort"], "xhigh");
+        assert_eq!(chat["reasoning_effort"], effort);
+    }
+}
+
+#[test]
+fn all_ten_tiers_and_display_aliases_use_valid_wire_values() {
+    for (selected, wire) in [
+        ("Auto", None), ("None", Some("none")), ("Minimal", Some("low")),
+        ("Light", Some("low")), ("Medium", Some("medium")), ("High", Some("high")),
+        ("Extra high", Some("xhigh")), ("Max", Some("max")),
+        ("Ultra", Some("max")), ("Persistent", Some("persistent")),
+    ] {
+        for protocol in [NativeProtocol::Responses, NativeProtocol::ChatCompletions] {
+            let body = payload(protocol, Kernel::Codex, "gpt-6.2-sol", selected);
+            let actual = if protocol == NativeProtocol::Responses {
+                body.pointer("/reasoning/effort")
+            } else {
+                body.get("reasoning_effort")
+            };
+            assert_eq!(actual.and_then(Value::as_str), wire, "{protocol:?}/{selected}");
+        }
+    }
+    for (selected, expected) in [
+        ("Auto", None), ("None", Some("low")), ("Minimal", Some("low")),
+        ("Light", Some("low")), ("Medium", Some("medium")), ("High", Some("high")),
+        ("Extra high", Some("xhigh")), ("Max", Some("xhigh")),
+        ("Ultra", Some("xhigh")), ("Persistent", Some("xhigh")),
+    ] {
+        let body = payload(NativeProtocol::GeminiNative, Kernel::Agy, "gemini-4-hydrogen", selected);
+        assert_eq!(body.pointer("/generationConfig/thinkingConfig/thinkingLevel")
+            .and_then(Value::as_str), expected, "{selected}");
+    }
+    for model in ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-pro-preview", "gemini-4-carbon"] {
+        for selected in ["Auto", "None", "Minimal", "Light", "Medium", "High", "Extra high", "Max", "Ultra", "Persistent"] {
+            let body = payload(NativeProtocol::GeminiNative, Kernel::Agy, model, selected);
+            let thinking = body.pointer("/generationConfig/thinkingConfig");
+            if selected == "Auto" { assert!(thinking.is_none(), "{model}"); continue; }
+            if model.starts_with("gemini-2.5") {
+                let budget = thinking.unwrap()["thinkingBudget"].as_u64().unwrap();
+                assert!(budget <= if model.contains("pro") {32768} else {24576});
+                if selected == "None" { assert_eq!(budget, if model.contains("pro") {128} else {0}); }
+            } else {
+                assert!(matches!(thinking.unwrap()["thinkingLevel"].as_str(), Some("low" | "high")));
+            }
+        }
+    }
+}
+
+#[test]
+fn claude_auto_and_persistent_policy_override_legacy_budget() {
+    for model in ["claude-sonnet-5-5", "claude-opus-4-7", "claude-opus-4-6"] {
+        let automatic = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, model, "Auto");
+        assert_eq!(automatic["thinking"], json!({"type":"adaptive"}));
+        assert!(automatic.get("output_config").is_none());
+        assert!(!automatic.to_string().contains("budget_tokens"));
+        for selected in ["None", "none"] {
+            let body = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, model, selected);
+            assert!(body.get("thinking").is_none() && body.get("output_config").is_none());
+        }
+    }
+    for model in ["claude-3-7-sonnet-20250219", "claude-sonnet-4-5"] {
+        let automatic = payload(NativeProtocol::AnthropicMessages, Kernel::Claude, model, "Auto");
+        assert!(automatic.get("thinking").is_none());
+    }
+    for enabled in [false, true] {
+        let cfg: HubConfig = toml::from_str(&format!(
+            "default_model = 'm'\n[[providers]]\nid = 'p'\nbase_url = 'http://127.0.0.1:8317/v1'\nprotocol = 'anthropic_messages'\n[[models]]\nid = 'm'\nprovider_id = 'p'\nmodel = 'claude-sonnet-5-5'\n[claude]\nreplace_persistent_with_adaptive = {enabled}"
+        )).unwrap();
+        let mut route = axhub_native::config::select(&cfg, "", "m").unwrap();
+        assert_eq!(route.model.claude_persistent_adaptive, enabled);
+        route.model.reasoning_effort = Some("persistent".into());
+        let body = prepare(&NativeRequest {route, instructions:String::new(),
+            input:vec![json!({"type":"message","role":"user","content":[{"type":"input_text","text":"test"}]})],
+            tools:vec![],service_tier:None,output_schema:None}).unwrap().body;
+        assert_eq!(body["thinking"], json!({"type":"adaptive"}));
+        assert_eq!(body.get("output_config").is_none(), enabled);
+        if !enabled { assert_eq!(body["output_config"], json!({"effort":"max"})); }
     }
 }
 

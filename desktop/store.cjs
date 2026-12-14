@@ -167,6 +167,9 @@ class HubStore {
       model_selector_order: Array.isArray(this.data.ui_preferences?.model_selector_order)
         ? [...new Set(this.data.ui_preferences.model_selector_order.filter(value => typeof value === 'string'))] : [],
     };
+    this.data.claude = {
+      replace_persistent_with_adaptive: this.data.claude?.replace_persistent_with_adaptive === true,
+    };
     this.draftThreads = new Set();
     for (const model of this.data.models) delete model.reasoning_effort;
     for (const provider of this.data.providers) provider.base_url = endpoint(provider.base_url, provider.protocol);
@@ -357,7 +360,7 @@ class HubStore {
       model.priority=models.length-index;
       model.is_default=configured.id===(this.data.default_model||models[0].id);
       model.default_reasoning_level='medium';
-      model.supported_reasoning_levels=['low','medium','high','xhigh','max','persistent']
+      model.supported_reasoning_levels=['auto','none','minimal','low','medium','high','xhigh','max','ultra','persistent']
         .map(effort=>({effort,description:effort}));
       model.supports_reasoning_effort_updates=true;
       model.service_tiers=[
@@ -629,6 +632,15 @@ class HubStore {
     this.data.ui_preferences = { ...previous, ...input };
     try { this.save({ catalog: false }); }
     catch (error) { this.data.ui_preferences = previous; throw error; }
+    return this.state();
+  }
+  saveClaudeSettings(input = {}) {
+    check(Object.keys(input).length === 1 &&
+      typeof input.replace_persistent_with_adaptive === 'boolean', 'Invalid Claude setting');
+    const previous = this.data.claude;
+    this.data.claude = { replace_persistent_with_adaptive: input.replace_persistent_with_adaptive };
+    try { this.save({ catalog: false }); }
+    catch (error) { this.data.claude = previous; throw error; }
     return this.state();
   }
   saveImageGeneration(input = {}) {
@@ -903,7 +915,9 @@ class HubStore {
       && (provider.base_url === `${gatewayBase}/v1` || provider.base_url === `${gatewayBase}/v1beta`);
     check(!managedGateway || this.gatewayReady, 'The embedded gateway is not ready; wait for its authenticated health check before sending.');
     check(api_key || !this.lockedVault || !managedGateway, this.credentialWarning);
-    return { provider, model: { ...model, kernel }, api_key, instructions: model.image_generation ? '' : `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
+    return { provider, model: { ...model, kernel,
+      claude_persistent_adaptive: this.data.claude.replace_persistent_with_adaptive },
+      api_key, instructions: model.image_generation ? '' : `${this.instructions('global').content}\n\n${this.instructions(kernel).content}` };
   }
   proxyConfig(content) {
     const file = path.join(this.home, 'axhub-proxy', 'settings.json');

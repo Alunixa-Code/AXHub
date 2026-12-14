@@ -104,6 +104,89 @@ async fn collect(req: NativeRequest) -> Vec<anyhow::Result<NativeEvent>> {
 }
 
 #[tokio::test]
+async fn ten_efforts_are_verified_at_each_mock_upstream_wire() {
+    let tiers = ["Auto", "None", "Minimal", "Light", "Medium", "High", "Extra high", "Max", "Ultra", "Persistent"];
+    let openai = [None, Some("none"), Some("low"), Some("low"), Some("medium"), Some("high"), Some("xhigh"), Some("max"), Some("max"), Some("persistent")];
+    for (protocol, model) in [
+        (NativeProtocol::Responses, "gpt-6.2-sol"),
+        (NativeProtocol::ChatCompletions, "gpt-6.2-sol"),
+        (NativeProtocol::AnthropicMessages, "claude-sonnet-5-5"),
+        (NativeProtocol::AnthropicMessages, "claude-sonnet-4-5"),
+        (NativeProtocol::GeminiNative, "gemini-2.5-flash"),
+        (NativeProtocol::GeminiNative, "gemini-3-pro-preview"),
+        (NativeProtocol::GeminiNative, "gemini-4-hydrogen"),
+    ] {
+        let frames = match protocol {
+            NativeProtocol::Responses => "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r\",\"status\":\"completed\"}}\n\n",
+            NativeProtocol::ChatCompletions => "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+            NativeProtocol::AnthropicMessages => "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+            NativeProtocol::GeminiNative => "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+        };
+        for (index, tier) in tiers.iter().enumerate() {
+            let (mut req, accepted) = fixture(protocol, frames).await;
+            req.route.model.model = model.into();
+            req.route.model.reasoning_effort = Some((*tier).into());
+            req.route.model.thinking_budget = Some(7000);
+            req.route.model.max_output_tokens = Some(8192);
+            let results = collect(req).await;
+            assert!(results.iter().all(Result::is_ok), "{model}/{tier}: {results:?}");
+            let (headers, body) = accepted.await.unwrap();
+            assert!(headers.to_ascii_lowercase().contains(if protocol == NativeProtocol::AnthropicMessages {
+                "x-api-key: fixture-key"
+            } else if protocol == NativeProtocol::GeminiNative {
+                "x-goog-api-key: fixture-key"
+            } else {
+                "authorization: bearer fixture-key"
+            }));
+            match protocol {
+                NativeProtocol::Responses | NativeProtocol::ChatCompletions => {
+                    let actual = if protocol == NativeProtocol::Responses {
+                        body.pointer("/reasoning/effort")
+                    } else { body.get("reasoning_effort") };
+                    assert_eq!(actual.and_then(Value::as_str), openai[index], "{model}/{tier}");
+                }
+                NativeProtocol::AnthropicMessages => {
+                    if index == 1 || (index == 0 && model.contains("4-5")) {
+                        assert!(body.get("thinking").is_none() && body.get("output_config").is_none());
+                    } else if model.contains("4-5") {
+                        assert_eq!(body["thinking"]["type"], "enabled");
+                        assert_eq!(body["thinking"]["budget_tokens"], match index {2=>1024,3=>2048,4=>4096,_=>6144});
+                    } else {
+                        assert_eq!(body["thinking"], json!({"type":"adaptive"}));
+                        let expected = [None,None,Some("low"),Some("low"),Some("medium"),Some("high"),Some("xhigh"),Some("max"),Some("max"),Some("max")][index];
+                        assert_eq!(body.pointer("/output_config/effort").and_then(Value::as_str), expected);
+                    }
+                }
+                NativeProtocol::GeminiNative => {
+                    let thinking = body.pointer("/generationConfig/thinkingConfig");
+                    if index == 0 { assert!(thinking.is_none()); }
+                    else if model.contains("2.5") {
+                        assert_eq!(thinking.unwrap()["thinkingBudget"], match index {1=>0,2=>1024,3=>2048,4=>4096,_=>6144});
+                    } else {
+                        let expected = if model.contains("hydrogen") {
+                            match index {1..=3=>"low",4=>"medium",5=>"high",_=>"xhigh"}
+                        } else {if index<=3 {"low"} else {"high"}};
+                        assert_eq!(thinking.unwrap()["thinkingLevel"], expected, "{model}/{tier}");
+                    }
+                }
+            }
+        }
+    }
+    for enabled in [false,true] {
+        let (mut req, accepted) = fixture(NativeProtocol::AnthropicMessages,
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n").await;
+        req.route.model.model = "claude-sonnet-5-5".into();
+        req.route.model.reasoning_effort = Some("persistent".into());
+        req.route.model.claude_persistent_adaptive = enabled;
+        assert!(collect(req).await.iter().all(Result::is_ok));
+        let (_, body) = accepted.await.unwrap();
+        assert_eq!(body["thinking"], json!({"type":"adaptive"}));
+        assert_eq!(body.get("output_config").is_none(), enabled);
+        if !enabled { assert_eq!(body["output_config"]["effort"], "max"); }
+    }
+}
+
+#[tokio::test]
 async fn guardian_chat_relay_rejects_schema_then_returns_a_denial_in_json_mode() {
     let frames = concat!(
         "data: {\"id\":\"review\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{\\\"outcome\\\":\\\"deny\\\"}\"},\"finish_reason\":\"stop\"}]}\n\n",

@@ -160,6 +160,8 @@ export function patchBackgroundResponseHeaders(source) {
 }
 
 export function patchEffortPicker(source) {
+  source = replace(source, 'IH=Cm({none:{id:`composer.mode.local.reasoning.none.label`',
+    'IH=Cm({auto:{id:`composer.mode.local.reasoning.auto.label`,defaultMessage:`Auto`},none:{id:`composer.mode.local.reasoning.none.label`');
   source = replace(source, 'Zt=!he&&!de&&at&&nt.availableOptions.length>1',
     'Zt=Boolean(globalThis.axhubBridge)||!he&&!de&&at&&nt.availableOptions.length>1');
   source = replace(source, 'F=p&&!l?.isLocked&&l?.reasoningEffort===`ultra`',

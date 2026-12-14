@@ -1,5 +1,21 @@
 import { tokenizer } from 'acorn';
 
+export function patchLegacyEffortSchema(source) {
+  const validate = 'function uZr(e){return e===`none`';
+  const validated = 'function uZr(e){return Boolean(globalThis.axhubBridge)&&e===`auto`||e===`none`';
+  if (!source.includes(validated)) {
+    if (source.split(validate).length !== 2) throw new Error('Native effort validation anchor changed');
+    source = source.replace(validate, validated);
+  }
+  const schema = 'cMt=U([`none`,`minimal`,`low`,`medium`,`high`,`xhigh`,`max`,`ultra`,`persistent`])';
+  const expanded = 'cMt=U(globalThis.axhubBridge?[`auto`,`none`,`minimal`,`low`,`medium`,`high`,`xhigh`,`max`,`ultra`,`persistent`]:[`none`,`minimal`,`low`,`medium`,`high`,`xhigh`,`max`,`ultra`,`persistent`])';
+  if (!source.includes(expanded)) {
+    if (source.split(schema).length !== 2) throw new Error('Native effort schema anchor changed');
+    source = source.replace(schema, expanded);
+  }
+  return source;
+}
+
 export function patchSidebarBrand(source) {
   // The native heading is a vector wordmark, not an i18n string.
   const original = '(0,g4.jsx)(Y1o,{"aria-hidden":`true`,className:`h-[1em] w-auto overflow-visible`,"data-no-autosize":!0})';

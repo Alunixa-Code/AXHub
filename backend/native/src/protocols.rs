@@ -496,7 +496,7 @@ fn effort_level(value: &str) -> Option<&'static str> {
     {
         "none" | "zero" => Some("none"),
         "minimal" | "min" => Some("minimal"),
-        "low" => Some("low"),
+        "low" | "light" => Some("low"),
         "medium" | "standard" => Some("medium"),
         "high" | "extended" => Some("high"),
         "xhigh" | "extrahigh" => Some("xhigh"),
@@ -512,7 +512,10 @@ fn openai_effort(model: &str, effort: &'static str) -> &'static str {
     let modern = family.starts_with("gpt-5.") || family.starts_with("gpt-6");
     match effort {
         "minimal" if modern => "low",
-        "max" | "ultra" | "persistent" | "xhigh" if modern => "xhigh",
+        "ultra" if family.starts_with("gpt-6") || family.starts_with("gpt-5.5")
+            || family.starts_with("gpt-5.6") => "max",
+        "max" | "persistent" if modern => effort,
+        "ultra" | "xhigh" if modern => "xhigh",
         "max" | "ultra" | "persistent" | "xhigh" => "high",
         value => value,
     }
@@ -596,9 +599,11 @@ fn adaptive_effort(model: &str, effort: &str) -> &'static str {
         "minimal" | "low" => "low",
         "medium" => "medium",
         "high" => "high",
-        "xhigh" if claude_version(model).0 != Some(4) => "xhigh",
+        "xhigh" if claude_version(model).0 != Some(4)
+            || claude_version(model).1.is_some_and(|minor| (7..100).contains(&minor)) => "xhigh",
         "max" | "ultra" | "persistent" if claude_version(model).0 != Some(4)
-            || model.to_ascii_lowercase().replace('.', "-").contains("claude-opus-4-6") => "max",
+            || (model.to_ascii_lowercase().replace('.', "-").contains("claude-opus-4-")
+                && claude_version(model).1.is_some_and(|minor| (6..100).contains(&minor))) => "max",
         _ => "high",
     }
 }
@@ -656,6 +661,8 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
         .reasoning_effort
         .as_deref()
         .and_then(effort_level);
+    let automatic = route.model.reasoning_effort.as_deref()
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("auto"));
     let (tools, _) = tool_names(&request.tools);
     let mut headers = route.provider.headers.clone();
     headers.insert("content-type".into(), "application/json".into());
@@ -693,7 +700,9 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
                 body["tools"] = json!(tools);
             }
             if let Some(effort) = effort {
-                let effort = if family.starts_with("gpt-5.") || family.starts_with("gpt-6") {
+                let effort = if family.starts_with("gpt-5") || family.starts_with("gpt-6")
+                    || ["o1", "o3", "o4"].iter().any(|prefix|
+                        family == *prefix || family.starts_with(&format!("{prefix}-"))) {
                     Some(openai_effort(model, effort))
                 } else if family.starts_with("deepseek-v4") {
                     body["thinking"] = json!({"type": if effort == "none" { "disabled" } else { "enabled" }});
@@ -728,12 +737,17 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
                     json!({"type":"ephemeral"});
             }
             if effort != Some("none") && supports_adaptive_thinking(model) {
-                if let Some(selected) = effort.or_else(||
-                    route.model.thinking_budget.filter(|value| *value > 0).map(|_| "medium")) {
+                if let Some(selected) = effort.or_else(|| (!automatic).then_some(
+                    route.model.thinking_budget).flatten()
+                    .filter(|value| *value > 0).map(|_| "medium")) {
                     body["thinking"] = json!({"type":"adaptive"});
-                    body["output_config"] = json!({"effort":adaptive_effort(model, selected)});
+                    if selected != "persistent" || !route.model.claude_persistent_adaptive {
+                        body["output_config"] = json!({"effort":adaptive_effort(model, selected)});
+                    }
+                } else if automatic {
+                    body["thinking"] = json!({"type":"adaptive"});
                 }
-            } else if effort != Some("none") {
+            } else if effort != Some("none") && !automatic {
                 if let Some(budget) = effort.and_then(|value| thinking_budget(value, max))
                     .or_else(|| effort.is_none().then_some(route.model.thinking_budget).flatten()) {
                     if budget < 1024 || budget >= max {
@@ -753,20 +767,24 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
             if !tools.is_empty() {
                 body["tools"] = json!([{"functionDeclarations":tools}]);
             }
+            let family = model.rsplit('/').next().unwrap_or(model).to_ascii_lowercase();
             if let Some(effort) = effort {
-                if model.contains("gemini-3") || model.contains("gemini-4") {
+                if family.contains("gemini-3") || family.contains("gemini-4") {
+                    let xhigh = family.contains("gemini-4-hydrogen")
+                        || family.contains("gemini-4-neon");
                     let level = match effort {
-                        "none" | "minimal" if model.contains("flash") => "minimal",
+                        "none" | "minimal" if family.contains("flash") => "minimal",
                         "none" | "minimal" | "low" => "low",
-                        "medium" if model.contains("flash") => "medium",
+                        "medium" if family.contains("flash") || xhigh => "medium",
+                        "xhigh" | "max" | "ultra" | "persistent" if xhigh => "xhigh",
                         _ => "high",
                     };
                     body["generationConfig"]["thinkingConfig"] =
                         json!({"thinkingLevel":level,"includeThoughts":true});
                 } else {
-                    if !model.contains("gemini-2.0") {
+                    if !family.contains("gemini-2.0") {
                         let budget = thinking_budget(effort, max).unwrap_or(0);
-                        let budget = if model.contains("gemini-2.5-pro") {
+                        let budget = if family.contains("gemini-2.5-pro") {
                             budget.clamp(128, 32768)
                         } else {
                             budget.min(24576)
@@ -775,7 +793,7 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
                             json!({"thinkingBudget":budget,"includeThoughts":true});
                     }
                 }
-            } else if let Some(budget) = route.model.thinking_budget {
+            } else if !automatic && let Some(budget) = route.model.thinking_budget {
                 body["generationConfig"]["thinkingConfig"] =
                     json!({"thinkingBudget":budget,"includeThoughts":true});
             }

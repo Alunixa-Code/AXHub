@@ -56,7 +56,7 @@ html.axhub-custom-background #root :is([data-app-shell-frame],[data-app-shell-pa
 html.axhub-custom-background :is(
   ._ComposerLayoutRoot_15oep_2:not([data-composer-utility-bar-variant=home]),
   [data-composer-utility-bar-variant=home] ._ComposerLayoutBody_15oep_2,
-  [role=dialog],[role=alertdialog],[role=menu],[role=listbox],[role=tooltip],
+  [role=dialog]:not([popover]),[role=alertdialog],[role=menu],[role=listbox],[role=tooltip],
   [data-radix-popper-content-wrapper]>[data-state],
   [data-sonner-toast],.axhub-kernel,.axhub-imagegen-card figure,
   [data-markdown-copy=code-block],.diffs-container,form.rounded-3xl:has([contenteditable=true]),
@@ -127,11 +127,29 @@ html.axhub-custom-background :is(button.size-token-button-composer,button.bg-com
 /* Native model names share body typography in the composer and effort menu. */
 .axhub-model-name,.axhub-model-name :where(span){font-family:var(--font-sans,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif);font-size:inherit;font-weight:inherit;font-variant:normal;font-feature-settings:normal;letter-spacing:normal}
 
+/* The split settings panel resets Block borders/radii for an embedded layout.
+   AXHub uses the full page layout, whose cards need an inset, symmetric edge. */
+[data-settings-panel] .rounded-2xl.border{
+  border:1px solid var(--color-border)!important;
+  border-radius:var(--radius-2xl,16px)!important;
+  overflow:hidden!important;
+  --settings-row-padding-inline:calc(var(--spacing)*4)!important;
+}
+.axhub-appearance-page{display:block;height:100%;min-height:0;overflow:auto}
+.axhub-appearance-page>:first-child{height:auto;overflow:visible}
+.axhub-appearance-extras{box-sizing:border-box;width:100%;max-width:calc(48rem + 2*var(--padding-panel));margin:0 auto;padding:0 var(--padding-panel) var(--padding-panel)}
+
 input[type=range]{
   accent-color:var(--color-accent,var(--color-ring,currentColor));
 }
 [data-radix-slider-range]{
   background-color:var(--color-accent,var(--color-ring,currentColor))!important;
+}
+[data-model-picker-power-slider] .Range-CJS9gM{
+  background-color:var(--color-accent,var(--color-ring,currentColor))!important;
+}
+[data-model-picker-power-slider]{
+  --blue-400:var(--color-accent,var(--color-ring,currentColor));
 }
 [role=slider]:focus-visible{
   outline:2px solid var(--color-accent,var(--color-ring,currentColor));
@@ -143,7 +161,9 @@ body>[data-radix-portal],
 body>[data-floating-ui-portal]{
   z-index:2147483000!important;
 }
-body :is(.axhub-menu-content,[role=menu],[role=listbox],[role=tooltip],[role=dialog],[role=alertdialog]){
+/* Native popover hosts are zero-size anchors. A backdrop filter on the host
+   creates a containing block and breaks its child's viewport anchor position. */
+body :is(.axhub-menu-content,[role=menu],[role=listbox],[role=tooltip],[role=dialog]:not([popover]),[role=alertdialog],[popover]>.surface-tkBoA3){
   background-color:color-mix(in srgb,var(--color-background-panel,#202024) 80%,transparent)!important;
   color:var(--app-color-text-foreground,var(--color-text));
   border:1px solid var(--color-border,var(--app-color-border-default,#ffffff30))!important;
