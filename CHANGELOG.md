@@ -1,3 +1,14 @@
+# AXHub 0.1.31
+
+- Keep the Settings model order identical to the native composer picker by using ascending catalog priorities and preserving local catalog order in the native model list.
+- Add animated FLIP displacement and edge-triggered automatic scrolling to Settings model drag-and-drop, with cleanup on drop, cancellation and unmount.
+- Restore the Ultra effort rail's animated luminous sweep while preserving the independent Persistent orbit.
+- Keep the Fast / UltraFast control enabled through the native Ultra warning gate and synchronize its visible three-state markers with the selected service tier.
+- Deepen UltraFast's royal-violet color and layered aura in both themes.
+- Verify model order, drag transforms and scrolling, Ultra and Persistent visuals, and all three speed states in the packaged Windows desktop.
+
+---
+
 # AXHub 0.1.30
 
 - Restore complete Settings card borders, rounded corners and row padding in the split desktop layout.

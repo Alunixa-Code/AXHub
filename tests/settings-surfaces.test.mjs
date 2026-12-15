@@ -71,15 +71,35 @@ test('settings borders, native effort fill and zero-size hover anchors retain th
   assert.equal(await page.evaluate(()=>window.accentClicked),true);
   assert(await page.locator('.native-page').evaluate(e=>e.getBoundingClientRect().height>50));
   assert(await page.locator('.axhub-appearance-page').evaluate(e=>e.scrollHeight>e.clientHeight));
-  await page.setContent(`<style>${css}</style><button data-axhub-speed="off"><svg width="16" height="16" fill="currentColor"><path d="M8 0L2 9h5l-1 7 8-10H9z"/></svg></button>`);
+  await page.setContent(`<style>.ViewControls[data-ultra-warning-visible=true] [data-axhub-speed]{visibility:hidden!important;pointer-events:none!important}</style><style>${css}</style>
+    <div class="ViewControls" data-ultra-warning-visible="true"><button data-axhub-speed="off"><svg width="16" height="16" fill="currentColor"><path d="M8 0L2 9h5l-1 7 8-10H9z"/></svg></button></div>
+    <div data-model-picker-power-slider><div class="Root-MhaajB" data-orbit="false"><span class="Range-CJS9gM" data-axhub-ultra="true"></span></div></div>
+    <div data-model-picker-power-slider><div class="Root-MhaajB" data-orbit="true"><span id="persistent-range" class="Range-CJS9gM" data-axhub-ultra="true"></span></div></div>`);
   for(const theme of ['light','dark'])for(const state of ['off','priority','ultrafast']){
     const actual=await page.locator('[data-axhub-speed]').evaluate((e,{theme,state})=>{
       document.documentElement.dataset.theme=theme;e.dataset.axhubSpeed=state;
       return{color:getComputedStyle(e).color,icon:getComputedStyle(e.firstElementChild).color,filter:getComputedStyle(e.firstElementChild).filter};
     },{theme,state});
-    const colors=theme==='dark'?['rgb(161, 161, 170)','rgb(244, 114, 182)','rgb(196, 181, 253)']:
-      ['rgb(113, 113, 122)','rgb(219, 39, 119)','rgb(124, 58, 237)'];
+    const colors=theme==='dark'?['rgb(161, 161, 170)','rgb(244, 114, 182)','rgb(139, 92, 246)']:
+      ['rgb(113, 113, 122)','rgb(219, 39, 119)','rgb(109, 40, 217)'];
     assert.equal(actual.color,colors[['off','priority','ultrafast'].indexOf(state)]);
     assert.equal(actual.icon,actual.color);assert.equal(actual.filter==='none',state==='off');
+    if(state==='off')assert.deepEqual(await page.locator('[data-axhub-speed]').evaluate(e=>({
+      visibility:getComputedStyle(e).visibility,pointerEvents:getComputedStyle(e).pointerEvents,
+    })),{visibility:'visible',pointerEvents:'auto'});
   }
+  const ultra=await page.locator('[data-axhub-ultra="true"]').first().evaluate(e=>({
+    animation:getComputedStyle(e,'::after').animationName,
+    fill:getComputedStyle(e).backgroundColor,
+    shadow:getComputedStyle(e).boxShadow,
+  }));
+  assert.equal(ultra.animation,'axhub-ultra-sweep');
+  assert.notEqual(ultra.fill,'rgba(0, 0, 0, 0)');
+  assert.notEqual(ultra.shadow,'none');
+  const persistent=await page.locator('#persistent-range').evaluate(e=>({
+    animation:getComputedStyle(e,'::after').animationName,
+    shadow:getComputedStyle(e).boxShadow,
+  }));
+  assert.equal(persistent.animation,'none');
+  assert.equal(persistent.shadow,'none');
 });

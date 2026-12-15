@@ -283,9 +283,12 @@ export function patchSplitDesktop({ main, assets, record }) {
   });
   chunk('491653.440caa1080.js','split-auto-effort-icon',source=>once(source,
     'let a={none:r.A,minimal:r.A,','let a={auto:r.A,none:r.A,minimal:r.A,'));
+  chunk('491653.440caa1080.js','split-ultra-slider-effect',source=>once(source,
+    'className:"Range-CJS9gM",style:o',
+    'className:"Range-CJS9gM","data-axhub-ultra":globalThis.axhubBridge&&b===T?"true":void 0,style:o'));
   chunk('491653.440caa1080.js','split-native-speed-cycle',source=>once(source,
     'e0=s}let e5=$&&ev&&"ultra"===eg',
-    'e0=s}if(globalThis.axhubBridge&&W!=null){let axSpeed=J==="ultrafast"?{id:"serviceTier.ultrafast.label",defaultMessage:"UltraFast"}:J!=null&&J!=="default"?{id:"serviceTier.fast.label",defaultMessage:"Fast"}:{id:"serviceTier.standard.label",defaultMessage:"Standard"};e0=(0,l.jsx)(c.ms.Item,{"aria-label":em.formatMessage(axSpeed),className:ey.A.FastModeToggle,"data-axhub-speed":J??"off",onSelect:e=>{e.preventDefault();W(J==null||J==="default"?"priority":J==="ultrafast"?null:"ultrafast")},tooltipSide:"top",tooltipText:(0,l.jsx)(o.A,{...axSpeed}),variant:"unstyled",children:(0,l.jsx)("span",{className:ey.A.FastModeToggleContent,children:J==="ultrafast"?(0,l.jsx)(eS.A,{"aria-hidden":!0,className:ey.A.UltrafastIcon}):(0,l.jsx)(J!=null&&J!=="default"?d.gti:d.h2I,{})})})}let e5=$&&ev&&"ultra"===eg'));
+    'e0=s}if(globalThis.axhubBridge&&W!=null){let axSpeed=J==="ultrafast"?{id:"serviceTier.ultrafast.label",defaultMessage:"UltraFast"}:J!=null&&J!=="default"?{id:"serviceTier.fast.label",defaultMessage:"Fast"}:{id:"serviceTier.standard.label",defaultMessage:"Standard"};e0=(0,l.jsx)(c.ms.Item,{"aria-label":em.formatMessage(axSpeed),className:ey.A.FastModeToggle,"aria-disabled":!1,"data-fast-mode-enabled":J!=null&&J!=="default","data-max-power-selection":J==="ultrafast","data-axhub-speed":J??"off",onSelect:e=>{e.preventDefault();W(J==null||J==="default"?"priority":J==="ultrafast"?null:"ultrafast")},tooltipSide:"top",tooltipText:(0,l.jsx)(o.A,{...axSpeed}),variant:"unstyled",children:(0,l.jsx)("span",{className:ey.A.FastModeToggleContent,children:J==="ultrafast"?(0,l.jsx)(eS.A,{"aria-hidden":!0,className:ey.A.UltrafastIcon}):(0,l.jsx)(J!=null&&J!=="default"?d.gti:d.h2I,{})})})}let e5=$&&ev&&"ultra"===eg'));
   chunk('526419.962d13c712.js', 'split-native-reasoning-language-setting', source => {
     source = once(source, 'if(!k)return null;M[8]', 'if(!k&&!globalThis.axhubBridge)return null;M[8]');
     source = once(source, 'updates:{section:"general-settings",id:"classic-windows-updates"',
@@ -300,6 +303,9 @@ export function patchSplitDesktop({ main, assets, record }) {
     return source.replaceAll('(0,s.jsx)(aG,{})', '(0,s.jsxs)(s.Fragment,{children:[(0,s.jsx)(aG,{}),(0,s.jsx)(globalThis.__axhubReasoningLanguage,{})]})');
   });
   chunk('440541.547c4916e6.js', 'split-native-composer-model-binding', source => {
+    source=once(source,
+      'if(ta){let e=new Intl.Collator(lQ.locale,{numeric:!0,sensitivity:"base"}),l={stripGptPrefix:!lJ};oN.sort((n,t)=>e.compare((0,eC.K)(n.model.displayName,l),(0,eC.K)(t.model.displayName,l)))}',
+      'if(ta&&!(globalThis.axhubBridge&&l9==="local")){let e=new Intl.Collator(lQ.locale,{numeric:!0,sensitivity:"base"}),l={stripGptPrefix:!lJ};oN.sort((n,t)=>e.compare((0,eC.K)(n.model.displayName,l),(0,eC.K)(t.model.displayName,l)))}');
     source=once(source,'if(!G||"ultra"!==l||"ultra"===V)return i(o);',
       'if(globalThis.axhubBridge&&P==="local"||!G||"ultra"!==l||"ultra"===V)return i(o);');
     source = once(source, 'k=function(e,l,n,t){let o=', 'k=async function(e,l,n,t){if(globalThis.axhubBridge&&P==="local"&&e!==B)await globalThis.axhubBridge.invoke("select",{thread_id:C??"",model_id:e,kernel:null});let o=');

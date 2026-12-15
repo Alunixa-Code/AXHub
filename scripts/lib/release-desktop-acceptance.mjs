@@ -16,7 +16,22 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
     await p.locator('[data-axhub-settings]').waitFor({state:'detached'});
     await p.locator('[contenteditable=true]:visible').first().waitFor();
   };
-  const modelButton=()=>p.locator('button[aria-haspopup]:visible').filter({hasText:/openai fixture|claude fixture/}).first();
+  const modelButton=()=>p.locator('button[aria-haspopup]:visible').filter({hasText:/openai fixture|claude fixture|Order \d{2}/}).first();
+  const showAllModels=async()=>{
+    if(await p.locator('[data-model-picker-view]').getAttribute('data-model-picker-view')!=='advanced'){
+      const toggle=p.locator('[data-model-picker-view-toggle]:visible').first();
+      await toggle.focus();await p.keyboard.press('Enter');
+    }
+    await p.locator('[data-model-picker-view="advanced"]').waitFor();
+  };
+  const openEffort=async()=>{
+    await modelButton().click();
+    if(await p.locator('[data-model-picker-view]').getAttribute('data-model-picker-view')==='advanced'){
+      await p.locator('[data-active=true] [role=menuitemradio][aria-checked=true]').click();
+    }
+    await p.locator('[data-model-picker-view="simple"]').waitFor();
+    await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitem]')?.getAttribute('aria-disabled')!=='true');
+  };
   const send=async text=>{
     const count=proof.wire.length;
     const editor=p.locator('[contenteditable=true]:visible').first();
@@ -116,6 +131,84 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   }
   proof.checks.settingsCards=true;
 
+  await nav();
+  await p.locator('[data-axhub-settings]').getByRole('button',{name:'Model selector order',exact:true}).click();
+  const orderList=p.locator('[data-model-order-list]');
+  await orderList.waitFor();
+  const initialState=await invoke('state');
+  const expectedOrder=initialState.selectable_models.map(model=>model.id);
+  const settingsOrder=await orderList.locator('[data-model-order-id]').evaluateAll(rows=>rows.map(row=>row.dataset.modelOrderId));
+  assert.deepEqual(settingsOrder,expectedOrder,'Settings rows must match the persisted catalog order');
+  assert(await orderList.evaluate(element=>element.scrollHeight>element.clientHeight),'The model list must provide an edge-scrollable region');
+  await back();
+  await modelButton().click();
+  await showAllModels();
+  const pickerRows=p.locator('[data-active=true] [role=menuitemradio]');
+  await pickerRows.first().waitFor();
+  const expectedNames=initialState.selectable_models.map(model=>model.name);
+  const pickerTexts=await pickerRows.allTextContents();
+  const pickerOrder=pickerTexts.map(text=>expectedNames.find(name=>text.includes(name))).filter(Boolean);
+  assert.deepEqual(pickerOrder,expectedNames,'The native composer picker must preserve Settings order top-to-bottom');
+  await p.keyboard.press('Escape');
+  proof.modelOrder={settings:settingsOrder,picker:pickerOrder};
+  proof.checks.modelOrder=true;save();
+
+  await nav();
+  await p.locator('[data-axhub-settings]').getByRole('button',{name:'Model selector order',exact:true}).click();
+  const dragList=p.locator('[data-model-order-list]');
+  const dragRows=dragList.locator('[data-model-order-id]');
+  const firstRow=await dragRows.first().boundingBox(),listBounds=await dragList.boundingBox();
+  assert(firstRow&&listBounds,'The scrollable model rows must be visible for native dragging');
+  const edgeY=Math.min(listBounds.y+listBounds.height-8,await p.evaluate(()=>innerHeight-8));
+  await dragList.evaluate(list=>{
+    window.__axhubFlipObserved=false;
+    const observer=new MutationObserver(records=>{
+      if(records.some(record=>record.target.matches('[data-flipping="true"]')))window.__axhubFlipObserved=true;
+    });
+    observer.observe(list,{subtree:true,attributes:true,attributeFilter:['data-flipping']});
+    window.__axhubFlipObserver=observer;
+  });
+  await dragRows.first().evaluate((row,pointerY)=>{
+    const transfer=new DataTransfer();
+    window.__axhubDragTransfer=transfer;
+    row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:transfer,clientY:pointerY}));
+  },firstRow.y+firstRow.height/2);
+  const edgeTarget=await dragList.evaluate((list,pointerY)=>{
+    const rect=list.getBoundingClientRect(),target=document.elementFromPoint(rect.left+rect.width/2,pointerY)?.closest('[data-model-order-id]');
+    if(!target)throw Error('No model row is under the visible edge hot zone');
+    target.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:window.__axhubDragTransfer,clientY:pointerY}));
+    return target.dataset.modelOrderId;
+  },edgeY);
+  await delay(70);
+  proof.modelDragTransforms=await dragRows.evaluateAll(rows=>rows.filter(row=>
+    row.hasAttribute('data-flipping')||row.getAnimations().some(animation=>animation.playState==='running'&&animation.transitionProperty==='transform')).length);
+  proof.modelFlipObserved=await p.evaluate(()=>window.__axhubFlipObserved);
+  proof.modelEdgeTarget=edgeTarget;
+  assert(proof.modelDragTransforms>0,'Dragging must visibly displace neighboring rows with FLIP transforms');
+  assert.equal(proof.modelFlipObserved,true,'The packaged renderer must emit FLIP displacement state during drag-over');
+  await delay(500);
+  proof.modelAutoScroll=await dragList.evaluate(element=>element.scrollTop);
+  assert(proof.modelAutoScroll>0,'Dragging in the bottom edge zone must auto-scroll the settings model list');
+  const previewOrder=await dragRows.evaluateAll(rows=>rows.map(row=>row.dataset.modelOrderId));
+  assert.notDeepEqual(previewOrder,expectedOrder,'Drag-over must preview the new row order before drop');
+  await dragList.evaluate((list,pointerY)=>{
+    const rect=list.getBoundingClientRect(),target=document.elementFromPoint(rect.left+rect.width/2,pointerY)?.closest('[data-model-order-id]');
+    if(!target)throw Error('No model row is under the drop point');
+    target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:window.__axhubDragTransfer,clientY:pointerY}));
+    const dragged=list.querySelector('[data-dragging="true"]');
+    dragged?.dispatchEvent(new DragEvent('dragend',{bubbles:true,cancelable:true,dataTransfer:window.__axhubDragTransfer,clientY:pointerY}));
+    window.__axhubFlipObserver?.disconnect();
+  },edgeY);
+  await p.waitForFunction(async expected=>(await axhubBridge.invoke('state')).selectable_models.map(model=>model.id).join('|')===expected,
+    previewOrder.join('|'));
+  await p.waitForFunction(()=>!document.querySelector('[data-model-order-list]')?.hasAttribute('data-auto-scrolling'));
+  const droppedOrder=await invoke('state').then(state=>state.selectable_models.map(model=>model.id));
+  assert.deepEqual(droppedOrder,previewOrder,'Dropping a model must persist the previewed order');
+  proof.draggedOrder=droppedOrder;
+  proof.checks.modelDragFlipAndEdgeScroll=true;save();
+  await back();
+
+  await nav();
   await p.locator('[data-settings-panel-slug="appearance"]').click();
   await p.getByText('Window background',{exact:true}).first().waitFor();
   await p.getByRole('radio',{name:'Dark',exact:true}).locator('xpath=ancestor::label[1]').click();
@@ -133,12 +226,13 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
     await custom.fill('#9B59D0');await custom.press('Enter');await custom.press('Tab');
   }
   await back();
-  await modelButton().click();
+  await openEffort();
   const slider=p.locator('[data-model-picker-power-slider] [role=slider]').first();
   await slider.waitFor({state:'attached'});
   assert.equal(await p.locator('[data-model-picker-power-slider] .Section-eHlrUZ:not([data-variant=orbit]) .Tick-pg_l_t').count(),9);
   assert.equal(await p.locator('[data-model-picker-power-slider] .Section-eHlrUZ[data-variant=orbit]').count(),1);
   const persistent=p.locator('[data-reasoning-slider][role=menuitemcheckbox]').first();
+  const keyboard=p.locator('[data-reasoning-slider][role=menuitem]').first();
   assert.equal(await persistent.count(),1);
   assert.equal(await persistent.isEnabled(),true);
   proof.sliderAccent=await p.locator('[data-model-picker-power-slider] .Range-CJS9gM').evaluateAll(nodes=>nodes.map(e=>{
@@ -148,7 +242,6 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   }));
   assert(proof.sliderAccent.length&&proof.sliderAccent.every(c=>c.fill===c.expected&&c.fill!=='rgb(2, 133, 255)'));
   proof.checks.effortAccent=true;
-  const keyboard=p.locator('[data-reasoning-slider][role=menuitem]').first();
   await keyboard.focus();
   for(let i=0;i<10;i++)await p.keyboard.press('ArrowLeft');
   proof.tiers=[];
@@ -161,7 +254,7 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitemcheckbox]')?.getAttribute('aria-checked')==='true');
   await p.keyboard.press('Escape');
   assert.equal((await send('Verify the separate Persistent infinity mode.')).reasoning.effort,'persistent');
-  await modelButton().click();await persistent.click();
+  await openEffort();await persistent.click();
   await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitemcheckbox]')?.getAttribute('aria-checked')==='false');
   const rail=await p.locator('[data-model-picker-power-slider] .Section-eHlrUZ:not([data-variant=orbit])').boundingBox();
   await p.mouse.move(rail.x+rail.width-8,rail.y+rail.height/2);
@@ -172,22 +265,58 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   proof.checks.persistentInfinityClickAndSlide=true;
   await persistent.click();
   await p.keyboard.press('Escape');
-  await modelButton().click();await keyboard.focus();
+  await openEffort();await keyboard.focus();
   for(let i=0;i<10;i++)await p.keyboard.press('ArrowLeft');
   await p.keyboard.press('Escape');
   assert(!(await send('Verify Auto omits the outbound reasoning field.')).reasoning);
   proof.checks.nineEfforts=true;
 
+  await openEffort();
+  await keyboard.focus();
+  for(let i=0;i<8;i++)await p.keyboard.press('ArrowRight');
+  const ultraFill=p.locator('[data-model-picker-power-slider] .Range-CJS9gM[data-axhub-ultra="true"]');
+  await ultraFill.waitFor({state:'attached'});
+  const ultraEffect=await ultraFill.evaluate(element=>({
+    animation:getComputedStyle(element,'::after').animationName,
+    reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,
+    shadow:getComputedStyle(element).boxShadow,
+    orbit:element.closest('[data-model-picker-power-slider]').querySelector('.Root-MhaajB')?.getAttribute('data-orbit'),
+  }));
+  assert.notEqual(ultraEffect.shadow,'none');
+  if(!ultraEffect.reducedMotion)assert.equal(ultraEffect.animation,'axhub-ultra-sweep');
+  proof.ultraEffect=ultraEffect;
+  await persistent.click();
+  await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitemcheckbox]')?.getAttribute('aria-checked')==='true');
+  const persistentUltra=await ultraFill.evaluate(element=>({
+    animation:getComputedStyle(element,'::after').animationName,
+    shadow:getComputedStyle(element).boxShadow,
+  }));
+  assert.equal(persistentUltra.animation,'none','Persistent must retain its separate native orbit without the Ultra sweep');
+  assert.equal(persistentUltra.shadow,'none');
+  await persistent.click();
+  proof.checks.ultraBarEffect=true;
+  await p.keyboard.press('Escape');
+
   proof.speed=[];
   for(const [before,after,wire] of [['off','priority','priority'],['priority','ultrafast','ultrafast'],['ultrafast','off',undefined]]){
-    await modelButton().click();
+    await openEffort();
     const speed=p.locator('[data-axhub-speed]');
     await speed.waitFor();
     assert(['off','default'].includes(before)?['off','default'].includes(await speed.getAttribute('data-axhub-speed')):
       await speed.getAttribute('data-axhub-speed')===before);
     assert.equal(await speed.isEnabled(),true);
+    const speedVisibility=await speed.evaluate(element=>{
+      const warning=element.closest('[data-ultra-warning-visible]');
+      if(warning)warning.setAttribute('data-ultra-warning-visible','true');
+      const style=getComputedStyle(element);
+      return{warning:Boolean(warning),visibility:style.visibility,pointerEvents:style.pointerEvents,
+        ariaDisabled:element.getAttribute('aria-disabled')};
+    });
+    assert.equal(speedVisibility.warning,true,'The native speed control must remain mounted under the Ultra warning gate');
+    assert.deepEqual({visibility:speedVisibility.visibility,pointerEvents:speedVisibility.pointerEvents,ariaDisabled:speedVisibility.ariaDisabled},
+      {visibility:'visible',pointerEvents:'auto',ariaDisabled:'false'});
     await speed.click();
-    if(!await speed.isVisible())await modelButton().click();
+    if(!await speed.isVisible())await openEffort();
     await p.waitForFunction(after=>{const current=document.querySelector('[data-axhub-speed]')?.dataset.axhubSpeed;
       return after==='off'?current==='off'||current==='default':current===after},after);
     await p.keyboard.press('Escape');
@@ -209,14 +338,13 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   proof.modelBeforeClaude=await p.evaluate(()=>({thread:document.documentElement.dataset.axhubThread,
     bindings:[...globalThis.__axhubNativeModels.entries()].map(([id,b])=>({id,model:b.model}))}));
   await modelButton().click();
-  await p.locator('[data-model-picker-view-toggle]:visible').click();
-  const modelChoice=p.locator('[data-active=true] [role=menuitemradio]').filter({hasText:'claude fixture · claude · Claude'});
+  await showAllModels();
+  const modelChoice=p.locator('[data-active=true] [role=menuitemradio]').filter({hasText:'claude fixture · Middle order · claude · Claude'});
   proof.modelChoices=await p.locator('[role=menu]:visible').innerText();save();
   await modelChoice.click();
   await p.locator('button[aria-haspopup]:visible').filter({hasText:'claude fixture'}).first().waitFor();
   await p.keyboard.press('Escape');
-  await modelButton().click();
-  if(!await persistent.count())await p.locator('[data-model-picker-view-toggle]:visible').click();
+  await openEffort();
   await persistent.click();
   await p.keyboard.press('Escape');
   const enabled=await send('Verify Claude Persistent with Adaptive Thinking enabled.');
@@ -269,9 +397,9 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
 
   proof.speedVisuals=[];
   const speedVisual=async theme=>{
-    for(const [state,color]of theme==='dark'?[['off','rgb(161, 161, 170)'],['priority','rgb(244, 114, 182)'],['ultrafast','rgb(196, 181, 253)']]:
-      [['off','rgb(113, 113, 122)'],['priority','rgb(219, 39, 119)'],['ultrafast','rgb(124, 58, 237)']]){
-      await modelButton().click();
+    for(const [state,color]of theme==='dark'?[['off','rgb(161, 161, 170)'],['priority','rgb(244, 114, 182)'],['ultrafast','rgb(139, 92, 246)']]:
+      [['off','rgb(113, 113, 122)'],['priority','rgb(219, 39, 119)'],['ultrafast','rgb(109, 40, 217)']]){
+      await openEffort();
       const speed=p.locator('[data-axhub-speed]');await speed.waitFor();
       const actual=await speed.evaluate(e=>({state:e.dataset.axhubSpeed,color:getComputedStyle(e).color,
         iconColor:getComputedStyle(e.querySelector('svg')).color,glow:getComputedStyle(e.querySelector('svg')).filter}));

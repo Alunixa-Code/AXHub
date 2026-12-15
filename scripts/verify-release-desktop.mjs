@@ -71,11 +71,19 @@ const server=http.createServer(async(req,res)=>{
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const store=new HubStore(home,{isEncryptionAvailable:()=>false});
 store.data.proxy.enabled=false;
-for(const [id,protocol,model,kernel]of [['openai','responses','gpt-5.4','codex'],['claude','anthropic_messages','claude-sonnet-5-5','claude']]){
+for(const [id,protocol,model,kernel]of [['openai','responses','axhub-fixture-openai','codex'],
+  ['claude','anthropic_messages','claude-sonnet-5-5','claude']]){
   store.saveProvider({id,name:id,protocol,base_url:`http://127.0.0.1:${server.address().port}/v1`,api_key:key});
-  store.saveModel({id:`${id}-fixture`,name:`${id} fixture`,provider_id:id,model,kernel});
+  store.saveModel({id:`${id}-fixture`,name:id==='openai'?'openai fixture · Zebra order':'claude fixture · Middle order',
+    provider_id:id,model,kernel});
 }
+const orderIds=Array.from({length:10},(_,index)=>`order-${String(index+1).padStart(2,'0')}`);
+for(const id of orderIds)store.saveModel({
+  id,name:`Order ${id.slice(-2)}`,provider_id:'openai',model:`fixture-${id}`,kernel:'codex',
+});
 store.data.default_model='openai-fixture';store.save();
+store.reorderModels(['openai-fixture','order-07','order-01','claude-fixture',
+  'order-10','order-02','order-09','order-03','order-08','order-04','order-06','order-05']);
 fs.writeFileSync(path.join(home,'axhub.desktop-state.json'),JSON.stringify({
   'electron-saved-workspace-roots':[path.join(directory,'workspace')],'active-workspace-roots':[path.join(directory,'workspace')],
 }));

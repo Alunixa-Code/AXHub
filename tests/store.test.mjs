@@ -41,6 +41,25 @@ test('fresh installations and removal of the last model keep the native startup 
     assert.equal(catalog()[0].slug,'axhub-setup');
   } finally {cleanup();}
 });
+test('native model/list priority preserves the Settings order from first row to last',()=>{
+  const {store,cleanup}=setup();
+  try{
+    store.saveProvider({id:'p',name:'Fixture',base_url:'https://example.test/v1',protocol:'responses'});
+    store.saveModel({id:'zebra',name:'Zulu first',provider_id:'p',model:'zulu-model',kernel:'codex'});
+    store.saveModel({id:'alpha',name:'Alpha second',provider_id:'p',model:'alpha-model',kernel:'codex'});
+    store.saveModel({id:'middle',name:'Middle third',provider_id:'p',model:'middle-model',kernel:'claude'});
+    const settingsOrder=['zebra','middle','alpha'];
+    store.reorderModels(settingsOrder);
+    const settings=store.state().selectable_models.map(model=>model.id);
+    const nativeCatalog=JSON.parse(fs.readFileSync(store.catalogFile,'utf8')).models;
+    const nativeOrder=nativeCatalog.toSorted((a,b)=>a.priority-b.priority).map(model=>model.slug);
+    assert.deepEqual(settings,settingsOrder);
+    assert.deepEqual(nativeOrder,settingsOrder);
+    assert.deepEqual(nativeCatalog.map(model=>model.priority),[0,1,2]);
+    const reopened=new HubStore(store.home,{isEncryptionAvailable:()=>false});
+    assert.deepEqual(reopened.state().selectable_models.map(model=>model.id),nativeOrder);
+  }finally{cleanup();}
+});
 const nativeBinary=process.env.AXHUB_TEST_BACKEND||path.resolve('.build/bin',process.platform==='win32'?'codex.exe':'codex');
 test('fresh and cleared configurations boot the unchanged native app-server and hot-replace the setup model',{
   skip:!fs.existsSync(nativeBinary),timeout:60000,

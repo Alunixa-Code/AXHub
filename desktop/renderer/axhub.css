@@ -135,6 +135,11 @@ html.axhub-custom-background :is(button.size-token-button-composer,button.bg-com
   overflow:hidden!important;
   --settings-row-padding-inline:calc(var(--spacing)*4)!important;
 }
+.axhub-model-order-scroll{max-height:min(64vh,680px);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.axhub-model-order-row{position:relative;transition:transform 180ms cubic-bezier(.2,0,0,1)}
+.axhub-model-order-row[data-flipping=true]{will-change:transform}
+.axhub-model-order-row[data-dragging=true]{z-index:1;opacity:.72;cursor:grabbing}
+@media(prefers-reduced-motion:reduce){.axhub-model-order-row{transition:none}}
 .axhub-appearance-page{display:block;height:100%;min-height:0;overflow:auto}
 .axhub-appearance-page>:first-child{height:auto;overflow:visible}
 .axhub-appearance-extras{box-sizing:border-box;width:100%;max-width:calc(48rem + 2*var(--padding-panel));margin:0 auto;padding:0 var(--padding-panel) var(--padding-panel)}
@@ -151,20 +156,47 @@ input[type=range]{
 [data-model-picker-power-slider]{
   --blue-400:var(--color-accent,var(--color-ring,currentColor));
 }
+/* Ultra keeps the native accent fill and adds a restrained, moving light sweep.
+   The separate Persistent orbit never receives this renderer-owned marker. */
+[data-model-picker-power-slider] .Range-CJS9gM[data-axhub-ultra="true"]{
+  position:relative;isolation:isolate;overflow:hidden;
+  box-shadow:0 0 8px rgba(124,58,237,.4),0 0 18px rgba(91,33,182,.22)
+}
+[data-model-picker-power-slider] .Range-CJS9gM[data-axhub-ultra="true"]::after{
+  content:"";position:absolute;inset:-1px;pointer-events:none;
+  background:linear-gradient(108deg,transparent 18%,rgba(196,181,253,.14) 38%,rgba(255,255,255,.82) 50%,rgba(168,85,247,.26) 58%,transparent 78%);
+  background-size:230% 100%;animation:axhub-ultra-sweep 2.6s cubic-bezier(.4,0,.2,1) infinite
+}
+[data-model-picker-power-slider]:has(.Root-MhaajB[data-orbit="true"]) .Range-CJS9gM[data-axhub-ultra="true"]{
+  box-shadow:none
+}
+[data-model-picker-power-slider]:has(.Root-MhaajB[data-orbit="true"]) .Range-CJS9gM[data-axhub-ultra="true"]::after{
+  content:none;animation:none
+}
+@keyframes axhub-ultra-sweep{from{background-position:115% 0}to{background-position:-115% 0}}
+@media(prefers-reduced-motion:reduce){
+  [data-model-picker-power-slider] .Range-CJS9gM[data-axhub-ultra="true"]::after{animation:none;background-position:50% 0}
+}
 /* Keep speed distinct from the selected effort and Appearance accent. */
 [data-axhub-speed]{
   --axhub-speed-color:#71717a;
   --axhub-speed-glow:none;
   color:var(--axhub-speed-color)!important;
   filter:none!important;
+  visibility:visible!important;
+  pointer-events:auto!important;
+}
+[data-ultra-warning-visible=true][class] [data-axhub-speed]{
+  visibility:visible!important;
+  pointer-events:auto!important;
 }
 [data-axhub-speed="priority"]{
   --axhub-speed-color:#db2777;
   --axhub-speed-glow:drop-shadow(0 0 6px rgba(219,39,119,.24));
 }
 [data-axhub-speed="ultrafast"]{
-  --axhub-speed-color:#7c3aed;
-  --axhub-speed-glow:drop-shadow(0 0 8px rgba(124,58,237,.28));
+  --axhub-speed-color:#6d28d9;
+  --axhub-speed-glow:drop-shadow(0 0 6px rgba(124,58,237,.75)) drop-shadow(0 0 14px rgba(91,33,182,.45));
 }
 :is(html[data-theme="dark"],html.dark) [data-axhub-speed]{--axhub-speed-color:#a1a1aa}
 :is(html[data-theme="dark"],html.dark) [data-axhub-speed="priority"]{
@@ -172,8 +204,8 @@ input[type=range]{
   --axhub-speed-glow:drop-shadow(0 0 6px rgba(244,114,182,.45));
 }
 :is(html[data-theme="dark"],html.dark) [data-axhub-speed="ultrafast"]{
-  --axhub-speed-color:#c4b5fd;
-  --axhub-speed-glow:drop-shadow(0 0 8px rgba(168,85,247,.55));
+  --axhub-speed-color:#8b5cf6;
+  --axhub-speed-glow:drop-shadow(0 0 6px rgba(124,58,237,.75)) drop-shadow(0 0 14px rgba(91,33,182,.45));
 }
 [data-axhub-speed] svg{
   color:inherit!important;

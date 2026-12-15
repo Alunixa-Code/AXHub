@@ -5,7 +5,7 @@ import { bindAfterHours } from './after-hours.js';
 import { About } from './axhub-about.js';
 import { BuiltinProviderSettings } from './builtin-providers.js';
 
-const { useState, useEffect, useRef, useCallback } = React;
+const { useState, useEffect, useRef, useCallback, useLayoutEffect } = React;
 const invoke = (action, data = {}) => window.axhubBridge.invoke(action, data);
 const categories = ['providers', 'builtins', 'models', 'claude', 'imageGeneration', 'videoGeneration', 'modelOrder', 'instructions', 'developer', 'accounts', 'runtime', 'about'];
 const kernels = [['codex', 'Codex'], ['claude', 'Claude Code'], ['dsh', 'DSH'], ['agy', 'AGY (Antigravity)'], ['custom', 'Custom']];
@@ -169,7 +169,115 @@ function MediaProviders({ kind, state, tr, run }) {
 function ModelOrder({state,tr,run}) {
   const models=state.selectable_models??state.models??[];
   const ids=models.map(model=>model.id);
-  const order=ids;
+  const idsKey=ids.join('\0');
+  const [order,setOrder]=useState(ids);
+  const [dragged,setDragged]=useState(null);
+  const orderRef=useRef(order), listRef=useRef(null), rows=useRef(new Map());
+  const drag=useRef({id:null,origin:null,pointerY:0,frame:0});
+  const beforeFlip=useRef(null), flipFrames=useRef(new Set());
+  orderRef.current=order;
+  useEffect(()=>setOrder(current=>current.join('\0')===idsKey?current:ids),[idsKey]);
+  const stopAutoScroll=()=>{
+    if(drag.current.frame)cancelAnimationFrame(drag.current.frame);
+    drag.current.frame=0;
+    listRef.current?.removeAttribute('data-auto-scrolling');
+  };
+  const clearFlip=()=>{
+    for(const frame of flipFrames.current)cancelAnimationFrame(frame);
+    flipFrames.current.clear();
+    for(const row of rows.current.values()){
+      row.removeAttribute('data-flipping');
+      row.style.removeProperty('transform');
+      row.style.removeProperty('transition');
+    }
+  };
+  const scrollFrame=()=>{
+    const active=drag.current, list=listRef.current;
+    if(active.id==null||!list)return;
+    const rect=list.getBoundingClientRect(),hot=56;
+    const topDistance=Math.max(0,rect.top)+hot-active.pointerY;
+    const bottomDistance=active.pointerY-(Math.min(innerHeight,rect.bottom)-hot);
+    let velocity=0;
+    if(topDistance>0)velocity=-Math.ceil(2+Math.min(2,topDistance/hot)*10);
+    else if(bottomDistance>0)velocity=Math.ceil(2+Math.min(2,bottomDistance/hot)*10);
+    if(velocity){
+      const previous=list.scrollTop;
+      list.scrollTop+=velocity;
+      if(list.scrollTop!==previous)list.setAttribute('data-auto-scrolling','true');
+      else list.removeAttribute('data-auto-scrolling');
+    }else list.removeAttribute('data-auto-scrolling');
+    active.frame=requestAnimationFrame(scrollFrame);
+  };
+  const scheduleAutoScroll=event=>{
+    drag.current.pointerY=event.clientY;
+    if(!drag.current.frame)drag.current.frame=requestAnimationFrame(scrollFrame);
+  };
+  const setOrdered=next=>{
+    if(next.length===orderRef.current.length&&next.every((id,index)=>id===orderRef.current[index]))return;
+    beforeFlip.current=new Map([...rows.current].map(([id,row])=>[id,row.getBoundingClientRect().top]));
+    orderRef.current=next;
+    setOrder(next);
+  };
+  useLayoutEffect(()=>{
+    const previous=beforeFlip.current;
+    beforeFlip.current=null;
+    if(!previous||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    clearFlip();
+    for(const [id,row]of rows.current){
+      const from=previous.get(id),to=row.getBoundingClientRect().top;
+      if(from==null||Math.abs(from-to)<1)continue;
+      row.style.transition='none';
+      row.style.transform=`translateY(${from-to}px)`;
+      row.setAttribute('data-flipping','true');
+      void row.offsetWidth;
+      row.style.removeProperty('transition');
+      const frame=requestAnimationFrame(()=>{
+        flipFrames.current.delete(frame);
+        row.style.removeProperty('transform');
+      });
+      flipFrames.current.add(frame);
+    }
+  },[order.join('\0')]);
+  useEffect(()=>()=>{
+    stopAutoScroll();
+    clearFlip();
+  },[]);
+  useEffect(()=>{
+    if(dragged==null)return;
+    const end=()=>finishDrag(true);
+    const cancel=event=>{if(event.key==='Escape')finishDrag(true);};
+    document.addEventListener('dragover',scheduleAutoScroll);
+    document.addEventListener('drop',end);
+    document.addEventListener('dragend',end);
+    document.addEventListener('keydown',cancel);
+    return()=>{
+      document.removeEventListener('dragover',scheduleAutoScroll);
+      document.removeEventListener('drop',end);
+      document.removeEventListener('dragend',end);
+      document.removeEventListener('keydown',cancel);
+    };
+  },[dragged]);
+  function finishDrag(restore=false){
+    const active=drag.current;
+    if(active.id==null)return;
+    stopAutoScroll();
+    clearFlip();
+    if(restore&&active.origin)setOrdered(active.origin);
+    active.id=null;active.origin=null;
+    setDragged(null);
+  }
+  function drop(id){
+    const active=drag.current;
+    if(active.id==null)return;
+    const next=[...orderRef.current];
+    const index=next.indexOf(id);
+    if(index<0){finishDrag(true);return;}
+    const droppedOrder=next;
+    const origin=active.origin;
+    active.id=null;active.origin=null;
+    stopAutoScroll();clearFlip();setDragged(null);
+    run('reorder-models',{order:droppedOrder}).catch(()=>setOrdered(origin));
+  }
   async function move(index,delta){
     const next=[...order],target=index+delta;
     if(target<0||target>=next.length)return;
@@ -177,16 +285,36 @@ function ModelOrder({state,tr,run}) {
     await run('reorder-models',{order:next});
   }
   return h(Group,null,h(Group.Header,{title:tr('modelOrder'),subtitle:tr('modelOrderSub')}),
-    h(Block,null,...order.map((id,index)=>{
+    h(Block,null,h('div',{ref:listRef,className:'axhub-model-order-scroll','data-model-order-list':true},...order.map((id,index)=>{
       const model=models.find(value=>value.id===id);
       if(!model)return null;
       const kind=model.image_generation?tr('mediaImage'):model.video_generation?tr('mediaVideo'):tr('mediaTextModel');
       const provider=model.media_provider_name??state.providers.find(provider=>provider.id===model.provider_id)?.name??model.provider_id;
       const row=h(Row,{key:id,label:`${index+1}. ${model.name??model.display_name}`,description:`${kind}${provider?` · ${provider}`:''}`,
         control:actions(button(tr('moveUp'),()=>move(index,-1),{disabled:index===0}),button(tr('moveDown'),()=>move(index,1),{disabled:index===order.length-1}))});
-      return h('div',{key:id,draggable:true,onDragStart:event=>event.dataTransfer.setData('text/plain',id),
-        onDragOver:event=>event.preventDefault(),onDrop:event=>{event.preventDefault();const from=order.indexOf(event.dataTransfer.getData('text/plain'));if(from<0)return;const next=[...order];next.splice(index,0,next.splice(from,1)[0]);run('reorder-models',{order:next}).catch(()=>{});}},row);
-    })),
+      return h('div',{key:id,ref:element=>{
+          if(element)rows.current.set(id,element);
+          else rows.current.delete(id);
+        },
+        className:'axhub-model-order-row','data-model-order-id':id,'data-dragging':dragged===id?true:undefined,
+        draggable:true,onDragStart:event=>{
+          if(event.target.closest('button,a,input,select,textarea')){event.preventDefault();return;}
+          drag.current={id,origin:[...orderRef.current],pointerY:event.clientY,frame:0};
+          event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',id);
+          setDragged(id);scheduleAutoScroll(event);
+        },onDragOver:event=>{
+          event.preventDefault();event.dataTransfer.dropEffect='move';scheduleAutoScroll(event);
+          const current=orderRef.current,from=current.indexOf(drag.current.id),target=current.indexOf(id);
+          if(from<0||target<0||from===target)return;
+          const bounds=event.currentTarget.getBoundingClientRect();
+          let destination=target+(event.clientY>bounds.top+bounds.height/2?1:0);
+          if(from<destination)destination--;
+          destination=Math.max(0,Math.min(current.length-1,destination));
+          if(destination===from)return;
+          const next=[...current], [moved]=next.splice(from,1);next.splice(destination,0,moved);setOrdered(next);
+        },onDrop:event=>{event.preventDefault();drop(id);},onDragEnd:()=>finishDrag(true),
+        onTransitionEnd:event=>{if(event.target===event.currentTarget&&event.propertyName==='transform')event.currentTarget.removeAttribute('data-flipping');}},row);
+    }))),
     button(tr('modelOrderReset'),()=>run('reset-model-order'))
   );
 }

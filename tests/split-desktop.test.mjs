@@ -27,6 +27,7 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
     'split-native-reasoning-language-setting','split-model-catalog-and-native-i18n',
     'split-native-menu-body-portal','split-native-settings-registry-and-portals',
     'axhub-split-renderer-branding','split-host-startup-and-updater',
+    'split-ultra-slider-effect',
   ])assert(entries.has(id),`Missing required split-renderer patch ${id}`);
   const asset=name=>asar.extractFile(webview,path.join('webview','assets','async',name)).toString('utf8');
   const nav=asset('610328.76ea21ce4f.js');
@@ -41,6 +42,12 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
   assert(effort.includes('if(globalThis.axhubBridge)return null;'),'Upstream update recovery must not render in AXHub');
   assert(effort.includes('new Proxy(D.d'),'Upstream update service calls must remain unavailable in AXHub');
   const composer=asset('440541.547c4916e6.js');
+  assert(composer.includes('if(ta&&!(globalThis.axhubBridge&&l9==="local")){let e=new Intl.Collator'),
+    'AXHub local model picker must preserve the backend catalog order rather than alphabetically sorting it');
+  for(const [bridge,host,expected]of [[{},'local',false],[{},'remote',true],[undefined,'local',true]]){
+    assert.equal(vm.runInNewContext('ta&&!(globalThis.axhubBridge&&l9==="local")',
+      {axhubBridge:bridge,l9:host,ta:true}),expected);
+  }
   const unlock='if(globalThis.axhubBridge&&l9==="local")nT=new Set(p._.options);';
   assert(composer.includes(unlock),'Local picker eligibility must include Max despite upstream four-stop preferences');
   for(const host of ['local','remote']){
@@ -66,6 +73,10 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
     'Selecting Auto must have a valid native effort icon component');
   assert(asset('491653.440caa1080.js').includes('"data-axhub-speed":J??"off"'),
     'The actual split popover must expose the unlocked native speed cycle');
+  assert(asset('491653.440caa1080.js').includes('"aria-disabled":!1,"data-fast-mode-enabled":J!=null&&J!=="default","data-max-power-selection":J==="ultrafast"'),
+    'The split speed cycle must expose an enabled control and synchronize both native state markers');
+  assert(asset('491653.440caa1080.js').includes('"data-axhub-ultra":globalThis.axhubBridge&&b===T?"true":void 0'),
+    'The Ultra fill must receive its visual-effect marker only at the final normal effort stop');
   assert(asset('526419.962d13c712.js').includes('/* AXHub local speed policy */'),
     'Local third-party speed choices must survive the service tier policy');
   for(const file of ['970561.2d4105351c.js','609687.8ccf759165.js','729004.69b3e97eb0.js','526419.962d13c712.js'])
@@ -108,6 +119,9 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
   const bodyMenu=asset('667577.aea7d0a2b5.js');
   assert(bodyMenu.includes('container:globalThis.axhubBridge?document.body'));
   const css=asar.extractFile(webview,path.join('webview','assets','axhub.css')).toString('utf8');
+  assert(css.includes('.Range-CJS9gM[data-axhub-ultra="true"]::after'));
+  assert(css.includes('@keyframes axhub-ultra-sweep'));
+  assert(css.includes('--axhub-speed-color:#8b5cf6'));
   assert(css.includes('body [data-radix-popper-content-wrapper]'));
   assert(css.includes('color-mix(in srgb,var(--axhub-surface-base) 72%,transparent)'));
   assert(css.includes('accent-color:var(--color-accent,var(--color-ring,currentColor))'));

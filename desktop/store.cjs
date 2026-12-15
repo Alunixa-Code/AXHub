@@ -362,7 +362,9 @@ class HubStore {
         Number(BigInt(model.context_window)*BigInt(percent)/100n);
       model.supported_in_api=true;
       model.visibility='list';
-      model.priority=models.length-index;
+      // Native model/list sorts by ascending priority. Keep its order identical
+      // to selectableModels(), which is also what Settings renders.
+      model.priority=index;
       model.is_default=configured.id===(this.data.default_model||models[0].id);
       model.default_reasoning_level='medium';
       model.supported_reasoning_levels=['auto','none','minimal','low','medium','high','xhigh','max','ultra','persistent']
