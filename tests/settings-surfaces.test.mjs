@@ -12,7 +12,7 @@ test('settings borders, native effort fill and zero-size hover anchors retain th
   assert(executablePath,'A local Chromium browser is required');
   const browser=await chromium.launch({headless:true,executablePath});
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:1000,height:700}});
+  const page=await browser.newPage({viewport:{width:1000,height:700},reducedMotion:'no-preference'});
   const css=fs.readFileSync(new URL('../desktop/renderer/axhub.css',import.meta.url),'utf8');
   await page.setContent(`<!doctype html><style>
     :root{--spacing:4px;--color-border:rgb(120,120,120);--color-accent:rgb(140,60,200);--color-background-panel:rgb(32,32,36);--gray-50:#202024;--app-color-text-foreground:#ddd;--radius-2xl:16px}
@@ -56,7 +56,7 @@ test('settings borders, native effort fill and zero-size hover anchors retain th
     assert(anchor.x>=260&&anchor.x<300&&anchor.y>=320&&anchor.y<360,JSON.stringify(anchor));
     await page.evaluate(()=>document.querySelector('[popover]').hidePopover());
   }
-  await page.setContent(`<style>
+  await page.setContent(`<!doctype html><style>
     :root{--padding-panel:20px}body{margin:0}
     #host{height:350px;display:flex;flex-direction:column}
     .native-page{display:flex;flex-direction:column;height:100%;min-height:0;overflow:hidden}
@@ -71,7 +71,12 @@ test('settings borders, native effort fill and zero-size hover anchors retain th
   assert.equal(await page.evaluate(()=>window.accentClicked),true);
   assert(await page.locator('.native-page').evaluate(e=>e.getBoundingClientRect().height>50));
   assert(await page.locator('.axhub-appearance-page').evaluate(e=>e.scrollHeight>e.clientHeight));
-  await page.setContent(`<style>.ViewControls[data-ultra-warning-visible=true] [data-axhub-speed]{visibility:hidden!important;pointer-events:none!important}</style><style>${css}</style>
+  await page.setContent(`<!doctype html><style>
+    :root{--color-accent:rgb(140,60,200)}
+    .Root-MhaajB{position:relative;width:300px;height:24px}
+    .Range-CJS9gM{position:absolute;display:block;width:140px;height:24px}
+    .ViewControls[data-ultra-warning-visible=true] [data-axhub-speed]{visibility:hidden!important;pointer-events:none!important}
+  </style><style>${css}</style>
     <div class="ViewControls" data-ultra-warning-visible="true"><button data-axhub-speed="off"><svg width="16" height="16" fill="currentColor"><path d="M8 0L2 9h5l-1 7 8-10H9z"/></svg></button></div>
     <div data-model-picker-power-slider data-axhub-ultra="true"><div class="Root-MhaajB" data-orbit="false"><span class="Range-CJS9gM"></span></div></div>
     <div data-model-picker-power-slider><div class="Root-MhaajB" data-orbit="true"><span id="persistent-range" class="Range-CJS9gM"></span></div></div>`);
@@ -102,4 +107,13 @@ test('settings borders, native effort fill and zero-size hover anchors retain th
   }));
   assert.equal(persistent.animation,'none');
   assert.equal(persistent.shadow,'none');
+  assert.equal(await page.evaluate(()=>document.compatMode),'CSS1Compat');
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const reduced=await page.locator('[data-axhub-ultra="true"] .Range-CJS9gM').evaluate(e=>({
+    animation:getComputedStyle(e,'::after').animationName,shadow:getComputedStyle(e).boxShadow,
+    rect:e.getBoundingClientRect().toJSON(),
+  }));
+  assert.equal(reduced.animation,'none');
+  assert.notEqual(reduced.shadow,'none');
+  assert.equal(reduced.rect.width,140);assert.equal(reduced.rect.height,24);
 });

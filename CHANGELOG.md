@@ -1,3 +1,11 @@
+# AXHub 0.1.32
+
+- Fix the three-platform Ultra visual regression test by keeping reused browser fixtures in standards mode with explicit native rail geometry.
+- Verify the animated Ultra sweep with normal motion and the retained static glow with reduced motion, while keeping Persistent's separate orbit unchanged.
+- Retain all v0.1.31 model ordering, animated drag-and-drop, Ultra rail, speed cycling and royal-violet styling fixes.
+
+---
+
 # AXHub 0.1.31
 
 - Keep the Settings model order identical to the native composer picker by using ascending catalog priorities and preserving local catalog order in the native model list.
