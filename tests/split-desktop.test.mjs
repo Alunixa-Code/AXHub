@@ -100,6 +100,7 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
     if(source.includes('Failed to set service tier')){
       speedCopies++;
       assert(source.includes('/* AXHub local speed policy */'),`Unpatched lazy speed policy: ${entry}`);
+      assert(source.includes('/* AXHub local draft speed */'),`Local draft speed persistence missing: ${entry}`);
       assert.equal(patchSplitSpeedPolicy(source),source);
     }
     if(!source.includes('composer.mode.local.reasoning.none.label'))continue;

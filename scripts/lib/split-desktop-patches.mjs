@@ -116,9 +116,14 @@ export function patchSplitSpeedPolicy(source) {
   if(!source.includes('Failed to set service tier')||source.includes('/* AXHub local speed policy */'))return source;
   const tree=parse(source,{ecmaVersion:'latest',sourceType:'module'});
   let module;
+  const runtimeFunctions=[];
   const visit=node=>{
     if(!node||typeof node!=='object')return;
     if(node.type==='Property'&&(node.key.name??node.key.value)==='gAqY')module=node.value;
+    if(node.type==='FunctionDeclaration'){
+      const body=source.slice(node.start,node.end);
+      if(body.includes('confirmedNewThreadServiceTier:')&&body.includes('serviceTierForRequest:'))runtimeFunctions.push(node);
+    }
     for(const value of Object.values(node)){if(Array.isArray(value))value.forEach(visit);else if(value?.type)visit(value);}
   };
   visit(tree);
@@ -131,13 +136,21 @@ export function patchSplitSpeedPolicy(source) {
   const anchor=code.match(/let ([\w$]+)=([\w$]+)\?\.serviceTier\?\?null;return ([\w$]+)\[64\]/);
   const gate=code.match(/if\(!\(0,([\w$]+)\.uw\)\(([\w$]+),([\w$]+)\)\)return!1;/);
   const setterHost=code.match(/serviceTierSettings:[\w$]+,hasManagedNewThreadSettings:[\w$]+,hostId:([\w$]+),configHostId:/)?.[1];
-  if(!fields||!runtime||!latest||!anchor||!gate||!setterHost||!alias('l2g8')||!alias('ER5p'))throw Error('Split speed policy bindings changed');
+  const saved=code.match(/savedDefaultServiceTier:([\w$]+),latestThreadServiceTier:/)?.[1];
+  const draftUpdate=code.match(/let ([\w$]+)=null==([\w$]+)&&([\w$]+)&&\(([\w$]+)\|\|null!=([\w$]+)\|\|null!=([\w$]+)\.serviceTier\);/);
+  const runtimeFunction=runtimeFunctions.find(node=>node.start>=module.start&&node.end<=module.end
+    &&anchor&&source.slice(node.start,node.end).includes(anchor[0]));
+  if(!fields||!runtime||!latest||!anchor||!gate||!setterHost||!saved||!draftUpdate||!runtimeFunction
+    ||!alias('l2g8')||!alias('ER5p'))throw Error('Split speed policy bindings changed');
+  const [thread,settings,draft]=runtimeFunction.params.map(parameter=>parameter.name);
   const [,options,loading,selected,forModel,forRequest]=fields;
   const [,models,host,access]=runtime;
   const pending=anchor[2];
-  const policy=`/* AXHub local speed policy */if(globalThis.axhubBridge&&${host}==="local"){let axTier=${pending}?${pending}.serviceTier:t.serviceTier!==void 0?t.serviceTier:${latest}??null;${forRequest}=axTier;${selected}=axTier;${forModel}=()=>axTier;${options}=(0,${alias('l2g8')}.HN)((0,${alias('ER5p')}.bs)(${models},t.model));${access}=true;${loading}=false}`;
+  const policy=`/* AXHub local speed policy */if(globalThis.axhubBridge&&${host}==="local"){let axTier=(${pending}?${pending}.serviceTier:${settings}.serviceTier!==void 0?${settings}.serviceTier:${thread}==null&&${draft}!=null?${draft}.value:${latest}!==void 0?${latest}:${saved})??null;if(axTier===(0,${alias('l2g8')}.Q7)(null)||axTier==="default")axTier=null;${forRequest}=axTier;${selected}=axTier;${forModel}=()=>axTier;${options}=(0,${alias('l2g8')}.HN)((0,${alias('ER5p')}.bs)(${models},${settings}.model));${access}=true;${loading}=false}`;
   code=code.replace(anchor[0],()=>policy+anchor[0]);
   code=code.replace(gate[0],()=>`if(!(globalThis.axhubBridge&&${setterHost}==="local")&&!\(0,${gate[1]}.uw\)(${gate[2]},${gate[3]}))return!1;`);
+  const [,draftFlag,draftThread,isNew,managed,account,draftState]=draftUpdate;
+  code=code.replace(draftUpdate[0],()=>`/* AXHub local draft speed */let ${draftFlag}=null==${draftThread}&&${isNew}&&(globalThis.axhubBridge&&${setterHost}==="local"||${managed}||null!=${account}||null!=${draftState}.serviceTier);`);
   return source.slice(0,module.start)+code+source.slice(module.end);
 }
 
