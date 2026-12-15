@@ -75,7 +75,7 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
     'The actual split popover must expose the unlocked native speed cycle');
   assert(asset('491653.440caa1080.js').includes('"aria-disabled":!1,"data-fast-mode-enabled":J!=null&&J!=="default","data-max-power-selection":J==="ultrafast"'),
     'The split speed cycle must expose an enabled control and synchronize both native state markers');
-  assert(asset('491653.440caa1080.js').includes('"data-axhub-ultra":globalThis.axhubBridge&&b===T?"true":void 0'),
+  assert(asset('491653.440caa1080.js').includes('"data-axhub-ultra":globalThis.axhubBridge&&tC?.reasoningEffort==="ultra"?"true":void 0'),
     'The Ultra fill must receive its visual-effect marker only at the final normal effort stop');
   assert(asset('526419.962d13c712.js').includes('/* AXHub local speed policy */'),
     'Local third-party speed choices must survive the service tier policy');
@@ -119,7 +119,7 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
   const bodyMenu=asset('667577.aea7d0a2b5.js');
   assert(bodyMenu.includes('container:globalThis.axhubBridge?document.body'));
   const css=asar.extractFile(webview,path.join('webview','assets','axhub.css')).toString('utf8');
-  assert(css.includes('.Range-CJS9gM[data-axhub-ultra="true"]::after'));
+  assert(css.includes('[data-axhub-ultra="true"] .Range-CJS9gM::after'));
   assert(css.includes('@keyframes axhub-ultra-sweep'));
   assert(css.includes('--axhub-speed-color:#8b5cf6'));
   assert(css.includes('body [data-radix-popper-content-wrapper]'));

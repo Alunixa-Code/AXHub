@@ -162,8 +162,13 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   const edgeY=Math.min(listBounds.y+listBounds.height-8,await p.evaluate(()=>innerHeight-8));
   await dragList.evaluate(list=>{
     window.__axhubFlipObserved=false;
+    window.__axhubDisplacements=[];
     const observer=new MutationObserver(records=>{
-      if(records.some(record=>record.target.matches('[data-flipping="true"]')))window.__axhubFlipObserved=true;
+      for(const record of records)if(record.target.matches('[data-flipping="true"]')){
+        window.__axhubFlipObserved=true;
+        const transform=getComputedStyle(record.target).transform;
+        if(transform!=='none'&&transform!=='matrix(1, 0, 0, 1, 0, 0)')window.__axhubDisplacements.push(transform);
+      }
     });
     observer.observe(list,{subtree:true,attributes:true,attributeFilter:['data-flipping']});
     window.__axhubFlipObserver=observer;
@@ -183,9 +188,11 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   proof.modelDragTransforms=await dragRows.evaluateAll(rows=>rows.filter(row=>
     row.hasAttribute('data-flipping')||row.getAnimations().some(animation=>animation.playState==='running'&&animation.transitionProperty==='transform')).length);
   proof.modelFlipObserved=await p.evaluate(()=>window.__axhubFlipObserved);
+  proof.modelDisplacements=await p.evaluate(()=>window.__axhubDisplacements);
   proof.modelEdgeTarget=edgeTarget;
   assert(proof.modelDragTransforms>0,'Dragging must visibly displace neighboring rows with FLIP transforms');
   assert.equal(proof.modelFlipObserved,true,'The packaged renderer must emit FLIP displacement state during drag-over');
+  assert(proof.modelDisplacements.length>0,'Neighboring rows must have actual nonzero CSS displacement transforms');
   await delay(500);
   proof.modelAutoScroll=await dragList.evaluate(element=>element.scrollTop);
   assert(proof.modelAutoScroll>0,'Dragging in the bottom edge zone must auto-scroll the settings model list');
@@ -205,6 +212,22 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   const droppedOrder=await invoke('state').then(state=>state.selectable_models.map(model=>model.id));
   assert.deepEqual(droppedOrder,previewOrder,'Dropping a model must persist the previewed order');
   proof.draggedOrder=droppedOrder;
+  await dragRows.last().evaluate((row,pointerY)=>{
+    window.__axhubDragTransfer=new DataTransfer();
+    row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:window.__axhubDragTransfer,clientY:pointerY}));
+  },edgeY);
+  await p.waitForFunction(()=>Boolean(document.querySelector('[data-dragging="true"]')));
+  await p.evaluate(pointerY=>document.body.dispatchEvent(new DragEvent('dragover',{
+    bubbles:true,cancelable:true,dataTransfer:window.__axhubDragTransfer,clientY:pointerY,
+  })),listBounds.y-40);
+  await p.waitForFunction(previous=>document.querySelector('[data-model-order-list]').scrollTop<previous,proof.modelAutoScroll);
+  await p.keyboard.press('Escape');
+  await p.waitForFunction(()=>!document.querySelector('[data-dragging="true"]')&&!document.querySelector('[data-auto-scrolling]'));
+  const cancelledScroll=await dragList.evaluate(element=>element.scrollTop);
+  await delay(100);
+  assert.equal(await dragList.evaluate(element=>element.scrollTop),cancelledScroll,'Cancelling must stop the edge-scroll frame');
+  assert.deepEqual(await invoke('state').then(state=>state.selectable_models.map(model=>model.id)),droppedOrder);
+  proof.modelTopEdgeAndCancel=true;
   proof.checks.modelDragFlipAndEdgeScroll=true;save();
   await back();
 
@@ -274,25 +297,30 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await openEffort();
   await keyboard.focus();
   for(let i=0;i<8;i++)await p.keyboard.press('ArrowRight');
-  const ultraFill=p.locator('[data-model-picker-power-slider] .Range-CJS9gM[data-axhub-ultra="true"]');
+  const ultraFill=p.locator('[data-model-picker-power-slider][data-axhub-ultra="true"] .Range-CJS9gM');
   await ultraFill.waitFor({state:'attached'});
   const ultraEffect=await ultraFill.evaluate(element=>({
     animation:getComputedStyle(element,'::after').animationName,
     reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches,
     shadow:getComputedStyle(element).boxShadow,
+    rect:element.getBoundingClientRect().toJSON(),
+    position:getComputedStyle(element).position,
     orbit:element.closest('[data-model-picker-power-slider]').querySelector('.Root-MhaajB')?.getAttribute('data-orbit'),
   }));
   assert.notEqual(ultraEffect.shadow,'none');
+  assert(ultraEffect.rect.width>100&&ultraEffect.rect.height>=20,'Ultra must retain a full native effort fill');
+  assert.equal(ultraEffect.position,'absolute');
   if(!ultraEffect.reducedMotion)assert.equal(ultraEffect.animation,'axhub-ultra-sweep');
   proof.ultraEffect=ultraEffect;
   await persistent.click();
   await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitemcheckbox]')?.getAttribute('aria-checked')==='true');
-  const persistentUltra=await ultraFill.evaluate(element=>({
-    animation:getComputedStyle(element,'::after').animationName,
-    shadow:getComputedStyle(element).boxShadow,
-  }));
-  assert.equal(persistentUltra.animation,'none','Persistent must retain its separate native orbit without the Ultra sweep');
-  assert.equal(persistentUltra.shadow,'none');
+  assert.equal(await p.locator('[data-model-picker-power-slider]').getAttribute('data-axhub-ultra'),null);
+  await p.locator('[data-model-picker-power-slider] .Root-MhaajB[data-orbit="true"] .Orbit-iNLGlK').waitFor();
+  const persistentRanges=await p.locator('[data-model-picker-power-slider] .Range-CJS9gM').evaluateAll(elements=>elements.map(element=>({
+    animation:getComputedStyle(element,'::after').animationName,shadow:getComputedStyle(element).boxShadow,
+  })));
+  assert(persistentRanges.every(range=>range.animation==='none'&&range.shadow==='none'),
+    'Persistent must retain its separate native orbit without the Ultra sweep');
   await persistent.click();
   proof.checks.ultraBarEffect=true;
   await p.keyboard.press('Escape');

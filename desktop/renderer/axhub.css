@@ -158,24 +158,24 @@ input[type=range]{
 }
 /* Ultra keeps the native accent fill and adds a restrained, moving light sweep.
    The separate Persistent orbit never receives this renderer-owned marker. */
-[data-model-picker-power-slider] .Range-CJS9gM[data-axhub-ultra="true"]{
-  position:relative;isolation:isolate;overflow:hidden;
+[data-model-picker-power-slider][data-axhub-ultra="true"] .Range-CJS9gM{
+  isolation:isolate;overflow:hidden;
   box-shadow:0 0 8px rgba(124,58,237,.4),0 0 18px rgba(91,33,182,.22)
 }
-[data-model-picker-power-slider] .Range-CJS9gM[data-axhub-ultra="true"]::after{
+[data-model-picker-power-slider][data-axhub-ultra="true"] .Range-CJS9gM::after{
   content:"";position:absolute;inset:-1px;pointer-events:none;
   background:linear-gradient(108deg,transparent 18%,rgba(196,181,253,.14) 38%,rgba(255,255,255,.82) 50%,rgba(168,85,247,.26) 58%,transparent 78%);
   background-size:230% 100%;animation:axhub-ultra-sweep 2.6s cubic-bezier(.4,0,.2,1) infinite
 }
-[data-model-picker-power-slider]:has(.Root-MhaajB[data-orbit="true"]) .Range-CJS9gM[data-axhub-ultra="true"]{
+[data-model-picker-power-slider]:has(.Root-MhaajB[data-orbit="true"]) .Range-CJS9gM{
   box-shadow:none
 }
-[data-model-picker-power-slider]:has(.Root-MhaajB[data-orbit="true"]) .Range-CJS9gM[data-axhub-ultra="true"]::after{
+[data-model-picker-power-slider]:has(.Root-MhaajB[data-orbit="true"]) .Range-CJS9gM::after{
   content:none;animation:none
 }
 @keyframes axhub-ultra-sweep{from{background-position:115% 0}to{background-position:-115% 0}}
 @media(prefers-reduced-motion:reduce){
-  [data-model-picker-power-slider] .Range-CJS9gM[data-axhub-ultra="true"]::after{animation:none;background-position:50% 0}
+  [data-model-picker-power-slider][data-axhub-ultra="true"] .Range-CJS9gM::after{animation:none;background-position:50% 0}
 }
 /* Keep speed distinct from the selected effort and Appearance accent. */
 [data-axhub-speed]{

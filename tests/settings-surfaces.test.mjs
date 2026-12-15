@@ -73,8 +73,8 @@ test('settings borders, native effort fill and zero-size hover anchors retain th
   assert(await page.locator('.axhub-appearance-page').evaluate(e=>e.scrollHeight>e.clientHeight));
   await page.setContent(`<style>.ViewControls[data-ultra-warning-visible=true] [data-axhub-speed]{visibility:hidden!important;pointer-events:none!important}</style><style>${css}</style>
     <div class="ViewControls" data-ultra-warning-visible="true"><button data-axhub-speed="off"><svg width="16" height="16" fill="currentColor"><path d="M8 0L2 9h5l-1 7 8-10H9z"/></svg></button></div>
-    <div data-model-picker-power-slider><div class="Root-MhaajB" data-orbit="false"><span class="Range-CJS9gM" data-axhub-ultra="true"></span></div></div>
-    <div data-model-picker-power-slider><div class="Root-MhaajB" data-orbit="true"><span id="persistent-range" class="Range-CJS9gM" data-axhub-ultra="true"></span></div></div>`);
+    <div data-model-picker-power-slider data-axhub-ultra="true"><div class="Root-MhaajB" data-orbit="false"><span class="Range-CJS9gM"></span></div></div>
+    <div data-model-picker-power-slider><div class="Root-MhaajB" data-orbit="true"><span id="persistent-range" class="Range-CJS9gM"></span></div></div>`);
   for(const theme of ['light','dark'])for(const state of ['off','priority','ultrafast']){
     const actual=await page.locator('[data-axhub-speed]').evaluate((e,{theme,state})=>{
       document.documentElement.dataset.theme=theme;e.dataset.axhubSpeed=state;
@@ -88,7 +88,7 @@ test('settings borders, native effort fill and zero-size hover anchors retain th
       visibility:getComputedStyle(e).visibility,pointerEvents:getComputedStyle(e).pointerEvents,
     })),{visibility:'visible',pointerEvents:'auto'});
   }
-  const ultra=await page.locator('[data-axhub-ultra="true"]').first().evaluate(e=>({
+  const ultra=await page.locator('[data-axhub-ultra="true"] .Range-CJS9gM').first().evaluate(e=>({
     animation:getComputedStyle(e,'::after').animationName,
     fill:getComputedStyle(e).backgroundColor,
     shadow:getComputedStyle(e).boxShadow,

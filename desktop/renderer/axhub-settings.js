@@ -209,6 +209,7 @@ function ModelOrder({state,tr,run}) {
     active.frame=requestAnimationFrame(scrollFrame);
   };
   const scheduleAutoScroll=event=>{
+    if(drag.current.id==null)return;
     drag.current.pointerY=event.clientY;
     if(!drag.current.frame)drag.current.frame=requestAnimationFrame(scrollFrame);
   };
