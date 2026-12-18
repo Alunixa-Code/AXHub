@@ -7,6 +7,7 @@
 - Keep appended developer context in conversation order and use deterministic Anthropic tool/schema serialization with two sliding message cache boundaries, preserving signed and redacted thinking blocks.
 - Add native HTTP and compiled app-server regressions for context thresholds, all reasoning tiers, compaction, consecutive cache prefixes and bundled gateway pass-through.
 - Trim private user-home paths from the Windows backend's native TLS-library diagnostic constants before packaging.
+- Close inherited Windows stderr pipes after packaged desktop acceptance so successful release checks exit cleanly.
 
 ---
 

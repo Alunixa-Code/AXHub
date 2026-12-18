@@ -140,6 +140,9 @@ try{
   if(child){
     for(let i=0;i<30&&child.exitCode===null;i++)await delay(100);
     if(child.exitCode===null)try{execFileSync('taskkill.exe',['/PID',String(child.pid),'/T','/F'],{windowsHide:true,stdio:'ignore',timeout:5000})}catch{}
+    // Windows helper descendants may retain stderr after the desktop exits.
+    // Assertions and shutdown are complete; release our end of that pipe.
+    child.stderr.destroy();
   }
   server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
   fs.writeFileSync(path.join(directory,'desktop.stderr.log'),stderr);
