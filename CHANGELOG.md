@@ -6,6 +6,7 @@
 - Retry an explicit adaptive-thinking compatibility rejection once before streaming, retaining the provider endpoint, authentication and conversation history.
 - Keep appended developer context in conversation order and use deterministic Anthropic tool/schema serialization with two sliding message cache boundaries, preserving signed and redacted thinking blocks.
 - Add native HTTP and compiled app-server regressions for context thresholds, all reasoning tiers, compaction, consecutive cache prefixes and bundled gateway pass-through.
+- Trim private user-home paths from the Windows backend's native TLS-library diagnostic constants before packaging.
 
 ---
 
