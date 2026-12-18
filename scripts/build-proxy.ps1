@@ -12,6 +12,8 @@ $overlay = $null
 try {
     $overlay = (& node (Join-Path $root 'scripts\proxy-overlay.mjs') create).Trim()
     if ($LASTEXITCODE -ne 0 -or !$overlay) { throw 'Could not prepare the pinned loopback OAuth callback patch' }
+    & $go test -p 4 -overlay $overlay ./internal/registry ./internal/runtime/executor -run '^TestAXHubClaude' -count=1
+    if ($LASTEXITCODE -ne 0) { throw 'Claude protocol gateway regressions failed' }
     & $go build -trimpath -overlay $overlay -ldflags "-s -w -X main.Version=axhub-$version" -o "$root\.build\bin\CLIProxyAPI.exe" ./cmd/server
     if ($LASTEXITCODE -ne 0) { throw "CLIProxyAPI build failed: $LASTEXITCODE" }
 } finally {

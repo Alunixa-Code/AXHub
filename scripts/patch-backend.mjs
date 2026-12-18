@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { patchContextWindowBudget, patchContextWindowModel } from './lib/context-budget-patches.mjs';
+import { patchContextWindowBudget, patchContextWindowModel, patchContextStepCapture, patchCatalogContextLimit } from './lib/context-budget-patches.mjs';
 import { patchSharedHistory, patchSharedResume } from './lib/shared-history-patches.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -112,8 +112,9 @@ patch('core/src/client.rs',s=>once(s,'        let wire_api = self.client.state.p
             });
         }
         let wire_api = self.client.state.provider.info().wire_api;`));
-patch('core/src/session/mod.rs',s=>once(s,'    let service_tier = configured_service_tier?;',
-  '    let service_tier = configured_service_tier?;\n    if std::env::var_os("AXHUB_MODE").is_some() && matches!(service_tier.as_str(), "priority" | "ultrafast" | "default") {\n        return Some(service_tier);\n    }'));
+patch('core/src/session/mod.rs',s=>patchContextStepCapture(once(s,'    let service_tier = configured_service_tier?;',
+  '    let service_tier = configured_service_tier?;\n    if std::env::var_os("AXHUB_MODE").is_some() && matches!(service_tier.as_str(), "priority" | "ultrafast" | "default") {\n        return Some(service_tier);\n    }')));
+patch('protocol/src/openai_models.rs', patchCatalogContextLimit);
 // The isolated host provider is a placeholder. Dispatch compaction from the
 // real per-conversation AXHub route, not the placeholder's capabilities.
 patch('core/src/tasks/compact.rs',s=>{
@@ -132,7 +133,8 @@ patch('core/src/session/turn.rs',s=>{
         && axhub_native::config::configured_context_limits(
             &sess.thread_id.to_string(), &turn_context.model_info().slug,
             turn_context.model_info().resolved_context_window(),
-        ).is_some_and(|limits| limits.auto_compact_disabled())
+        ).is_some_and(|limits| limits.auto_compact_percent.is_some())
+        && !super::context_window::context_window_token_status(sess, turn_context).await.token_limit_reached
     {
         return Ok(());
     }
@@ -153,6 +155,8 @@ patch('core/src/session/turn.rs',s=>{
   s=once(s,'auto_compaction_enabled && !turn_context.config.features.enabled(Feature::TokenBudget);',`auto_compaction_enabled && (std::env::var_os("AXHUB_MODE").is_some()
             || !turn_context.config.features.enabled(Feature::TokenBudget));`);
   s=once(s,'if turn_context.config.features.enabled(Feature::TokenBudget) {','if std::env::var_os("AXHUB_MODE").is_none() && turn_context.config.features.enabled(Feature::TokenBudget) {');
+  s=once(s,'                        && config.model_post_turn_compact_threshold_percent > 0',
+    '                        && (std::env::var_os("AXHUB_MODE").is_some() || config.model_post_turn_compact_threshold_percent > 0)');
   return once(s,'    match turn_context.provider.capabilities().remote_compaction {',`    let capability = if std::env::var_os("AXHUB_MODE").is_some() {
         RemoteCompactionSupport::Unsupported
     } else {

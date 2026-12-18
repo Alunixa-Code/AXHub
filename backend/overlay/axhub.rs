@@ -6,6 +6,30 @@ use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::TokenUsage;
 use tokio::sync::mpsc;
 
+/// Apply the current AXHub route after any host catalog/config overrides.
+pub(crate) fn context_model(
+    thread: &str,
+    mut model: codex_protocol::openai_models::CatalogModel,
+) -> codex_protocol::openai_models::CatalogModel {
+    if std::env::var_os("AXHUB_MODE").is_some()
+        && let Some(limits) = axhub_native::config::configured_context_limits(
+            thread, &model.slug, model.resolved_context_window(),
+        )
+    {
+        if let Some(window) = limits.context_window {
+            model.context_window = Some(window);
+            model.max_context_window = Some(window);
+            model.effective_context_window_percent = 100;
+        }
+        if limits.auto_compact_percent.is_some() {
+            model.auto_compact_token_limit = Some(
+                limits.auto_compact_token_limit().unwrap_or(i64::MAX),
+            );
+        }
+    }
+    model
+}
+
 pub(crate) async fn stream(
     thread_id: &str,
     model: &str,
@@ -66,6 +90,12 @@ pub(crate) async fn stream(
         .await;
     });
     tokio::spawn(async move {
+        // Native HTTP usage covers the history that was sent, including replayed
+        // reasoning. Without this event the host estimates old reasoning again,
+        // making compaction see more tokens than the context ring reports.
+        if tx.send(Ok(ResponseEvent::ServerReasoningIncluded(true))).await.is_err() {
+            return;
+        }
         loop {
             let next = tokio::select! {
                 _ = tx.closed() => break,
@@ -81,7 +111,7 @@ pub(crate) async fn stream(
                 Ok(NativeEvent::ToolDelta{id,call_id,delta})=>Ok(ResponseEvent::ToolCallInputDelta{item_id:id,call_id,delta}),
                 Ok(NativeEvent::Completed{id,input_tokens,output_tokens,cached_tokens})=>Ok(ResponseEvent::Completed{
                     response_id:id,
-                    token_usage:Some(TokenUsage{input_tokens,output_tokens,cached_input_tokens:cached_tokens,total_tokens:input_tokens+output_tokens,..Default::default()}),
+                    token_usage:Some(TokenUsage{input_tokens,output_tokens,cached_input_tokens:cached_tokens,total_tokens:input_tokens.saturating_add(output_tokens),..Default::default()}),
                     usage_metadata:None,reasoning_removals:None,end_turn:None,
                 }),
                 Err(error)=>{

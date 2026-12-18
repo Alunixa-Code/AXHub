@@ -36,7 +36,8 @@ pub fn portable_input(request: &mut NativeRequest, home: &std::path::Path) -> Re
     {
         request.input = crate::portable_history::for_route(home, &request.route, &request.input)?;
         for item in &mut request.input {
-            if item["type"] == "reasoning" {
+            if item["type"] == "reasoning"
+                && !crate::protocols::compatible_reasoning(item, request.route.provider.protocol) {
                 if let Some(object) = item.as_object_mut() {
                     object.remove("encrypted_content");
                 }

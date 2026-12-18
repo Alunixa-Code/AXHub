@@ -69,6 +69,9 @@ if(windows) {
   fs.copyFileSync(path.join(env.CARGO_TARGET_DIR,target,'release/codex'),path.join(bin,'codex'));
   const overlay=execFileSync(process.execPath,[path.join(root,'scripts/proxy-overlay.mjs'),'create'],{cwd:root,encoding:'utf8'}).trim();
   try {
+    execFileSync('go',['test','-p','4','-overlay',overlay,'./internal/registry','./internal/runtime/executor','-run','^TestAXHubClaude','-count=1'],{
+      cwd:path.join(root,'.references/proxy'),env:{...process.env,CGO_ENABLED:'0'},stdio:'inherit',
+    });
     execFileSync('go',['build','-trimpath','-overlay',overlay,'-ldflags',`-s -w -X main.Version=axhub-${appVersion}`,'-o',path.join(bin,'CLIProxyAPI'),'./cmd/server'],{
       cwd:path.join(root,'.references/proxy'),env:{...process.env,CGO_ENABLED:'0'},stdio:'inherit',
     });

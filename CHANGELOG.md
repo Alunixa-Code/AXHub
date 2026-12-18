@@ -1,3 +1,14 @@
+# AXHub 0.1.33
+
+- Keep explicit context windows and compaction percentages authoritative across session start, resume, live settings and model changes, without the upstream 90% clamp or rounding drift.
+- Stop counting previously reported reasoning twice; include Anthropic cache reads and cache creation in the active input-token count.
+- Recognize channel-prefixed Claude 4.6 and newer model names and use adaptive thinking without legacy token budgets across native Messages and gateway conversions, preserving the Persistent adaptive setting.
+- Retry an explicit adaptive-thinking compatibility rejection once before streaming, retaining the provider endpoint, authentication and conversation history.
+- Keep appended developer context in conversation order and use deterministic Anthropic tool/schema serialization with two sliding message cache boundaries, preserving signed and redacted thinking blocks.
+- Add native HTTP and compiled app-server regressions for context thresholds, all reasoning tiers, compaction, consecutive cache prefixes and bundled gateway pass-through.
+
+---
+
 # AXHub 0.1.32
 
 - Fix the three-platform Ultra visual regression test by keeping reused browser fixtures in standards mode with explicit native rail geometry.

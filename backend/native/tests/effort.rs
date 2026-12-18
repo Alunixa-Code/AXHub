@@ -244,3 +244,52 @@ fn claude_five_and_future_models_never_emit_legacy_thinking_budgets() {
         assert_eq!(body["thinking"], json!({"type":"enabled", "budget_tokens":2048}));
     }
 }
+
+#[test]
+fn prefixed_claude_models_keep_all_ten_tiers_adaptive_despite_configured_budgets() {
+    for model in ["claude-opus-5-5", "claude-sonnet-5", "claude-sonnet-5-5",
+        "claude-haiku-5-5", "claude-fable-5-preview", "claude-mythos-5-5",
+        "claude-opus-4-6", "anthropic/claude-opus-5-5",
+        "[channel-4-5]claude-opus-5-5", "vendor/[channel-3-5]claude-sonnet-5"] {
+        for adaptive in [false, true] {
+            for (selected, expected) in [
+                ("Auto", None), ("None", None), ("Minimal", Some("low")),
+                ("Light", Some("low")), ("Medium", Some("medium")), ("High", Some("high")),
+                ("Extra high", Some(if model.ends_with("4-6") {"high"} else {"xhigh"})),
+                ("Max", Some("max")), ("Ultra", Some("max")),
+                ("Persistent", if adaptive {None} else {Some("max")}),
+            ] {
+                let mut request = NativeRequest {
+                    route: Route {
+                        provider: Provider {base_url:"http://127.0.0.1:8317/v1".into(),
+                            protocol:NativeProtocol::AnthropicMessages, ..Default::default()},
+                        model:Model {model:model.into(), reasoning_effort:Some(selected.into()),
+                            thinking_budget:Some(100_000), claude_persistent_adaptive:adaptive,
+                            max_output_tokens:Some(8192), ..Default::default()},
+                        api_key:String::new(), instructions:String::new(),
+                    },
+                    instructions:String::new(), input:vec![json!({"type":"message","role":"user",
+                        "content":[{"type":"input_text","text":"fixture"}]})],
+                    tools:vec![],service_tier:None,output_schema:Some(json!({"type":"object"})),
+                };
+                let body=prepare(&request).unwrap().body;
+                assert_eq!(body.pointer("/output_config/effort").and_then(Value::as_str),expected,"{model}/{selected}/{adaptive}");
+                assert!(body.pointer("/thinking/budget_tokens").is_none());
+                if selected=="None" {assert!(body.get("thinking").is_none());}
+                else {assert_eq!(body["thinking"],json!({"type":"adaptive"}));}
+                assert_eq!(body["output_config"]["format"]["type"],"json_schema");
+                request.route.provider.protocol=NativeProtocol::ChatCompletions;
+                let chat=prepare(&request).unwrap().body;
+                assert!(chat.get("thinking").is_none());
+                assert!(chat.get("output_config").is_none());
+                let relay=if selected=="None" {Some("none")}
+                    else if selected=="Auto" || selected=="Persistent" && adaptive {Some("auto")}
+                    else {expected};
+                assert_eq!(chat["reasoning_effort"].as_str(),relay,"Chat/{model}/{selected}");
+                request.route.provider.protocol=NativeProtocol::Responses;
+                assert_eq!(prepare(&request).unwrap().body.pointer("/reasoning/effort")
+                    .and_then(Value::as_str),relay,"Responses/{model}/{selected}");
+            }
+        }
+    }
+}

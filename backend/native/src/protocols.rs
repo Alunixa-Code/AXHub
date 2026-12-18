@@ -214,6 +214,16 @@ fn meta(item: &Value, protocol: &str) -> Option<Value> {
     (value["protocol"] == protocol).then(|| value["data"].clone())
 }
 
+pub(crate) fn compatible_reasoning(item: &Value, protocol: NativeProtocol) -> bool {
+    let protocol = match protocol {
+        NativeProtocol::AnthropicMessages => "anthropic",
+        NativeProtocol::ChatCompletions => "chat",
+        NativeProtocol::GeminiNative => "gemini",
+        NativeProtocol::Responses => return true,
+    };
+    meta(item, protocol).is_some()
+}
+
 fn encode_meta(protocol: &str, data: &Value) -> String {
     format!("{NATIVE_META}{}", json!({"protocol":protocol,"data":data}))
 }
@@ -318,17 +328,31 @@ fn chat_messages(request: &NativeRequest) -> Result<Vec<Value>> {
 fn anthropic_messages(request: &NativeRequest) -> Result<Vec<Value>> {
     let mut messages = Vec::new();
     let mut thinking = Vec::new();
+    let mut in_history = false;
     for item in &request.input {
         match item["type"].as_str().unwrap_or("") {
             "reasoning" => {
+                in_history = true;
                 if let Some(raw) = meta(item, "anthropic") {
                     thinking.extend(raw.as_array().cloned().unwrap_or_default());
                 }
             }
             "message" => {
                 if matches!(item["role"].as_str(), Some("system" | "developer")) {
+                    // Only the leading instruction prefix belongs in `system`.
+                    // Moving later context ahead of old messages invalidates their cache.
+                    if in_history {
+                        let text = text_content(&item["content"]);
+                        if !text.is_empty() {
+                            append_message(&mut messages, "user", vec![json!({
+                                "type":"text",
+                                "text":format!("<developer-instructions>\n{text}\n</developer-instructions>"),
+                            })], "content");
+                        }
+                    }
                     continue;
                 }
+                in_history = true;
                 let role = if item["role"] == "assistant" {
                     "assistant"
                 } else {
@@ -352,11 +376,13 @@ fn anthropic_messages(request: &NativeRequest) -> Result<Vec<Value>> {
                 append_message(&mut messages, role, parts, "content");
             }
             "function_call" | "custom_tool_call" => {
+                in_history = true;
                 let mut parts = std::mem::take(&mut thinking);
                 parts.push(json!({"type":"tool_use","id":item["call_id"],"name":call_name(item),"input":call_arguments(item)}));
                 append_message(&mut messages, "assistant", parts, "content");
             }
             "function_call_output" | "custom_tool_call_output" => {
+                in_history = true;
                 let content = tool_output_text(item);
                 append_message(
                     &mut messages,
@@ -370,19 +396,22 @@ fn anthropic_messages(request: &NativeRequest) -> Result<Vec<Value>> {
             _ => {}
         }
     }
-    // Cache the stable prefix without changing the native content blocks.
-    if messages.len() > 1 {
-        let index = messages.len() - 2;
-        if let Some(last) = messages[index]["content"]
-            .as_array_mut()
-            .and_then(|p| p.last_mut())
-        {
-            if matches!(
-                last["type"].as_str(),
-                Some("text" | "tool_result" | "tool_use")
-            ) {
-                last["cache_control"] = json!({"type":"ephemeral"});
-            }
+    // A request ends at user input or tool results. Mark both the current end
+    // and the preceding request end, rather than the newly generated assistant.
+    // The latter has never been a cached request prefix.
+    let mut boundaries = Vec::new();
+    if let Some(latest) = messages.len().checked_sub(1) {
+        boundaries.push(latest);
+        if let Some(previous) = messages[..latest].iter().rposition(|message| message["role"] == "user") {
+            boundaries.push(previous);
+        }
+    }
+    for index in boundaries {
+        if let Some(last) = messages[index]["content"].as_array_mut()
+            .and_then(|parts| parts.iter_mut().rev().find(|part| {
+                matches!(part["type"].as_str(), Some("text" | "tool_result" | "tool_use" | "image"))
+            })) {
+            last["cache_control"] = json!({"type":"ephemeral"});
         }
     }
     Ok(messages)
@@ -579,10 +608,33 @@ fn system_instructions(request: &NativeRequest) -> String {
     parts.join("\n\n")
 }
 
+fn anthropic_system(request: &NativeRequest) -> String {
+    let mut parts = vec![request.instructions.clone()];
+    for item in &request.input {
+        if item["type"] != "message" {
+            if matches!(item["type"].as_str(),Some("reasoning" | "function_call" | "custom_tool_call"
+                | "function_call_output" | "custom_tool_call_output")) {
+                break;
+            }
+            continue;
+        }
+        if !matches!(item["role"].as_str(), Some("system" | "developer")) {
+            break;
+        }
+        let text = text_content(&item["content"]);
+        if !text.is_empty() {
+            parts.push(text);
+        }
+    }
+    parts.join("\n\n")
+}
+
 fn claude_version(model: &str) -> (Option<u32>, Option<u32>) {
     let model = model.to_ascii_lowercase();
-    let mut version = model.rsplit('/').next().unwrap_or(&model)
-        .trim_start_matches("claude-").split(['-', '.'])
+    let Some((_, family)) = model.rsplit_once("claude-") else {
+        return (None, None);
+    };
+    let mut version = family.split(['-', '.'])
         .filter_map(|part| part.parse::<u32>().ok());
     (version.next(), version.next())
 }
@@ -604,6 +656,35 @@ fn adaptive_effort(model: &str, effort: &str) -> &'static str {
         "max" | "ultra" | "persistent" if claude_version(model).0 != Some(4)
             || claude_version(model).1.is_some_and(|minor| (6..100).contains(&minor)) => "max",
         _ => "high",
+    }
+}
+
+fn claude_relay_effort(request: &NativeRequest, effort: Option<&'static str>, automatic: bool) -> Option<&'static str> {
+    if !request.route.model.model.to_ascii_lowercase().contains("claude-")
+        || !supports_adaptive_thinking(&request.route.model.model) {
+        return effort;
+    }
+    if automatic || effort == Some("persistent") && request.route.model.claude_persistent_adaptive {
+        return Some("auto");
+    }
+    match effort {
+        Some("none") => Some("none"),
+        Some(value) => Some(adaptive_effort(&request.route.model.model, value)),
+        None => request.route.model.thinking_budget.filter(|value| *value > 0).map(|_| "medium"),
+    }
+}
+
+// serde_json's preserve_order feature may be unified by the host. Sort object
+// keys explicitly so native tool schemas and argument objects are deterministic.
+fn canonical_json(value: Value) -> Value {
+    match value {
+        Value::Object(values) => {
+            let sorted: BTreeMap<_, _> = values.into_iter()
+                .map(|(key, value)| (key, canonical_json(value))).collect();
+            Value::Object(sorted.into_iter().collect())
+        }
+        Value::Array(values) => Value::Array(values.into_iter().map(canonical_json).collect()),
+        value => value,
     }
 }
 
@@ -669,7 +750,7 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
     let (url, mut body) = match route.provider.protocol {
         NativeProtocol::Responses => {
             let mut body = json!({"model":model,"instructions":request.instructions,"input":responses_input(&request.input),"tools":request.tools,"stream":true,"store":false,"parallel_tool_calls":true,"max_output_tokens":max,"include":["reasoning.encrypted_content"]});
-            if let Some(effort) = effort {
+            if let Some(effort) = claude_relay_effort(request, effort, automatic) {
                 let effort = match effort {
                     "minimal" | "ultra" => openai_effort(model, effort),
                     value => value,
@@ -698,7 +779,7 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
             if !tools.is_empty() {
                 body["tools"] = json!(tools);
             }
-            if let Some(effort) = effort {
+            if let Some(effort) = claude_relay_effort(request, effort, automatic) {
                 let effort = if family.starts_with("gpt-5") || family.starts_with("gpt-6")
                     || ["o1", "o3", "o4"].iter().any(|prefix|
                         family == *prefix || family.starts_with(&format!("{prefix}-"))) {
@@ -711,6 +792,8 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
                         "minimal" | "low" => Some("low"),
                         _ => Some("high"),
                     }
+                } else if model.to_ascii_lowercase().contains("claude-") && supports_adaptive_thinking(model) {
+                    Some(effort)
                 } else { match effort {
                     "none" => None,
                     "minimal" | "low" => Some("low"),
@@ -728,12 +811,11 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
             if !route.api_key.is_empty() {
                 headers.insert("x-api-key".into(), route.api_key.clone());
             }
-            let tools=tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"input_schema":t["parameters"]})).collect::<Vec<_>>();
-            let mut body = json!({"model":model,"system":[{"type":"text","text":system_instructions(request),"cache_control":{"type":"ephemeral"}}],"messages":anthropic_messages(request)?,"max_tokens":max,"stream":true});
+            let mut tools=tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"input_schema":t["parameters"]})).collect::<Vec<_>>();
+            tools.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+            let mut body = json!({"model":model,"system":[{"type":"text","text":anthropic_system(request),"cache_control":{"type":"ephemeral"}}],"messages":anthropic_messages(request)?,"max_tokens":max,"stream":true});
             if !tools.is_empty() {
                 body["tools"] = json!(tools);
-                body["tools"].as_array_mut().unwrap().last_mut().unwrap()["cache_control"] =
-                    json!({"type":"ephemeral"});
             }
             if effort != Some("none") && supports_adaptive_thinking(model) {
                 if let Some(selected) = effort.or_else(|| (!automatic).then_some(
@@ -861,6 +943,11 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
     if request.tools.is_empty() && route.provider.protocol == NativeProtocol::Responses {
         body.as_object_mut().unwrap().remove("tools");
     }
+    let body = if route.provider.protocol == NativeProtocol::AnthropicMessages {
+        canonical_json(body)
+    } else {
+        body
+    };
     Ok(PreparedRequest { url, headers, body })
 }
 
@@ -884,6 +971,8 @@ pub struct Decoder {
     input_tokens: i64,
     output_tokens: i64,
     cached_tokens: i64,
+    cache_creation_tokens: i64,
+    uncached_tokens: i64,
     terminal: bool,
     active_kind: Option<&'static str>,
     active_id: String,
@@ -904,11 +993,26 @@ impl Decoder {
             input_tokens: 0,
             output_tokens: 0,
             cached_tokens: 0,
+            cache_creation_tokens: 0,
+            uncached_tokens: 0,
             terminal: false,
             active_kind: None,
             active_id: String::new(),
             segment: 0,
         }
+    }
+    fn anthropic_usage(&mut self, usage: &Value) {
+        if let Some(tokens) = usage["input_tokens"].as_i64() {
+            self.uncached_tokens = tokens.max(0);
+        }
+        if let Some(tokens) = usage["cache_read_input_tokens"].as_i64() {
+            self.cached_tokens = tokens.max(0);
+        }
+        if let Some(tokens) = usage["cache_creation_input_tokens"].as_i64() {
+            self.cache_creation_tokens = tokens.max(0);
+        }
+        self.input_tokens = self.uncached_tokens.saturating_add(self.cached_tokens)
+            .saturating_add(self.cache_creation_tokens);
     }
     fn call_item(&self, call: &Call) -> Result<Value> {
         let mapping = self
@@ -1184,9 +1288,7 @@ impl Decoder {
                     "message_start" => {
                         let m = &value["message"];
                         self.id = m["id"].as_str().unwrap_or(&self.id).to_owned();
-                        self.input_tokens = m["usage"]["input_tokens"].as_i64().unwrap_or(0);
-                        self.cached_tokens =
-                            m["usage"]["cache_read_input_tokens"].as_i64().unwrap_or(0);
+                        self.anthropic_usage(&m["usage"]);
                         events.push(NativeEvent::Created(self.id.clone()));
                     }
                     "content_block_start" => {
@@ -1277,6 +1379,7 @@ impl Decoder {
                         }
                     }
                     "message_delta" => {
+                        self.anthropic_usage(&value["usage"]);
                         self.output_tokens = value["usage"]["output_tokens"]
                             .as_i64()
                             .unwrap_or(self.output_tokens);
@@ -1500,8 +1603,8 @@ async fn stream_inner(
         .read_timeout(Duration::from_secs(300))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    // Retry only before any events or tools have been emitted, and only when a
-    // chat relay explicitly rejects the structured response format.
+    // Compatibility retries happen only before any events/tools are emitted.
+    let mut adaptive_retried = false;
     let response = loop {
         let mut builder = client.post(&prepared.url).json(&prepared.body)
             .header("accept", "text/event-stream");
@@ -1529,6 +1632,11 @@ async fn stream_inner(
             }
         }
         let detail = http_error_detail(&bytes, request);
+        if !adaptive_retried && retry_adaptive_thinking(request, &mut prepared.body, status, &detail) {
+            adaptive_retried = true;
+            log_effort(request, &prepared.body);
+            continue;
+        }
         if status == 400
             && prepared.body.pointer("/reasoning/effort").and_then(Value::as_str) == Some("persistent")
         {
@@ -1577,6 +1685,45 @@ async fn stream_inner(
         }
     }
     bail!("Provider disconnected before its terminal event")
+}
+
+fn retry_adaptive_thinking(request: &NativeRequest, body: &mut Value, status: u16, detail: &str) -> bool {
+    if status != 400
+        || body["thinking"]["type"] == "disabled"
+        || request.route.model.reasoning_effort.as_deref().and_then(effort_level) == Some("none")
+    {
+        return false;
+    }
+    let detail = detail.to_ascii_lowercase();
+    if !(detail.contains("thinking.type.enabled") && detail.contains("not supported")
+        || detail.contains("thinking.type.adaptive") && detail.contains("use"))
+    {
+        return false;
+    }
+    if request.route.provider.protocol != NativeProtocol::AnthropicMessages {
+        if !request.route.model.model.to_ascii_lowercase().contains("claude-") {
+            return false;
+        }
+        match request.route.provider.protocol {
+            NativeProtocol::Responses => body["reasoning"]["effort"] = json!("auto"),
+            NativeProtocol::ChatCompletions => body["reasoning_effort"] = json!("auto"),
+            _ => return false,
+        }
+        return true;
+    }
+    body["thinking"] = json!({"type":"adaptive"});
+    let effort = request.route.model.reasoning_effort.as_deref().and_then(effort_level);
+    let automatic = request.route.model.reasoning_effort.as_deref()
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("auto"));
+    if effort != Some("persistent") || !request.route.model.claude_persistent_adaptive {
+        if let Some(selected) = effort.or_else(|| (!automatic).then_some(request.route.model.thinking_budget).flatten()
+            .filter(|value| *value > 0).map(|_| "medium")) {
+            body["output_config"]["effort"] = json!(adaptive_effort(&request.route.model.model, selected));
+        }
+    } else if let Some(output) = body["output_config"].as_object_mut() {
+        output.remove("effort");
+    }
+    true
 }
 
 fn downgrade_review_format(request: &NativeRequest, body: &mut Value, status: u16, detail: &str) -> bool {

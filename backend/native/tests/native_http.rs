@@ -3,9 +3,28 @@ use axhub_native::{NativeEvent, NativeProtocol, NativeRequest, Route};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    net::{TcpListener,TcpStream},
     sync::mpsc,
 };
+
+async fn read_wire(socket: &mut TcpStream) -> (String,Value) {
+    let mut bytes=Vec::new();
+    let mut buffer=[0u8;4096];
+    let end=loop {
+        let n=socket.read(&mut buffer).await.unwrap();
+        assert_ne!(n,0);
+        bytes.extend_from_slice(&buffer[..n]);
+        if let Some(index)=bytes.windows(4).position(|value| value==b"\r\n\r\n") {break index+4;}
+    };
+    let headers=String::from_utf8_lossy(&bytes[..end]).into_owned();
+    let length=headers.lines().find_map(|line| line.to_ascii_lowercase()
+        .strip_prefix("content-length:").map(|value| value.trim().parse::<usize>().unwrap())).unwrap();
+    while bytes.len()<end+length {
+        let n=socket.read(&mut buffer).await.unwrap();
+        assert_ne!(n,0);bytes.extend_from_slice(&buffer[..n]);
+    }
+    (headers,serde_json::from_slice(&bytes[end..end+length]).unwrap())
+}
 
 async fn fixture(
     protocol: NativeProtocol,
@@ -24,33 +43,7 @@ async fn fixture_with_status(
     let stream = frames.to_owned();
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
-        let mut bytes = Vec::new();
-        let mut buffer = [0u8; 4096];
-        let end;
-        loop {
-            let n = socket.read(&mut buffer).await.unwrap();
-            assert_ne!(n, 0);
-            bytes.extend_from_slice(&buffer[..n]);
-            if let Some(index) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
-                end = index + 4;
-                break;
-            }
-        }
-        let headers = String::from_utf8_lossy(&bytes[..end]).to_string();
-        let length = headers
-            .lines()
-            .find_map(|line| {
-                line.to_lowercase()
-                    .strip_prefix("content-length:")
-                    .map(|n| n.trim().parse::<usize>().unwrap())
-            })
-            .unwrap();
-        while bytes.len() < end + length {
-            let n = socket.read(&mut buffer).await.unwrap();
-            assert_ne!(n, 0);
-            bytes.extend_from_slice(&buffer[..n]);
-        }
-        let body = serde_json::from_slice(&bytes[end..end + length]).unwrap();
+        let (headers,body)=read_wire(&mut socket).await;
         socket
             .write_all(
                 format!("HTTP/1.1 {status} Fixture\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").as_bytes(),
@@ -92,6 +85,47 @@ async fn fixture_with_status(
     (req, server)
 }
 
+#[tokio::test]
+async fn adaptive_400_retry_is_once_only_and_keeps_auth_endpoint_and_history() {
+    for (none,still_rejected) in [(false,false),(false,true),(true,true)] {
+        let (mut req,seed)=fixture(NativeProtocol::AnthropicMessages,"").await;
+        // The seed fixture is not used; use its complete request template.
+        seed.abort();
+        let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
+        req.route.provider.base_url=format!("http://{}/v1",listener.local_addr().unwrap());
+        req.route.model.model="claude-sonnet-4-5".into();
+        req.route.model.reasoning_effort=Some(if none {"none"} else {"high"}.into());
+        req.route.provider.headers.insert("x-route".into(),"fixture-route".into());
+        let server=tokio::spawn(async move {
+            let mut captured=Vec::new();
+            for index in 0..if none {1} else {2} {
+                let (mut socket,_)=listener.accept().await.unwrap();
+                captured.push(read_wire(&mut socket).await);
+                let (status,content)=if index==0||still_rejected {
+                    (400,"{\"error\":{\"message\":\"\\\"thinking.type.enabled\\\" is not supported. Use \\\"thinking.type.adaptive\\\"\"}}")
+                }else{(200,"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")};
+                socket.write_all(format!("HTTP/1.1 {status} Fixture\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{content}",content.len()).as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+            captured
+        });
+        let result=collect(req).await;
+        let captured=server.await.unwrap();
+        assert_eq!(captured.len(),if none {1}else{2});
+        assert_eq!(result.iter().any(Result::is_err),still_rejected);
+        for (headers,_) in &captured {
+            assert!(headers.starts_with("POST /v1/messages "));
+            assert!(headers.contains("x-api-key: fixture-key"));
+            assert!(headers.contains("x-route: fixture-route"));
+        }
+        if !none {
+            assert_eq!(captured[0].1["thinking"]["type"],"enabled");
+            assert_eq!(captured[1].1["thinking"],json!({"type":"adaptive"}));
+            assert_eq!(captured[1].1["output_config"]["effort"],"high");
+            for key in ["tools","system","messages","max_tokens"] {assert_eq!(captured[0].1[key],captured[1].1[key]);}
+        }
+    }
+}
 async fn collect(req: NativeRequest) -> Vec<anyhow::Result<NativeEvent>> {
     let (tx, mut rx) = mpsc::channel(64);
     let worker = tokio::spawn(axhub_native::protocols::stream(req, tx));
@@ -101,6 +135,156 @@ async fn collect(req: NativeRequest) -> Vec<anyhow::Result<NativeEvent>> {
     }
     worker.await.unwrap();
     result
+}
+
+#[tokio::test]
+async fn compaction_override_preserves_all_claude_tiers_and_only_compatible_signatures() {
+    for adaptive in [false,true] {
+        for tier in ["Auto","None","Minimal","Light","Medium","High","Extra high","Max","Ultra","Persistent"] {
+            let (mut req,server)=fixture(NativeProtocol::AnthropicMessages,
+                "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n").await;
+            req.route.provider.protocol=NativeProtocol::Responses;
+            req.route.model.model="[channel-4-5]claude-opus-5-5".into();
+            req.route.model.reasoning_effort=Some(tier.into());
+            req.route.model.thinking_budget=Some(100000);
+            req.route.model.claude_persistent_adaptive=adaptive;
+            req.route.model.compaction_protocol_override=Some(NativeProtocol::AnthropicMessages);
+            let signed=json!({"protocol":"anthropic","data":[{"type":"thinking","thinking":"prior plan","signature":"fixture-compact-signature"}]});
+            req.input.splice(0..0,[
+                json!({"type":"reasoning","encrypted_content":format!("axhub-native:{signed}"),"summary":[]}),
+                json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"prior answer"}]}),
+                json!({"type":"reasoning","encrypted_content":"responses-only-cipher","summary":[]}),
+            ]);
+            let home=tempfile::tempdir().unwrap();
+            let result=axhub_native::compaction::scope(async {
+                req.route=axhub_native::compaction::route(req.route);
+                axhub_native::compaction::portable_input(&mut req,home.path()).unwrap();
+                collect(req).await
+            }).await;
+            assert!(result.iter().all(Result::is_ok),"{tier}: {result:?}");
+            let (headers,body)=server.await.unwrap();
+            assert!(headers.starts_with("POST /v1/messages "));
+            assert!(headers.contains("x-api-key: fixture-key"));
+            assert!(!body.to_string().contains("responses-only-cipher"));
+            assert!(body.to_string().contains("fixture-compact-signature"));
+            assert!(body.pointer("/thinking/budget_tokens").is_none());
+            if tier=="None" {
+                assert!(body.get("thinking").is_none());
+                assert!(body.pointer("/output_config/effort").is_none());
+            } else {
+                assert_eq!(body["thinking"],json!({"type":"adaptive"}));
+                let expected=match tier {
+                    "Auto"=>None,
+                    "Persistent" if adaptive=>None,
+                    "Minimal"|"Light"=>Some("low"),
+                    "Medium"=>Some("medium"),
+                    "High"=>Some("high"),
+                    "Extra high"=>Some("xhigh"),
+                    _=>Some("max"),
+                };
+                assert_eq!(body.pointer("/output_config/effort").and_then(Value::as_str),expected);
+            }
+        }
+    }
+}
+
+fn without_cache_marks(mut value: Value) -> Value {
+    match &mut value {
+        Value::Object(object) => {
+            object.remove("cache_control");
+            for item in object.values_mut() { *item=without_cache_marks(item.take()); }
+        }
+        Value::Array(items) => for item in items { *item=without_cache_marks(item.take()); },
+        _ => {}
+    }
+    value
+}
+
+fn cache_marks(value: &Value) -> usize {
+    match value {
+        Value::Object(object) => usize::from(object.contains_key("cache_control"))
+            + object.values().map(cache_marks).sum::<usize>(),
+        Value::Array(items) => items.iter().map(cache_marks).sum(),
+        _ => 0,
+    }
+}
+
+#[tokio::test]
+async fn claude_consecutive_wire_prefix_is_identical_with_signed_thinking_tools_and_context_updates() {
+    let frames = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"cache-fixture\",\"usage\":{\"input_tokens\":5,\"cache_read_input_tokens\":3000,\"cache_creation_input_tokens\":295800}}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Inspect the fixture\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"fixture-signed-thinking\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"fixture-redacted\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"fixture-call\",\"name\":\"Read\",\"input\":{\"file_path\":\"fixture.txt\"}}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":8}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+    );
+    for adaptive in [false,true] {
+        let mut history=vec![
+            json!({"type":"configuration_update"}),
+            json!({"type":"message","role":"developer","content":[{"type":"input_text","text":"Stable project policy"}]}),
+            json!({"type":"message","role":"user","content":[{"type":"input_text","text":"Inspect fixture"}]}),
+        ];
+        let mut previous:Option<Value>=None;
+        for index in 0..3 {
+            let (mut req, accepted)=fixture(NativeProtocol::AnthropicMessages,frames).await;
+            req.route.model.model="anthropic/[route-4-5]claude-opus-5-5".into();
+            req.route.model.reasoning_effort=Some("persistent".into());
+            req.route.model.claude_persistent_adaptive=adaptive;
+            req.route.model.thinking_budget=Some(7000);
+            req.route.provider.headers.insert("anthropic-beta".into(),"fixture-cache-beta".into());
+            req.input=history.clone();
+            if index%2==1 {req.tools.reverse();}
+            let results=collect(req).await;
+            assert!(results.iter().all(Result::is_ok),"{results:?}");
+            assert!(results.iter().any(|event| matches!(event,Ok(NativeEvent::Completed {
+                input_tokens:298805,cached_tokens:3000,output_tokens:8,..}))));
+            let (headers,body)=accepted.await.unwrap();
+            assert!(headers.contains("anthropic-beta: fixture-cache-beta"));
+            assert!(headers.contains("x-api-key: fixture-key"));
+            assert_eq!(body["thinking"],json!({"type":"adaptive"}));
+            assert!(body["system"][0]["text"].as_str().unwrap().contains("Stable project policy"));
+            assert_eq!(body.pointer("/output_config/effort").is_none(),adaptive);
+            assert!(cache_marks(&body)<=4);
+            for message in body["messages"].as_array().unwrap() {
+                for block in message["content"].as_array().unwrap() {
+                    if matches!(block["type"].as_str(),Some("thinking"|"redacted_thinking")) {
+                        assert!(block.get("cache_control").is_none());
+                    }
+                }
+            }
+            if let Some(old)=&previous {
+                assert_eq!(serde_json::to_vec(&old["tools"]).unwrap(),serde_json::to_vec(&body["tools"]).unwrap());
+                assert_eq!(serde_json::to_vec(&old["system"]).unwrap(),serde_json::to_vec(&body["system"]).unwrap());
+                let length=old["messages"].as_array().unwrap().len();
+                assert_eq!(serde_json::to_vec(&without_cache_marks(old["messages"].clone())).unwrap(),
+                    serde_json::to_vec(&without_cache_marks(json!(&body["messages"].as_array().unwrap()[..length]))).unwrap());
+                let endpoint=&body["messages"][length-1]["content"].as_array().unwrap().last().unwrap();
+                assert_eq!(endpoint["cache_control"],json!({"type":"ephemeral"}));
+                assert!(body.to_string().contains("fixture-signed-thinking"));
+                assert!(body.to_string().contains("fixture-redacted"));
+            }
+            previous=Some(body);
+            for event in results {
+                if let Ok(NativeEvent::Item(mut item))=event {
+                    if item["type"]=="function_call" {
+                        item["call_id"]=json!(format!("fixture-call-{index}"));
+                        item["id"]=json!(format!("fc_fixture-{index}"));
+                    }
+                    history.push(item);
+                }
+            }
+            history.push(json!({"type":"function_call_output","call_id":format!("fixture-call-{index}"),"output":"fixture output"}));
+            // The host appends environment/developer updates after old history.
+            history.push(json!({"type":"message","role":"developer","content":[{
+                "type":"input_text","text":format!("Environment revision {index}")}]}));
+        }
+    }
 }
 
 #[tokio::test]

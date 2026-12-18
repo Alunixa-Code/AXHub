@@ -221,6 +221,30 @@ impl ContextLimits {
         let percent = self.auto_compact_percent.filter(|value| *value > 0)?;
         Some((i128::from(window) * i128::from(percent) / 100) as i64)
     }
+
+    pub fn auto_compact_due(&self, tokens: i64) -> bool {
+        self.auto_compact_token_limit().is_some_and(|limit| tokens >= limit)
+    }
+}
+
+#[cfg(test)]
+mod context_threshold_tests {
+    use super::ContextLimits;
+
+    #[test]
+    fn explicit_threshold_uses_floor_and_has_no_default_window_clamp() {
+        let limits=ContextLimits {context_window:Some(500_000),auto_compact_percent:Some(98)};
+        assert_eq!(limits.auto_compact_token_limit(),Some(490_000));
+        for used in [0,238_000,489_999] {assert!(!limits.auto_compact_due(used));}
+        for used in [490_000,490_001,500_000] {assert!(limits.auto_compact_due(used));}
+        let fractional=ContextLimits {context_window:Some(101),auto_compact_percent:Some(98)};
+        assert_eq!(fractional.auto_compact_token_limit(),Some(98));
+        assert!(!fractional.auto_compact_due(97));assert!(fractional.auto_compact_due(98));
+        for percent in [None,Some(0)] {
+            let off=ContextLimits {context_window:Some(500_000),auto_compact_percent:percent};
+            assert!(!off.auto_compact_due(i64::MAX));
+        }
+    }
 }
 
 /// Read the current local route at each budget check, including live provider edits
@@ -230,6 +254,8 @@ pub fn configured_context_limits(
     requested_model: &str,
     fallback_window: Option<i64>,
 ) -> Option<ContextLimits> {
+    let parent = INTERNAL_ROUTES.get().and_then(|routes| routes.read().ok()?.get(thread).cloned());
+    let thread = parent.as_deref().unwrap_or(thread);
     let text = std::fs::read_to_string(config_path()).ok()?;
     context_limits_from_config(&text, thread, requested_model, fallback_window)
 }
