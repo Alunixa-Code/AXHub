@@ -456,6 +456,33 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   });
   await p.locator('[contenteditable=true]:visible').first().fill('');
   proof.checks.nativeDictation=true;save();
+  const beforeDenied=(proof.dialogs??[]).length;
+  await p.evaluate(()=>{navigator.mediaDevices.getUserMedia=async()=>{throw new DOMException('fixture denied','NotAllowedError');};});
+  await microphone.click();
+  const deniedDeadline=Date.now()+5000;
+  while((proof.dialogs??[]).length===beforeDenied&&Date.now()<deniedDeadline)await delay(50);
+  assert((proof.dialogs??[]).slice(beforeDenied).some(message=>message.includes('Microphone access was denied')));
+  await p.evaluate(()=>{navigator.mediaDevices.getUserMedia=globalThis.__axhubOriginalMicrophone;});
+  proof.checks.dictationPermissionGuidance=true;
+  const beforeTitle=proof.wire.length;
+  const title=await p.evaluate(()=>globalThis.__axhubDesktopServices.threadMetadataGeneration.generateTitle({
+    hostId:'local',prompt:'Name this fixture conversation',maxTitleChars:100,
+  }));
+  assert.equal(title.title,'Fixture title');
+  const titleRequest=proof.wire.slice(beforeTitle).find(request=>request.body.model==='claude-sonnet-5-5');
+  assert(titleRequest?.ok);assert(titleRequest.path.endsWith('/messages'));
+  const titleSettings=(await invoke('state')).developer;
+  await invoke('save-developer-settings',{...titleSettings,auxiliary_models:{
+    ...titleSettings.auxiliary_models,title:{enabled:true,model_id:'openai-fixture'},
+  }});
+  const customTitleBefore=proof.wire.length;
+  await p.evaluate(()=>globalThis.__axhubDesktopServices.threadMetadataGeneration.generateTitle({
+    hostId:'local',prompt:'Name this custom model fixture',maxTitleChars:100,
+  }));
+  const customTitleRequest=proof.wire.slice(customTitleBefore).find(request=>request.path.endsWith('/responses'));
+  assert(customTitleRequest?.ok);assert.equal(customTitleRequest.body.model,'axhub-fixture-openai');
+  await invoke('save-developer-settings',titleSettings);
+  proof.checks.metadataDefaultAndOverride=true;save();
   await nav();
   await p.locator('[data-axhub-settings]').getByRole('button',{name:'Models & kernels',exact:true}).click();
   await p.getByRole('button',{name:'Add model',exact:true}).click();

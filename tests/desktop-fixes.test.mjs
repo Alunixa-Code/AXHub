@@ -96,7 +96,8 @@ test('catalogue tracks real model/provider/kernel names through edits and deleti
   let models=JSON.parse(fs.readFileSync(store.catalogFile)).models;
   assert.deepEqual(models.map(m=>m.slug),['ds-flash','ds-reason']);
   assert(models[0].display_name.includes('DeepSeek Flash · DeepSeek · DSH'));
-  assert.equal(store.runtime('old-thread','AXHub').model.model,'deepseek-v4.1-flash');
+  assert.throws(()=>store.runtime('old-thread','AXHub'),/not configured/);
+  assert.equal(store.runtime('old-thread','ds-flash').model.model,'deepseek-v4.1-flash');
   store.saveProvider({...provider,name:'DeepSeek Direct'});
   assert(JSON.parse(fs.readFileSync(store.catalogFile)).models[0].display_name.includes('DeepSeek Direct'));
   store.select({model_id:'ds-flash',kernel:'claude'});

@@ -49,7 +49,7 @@ export function patchNativeDraftBindings(source) {
   );
   source = replace(source,
     'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`turn/start`)await globalThis.axhubBridge.invoke(`claim-draft`,{thread_id:t.threadId,model_id:t.model??t.collaborationMode?.settings?.model});',
-    'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`turn/start`){if(await globalThis.__axhubEnsureModel?.()===!1)throw Error(globalThis.__axhubSetupMessage?.()??`Add a provider and model in Settings → AXHub before sending a message.`);await globalThis.axhubBridge.invoke(`claim-draft`,{thread_id:t.threadId,model_id:t.model??t.collaborationMode?.settings?.model});}',
+    'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`turn/start`){if(await globalThis.__axhubEnsureModel?.()===!1)throw Error(globalThis.__axhubSetupMessage?.()??`Add a provider and model in Settings → AXHub before sending a message.`);await globalThis.axhubBridge.invoke(`claim-draft`,{thread_id:t.threadId,model_id:t.model??t.collaborationMode?.settings?.model,effort:t.effort??t.collaborationMode?.settings?.reasoning_effort});}',
   );
   source = replace(source,
     'if(globalThis.axhubBridge&&this.hostId===`local`&&e===`thread/start`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:r.thread.id});return r}',
@@ -57,9 +57,7 @@ export function patchNativeDraftBindings(source) {
   );
   return replace(source,
     'return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)',
-    'if(globalThis.axhubBridge&&this.hostId===`local`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:a.thread.id});return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)')
-    .replaceAll('model_id:t.model??t.collaborationMode?.settings?.model}',
-      'model_id:t.model??t.collaborationMode?.settings?.model,effort:t.effort??t.collaborationMode?.settings?.reasoning_effort}');
+    'if(globalThis.axhubBridge&&this.hostId===`local`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:a.thread.id});return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)');
 }
 
 export function patchNativeActivity(source) {

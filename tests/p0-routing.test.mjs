@@ -6,6 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import {once} from 'node:events';
 import {createRequire} from 'node:module';
+import vm from 'node:vm';
 import {parse} from 'smol-toml';
 import {modelErrors} from '../desktop/renderer/form-logic.js';
 const require=createRequire(import.meta.url);
@@ -13,6 +14,36 @@ const {HubStore}=require('../desktop/store.cjs');
 const {TASKS}=require('../desktop/auxiliary.cjs');
 const {transcribe}=require('../desktop/transcription.cjs');
 const thread='11111111-1111-4111-8111-111111111111';
+test('metadata service wrapper supports frozen native services and uses the live composer identity',async()=>{
+  const calls=[];
+  const native=Object.freeze({
+    generateTitle:async()=>({title:'remote title'}),
+    generateDescription:async()=>({description:'remote description'}),
+  });
+  const services=Object.freeze({threadMetadataGeneration:native});
+  const context=vm.createContext({
+    React:{},translator:()=>()=>'',localeFor:()=>'',activeLocalThread:()=>'',
+    document:{documentElement:{dataset:{axhubThread:''}}},
+    location:{pathname:'/index.html'},
+    __axhubActiveComposer:{threadId:thread,model:'claude',effort:'high'},
+    __axhubNativeModels:new Map([[thread,{model:'claude'}]]),
+    axhubBridge:{invoke:async(action,data)=>{calls.push({action,data});return{title:'local title',description:'local description'};}},
+  });
+  const source=fs.readFileSync(new URL('../desktop/renderer/dictation.js',import.meta.url),'utf8')
+    .replace(/^import .+;\r?$/gm,'').replace('export function useDictation','function useDictation');
+  context.window=context;
+  vm.runInContext(source,context);
+  const wrapped=context.__axhubInstallMetadataServices(services);
+  await wrapped.threadMetadataGeneration.generateTitle({hostId:'local',prompt:'fixture'});
+  assert.equal(calls[0].action,'generate-metadata');
+  assert.equal(calls[0].data.thread_id,thread);
+  assert.equal(calls[0].data.model_id,'claude');
+  assert.equal(calls[0].data.task,'title');
+  assert.deepEqual(await wrapped.threadMetadataGeneration.generateTitle({hostId:'remote',prompt:'remote'}),{title:'remote title'});
+  assert.equal(calls.length,1);
+  assert.equal(context.__axhubInstallMetadataServices(wrapped),wrapped);
+  assert.equal(services.threadMetadataGeneration,native);
+});
 function fixture(t){
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'axhub-p0-'));
   t.after(()=>fs.rmSync(home,{recursive:true,force:true,maxRetries:5}));

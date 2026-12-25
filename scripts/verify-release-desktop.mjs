@@ -43,7 +43,9 @@ const server=http.createServer(async(req,res)=>{
   proof.wire.push({path:req.url,ok,body:Object.fromEntries(['model','reasoning','reasoning_effort','thinking','output_config','generationConfig','service_tier','speed','serviceTier']
     .filter(name=>body[name]!==undefined).map(name=>[name,body[name]]))});
   if(!ok){res.writeHead(401).end('{"error":{"message":"Missing fixture API key"}}');return;}
-  const metadata=body.text?.format?.schema?.properties?.title;
+  const metadata=body.text?.format?.schema?.properties?.title||
+    body.output_config?.format?.schema?.properties?.title||
+    body.response_format?.json_schema?.schema?.properties?.title;
   const text=metadata?'{"title":"Fixture title","description":"Fixture description"}':'AXHub verified reply';
   if(req.url.endsWith('/responses/compact')){
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({id:'cmp_fixture',object:'response.compaction',

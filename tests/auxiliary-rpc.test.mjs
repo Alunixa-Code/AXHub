@@ -9,6 +9,7 @@ import {createRequire} from 'node:module';
 import {Rpc} from '../scripts/verify-backend.mjs';
 const require=createRequire(import.meta.url);
 const {HubStore}=require('../desktop/store.cjs'),{startControl}=require('../desktop/control.cjs');
+const {generateMetadata}=require('../desktop/metadata.cjs');
 const binary=process.env.AXHUB_TEST_BACKEND||path.resolve('.build/bin/codex.exe');
 
 test('actual app-server switches Claude medium to Astra high without stale provider or effort and scopes auxiliary calls', {
@@ -21,7 +22,8 @@ test('actual app-server switches Claude medium to Astra high without stale provi
   const server=http.createServer(async(req,res)=>{
     let raw='';for await(const bytes of req)raw+=bytes;
     const body=JSON.parse(raw);captured.push({path:req.url,headers:req.headers,body});
-    const text='Fixture complete';
+    const metadata=body.text?.format?.schema?.properties?.title||body.output_config?.format?.schema?.properties?.title;
+    const text=metadata?'{"title":"Fixture title","description":"Fixture description"}':'Fixture complete';
     if(req.url.endsWith('/responses/compact')){
       res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({id:'fixture-compact',object:'response.compaction',
         output:[{type:'compaction',encrypted_content:'fixture-compact-history'}]}));return;
@@ -88,4 +90,18 @@ test('actual app-server switches Claude medium to Astra high without stale provi
     assert.equal(compact.headers['x-api-key'],'fixture-claude-key');
   }
   assert.equal((await turn('astra','high')).path,'/responses/v1/responses');
+  const metadataRequest={task:'title',thread_id:thread.id,model_id:'claude',prompt:'Name this fixture',maxTitleChars:100};
+  assert.deepEqual(await generateMetadata(store,binary,metadataRequest),{title:'Fixture title',description:'Fixture description'});
+  assert.equal(captured.at(-1).path,'/responses/v1/responses','Default titles follow the main model even when the host requests a stale one');
+  assert.equal(captured.at(-1).headers.authorization,'Bearer fixture-astra-key');
+  let policies=store.state().developer;
+  store.saveDeveloperSettings({...policies,auxiliary_models:{...policies.auxiliary_models,title:{enabled:true,model_id:'claude'}}});
+  await generateMetadata(store,binary,metadataRequest);
+  assert.equal(captured.at(-1).path,'/claude/v1/messages');
+  assert.equal(captured.at(-1).headers['x-api-key'],'fixture-claude-key');
+  policies=store.state().developer;
+  store.saveDeveloperSettings({...policies,auxiliary_models:{...policies.auxiliary_models,other:{enabled:true,model_id:'claude'}}});
+  await generateMetadata(store,binary,{...metadataRequest,task:'description',model_id:'astra'});
+  assert.equal(captured.at(-1).path,'/claude/v1/messages');
+  assert.equal(store.runtime(thread.id,'claude').model.id,'astra','Metadata must not change the main route');
 });

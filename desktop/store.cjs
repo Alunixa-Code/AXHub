@@ -957,7 +957,7 @@ class HubStore {
     check(!managedGateway || this.gatewayReady, 'The embedded gateway is not ready; wait for its authenticated health check before sending.');
     check(api_key || !this.lockedVault || !managedGateway, this.credentialWarning);
     return { provider, model: { ...model, kernel,
-      reasoning_effort: admitted?.effort ?? null,
+      ...(admitted?.effort!=null?{reasoning_effort:admitted.effort}:{}),
       claude_persistent_adaptive: this.data.claude.replace_persistent_with_adaptive,
       compaction_protocol_override: this.data.developer.compaction_protocol_override_enabled
         ? ({google:'gemini_native',anthropic:'anthropic_messages',responses:'responses',chat:'chat_completions'})[this.data.developer.compaction_protocol_override] : null },
