@@ -14,6 +14,29 @@ const {HubStore}=require('../desktop/store.cjs');
 const {TASKS}=require('../desktop/auxiliary.cjs');
 const {transcribe}=require('../desktop/transcription.cjs');
 const thread='11111111-1111-4111-8111-111111111111';
+test('cancelling dictation during microphone permission acquisition stops the eventual stream without recording or billing',async()=>{
+  let grant,stops=0,cancelled=0,requests=0;
+  const context=vm.createContext({
+    React:{useState:value=>[value,()=>{}],useReducer:(_reducer,value)=>[value,()=>{}],
+      useRef:current=>({current}),useCallback:callback=>callback,useEffect:effect=>effect()},
+    translator:()=>key=>key,localeFor:()=>'',activeLocalThread:()=>thread,
+    document:{documentElement:{dataset:{},lang:'en'}},navigator:{language:'en',
+      mediaDevices:{getUserMedia:()=>new Promise(resolve=>{grant=resolve;})}},
+    MediaRecorder:class {constructor(){throw Error('Cancelled capture must never create a recorder');}},
+    location:{pathname:'/index.html'},__axhubActiveComposer:{threadId:thread,model:'claude'},
+    axhubBridge:{invoke:async()=>{requests++;}},alert:message=>{throw Error(message);},
+  });
+  context.window=context;
+  const source=fs.readFileSync(new URL('../desktop/renderer/dictation.js',import.meta.url),'utf8')
+    .replace(/^import .+;\r?$/gm,'').replace('export function useDictation','function useDictation');
+  vm.runInContext(source,context);
+  const dictation=context.__axhubUseDictation({enabled:true,onTranscriptCancel:()=>{cancelled++;}});
+  const pending=dictation.startDictation();
+  await dictation.abortDictation();
+  grant({getTracks:()=>[{stop:()=>{stops++;}}]});
+  assert.equal(await pending,false);
+  assert.equal(cancelled,1);assert.equal(stops,1);assert.equal(requests,0);
+});
 test('metadata service wrapper supports frozen native services and uses the live composer identity',async()=>{
   const calls=[];
   const native=Object.freeze({

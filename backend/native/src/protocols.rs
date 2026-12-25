@@ -748,14 +748,13 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
     headers.insert("content-type".into(), "application/json".into());
     let max = route.model.max_output_tokens.unwrap_or_else(|| {
         if route.provider.protocol == NativeProtocol::AnthropicMessages {
-            let default = match claude_version(model) {
+            match claude_version(model) {
                 (Some(4), Some(6)) if model.to_ascii_lowercase().contains("sonnet") => 64_000,
                 (Some(5..), _) | (Some(4), Some(6..=99)) => 128_000,
                 (Some(4), _) => 64_000,
                 (Some(3), Some(7)) => 64_000,
                 _ => 8_192,
-            };
-            default.max(route.model.thinking_budget.unwrap_or(0).saturating_add(1))
+            }
         } else { 8192 }
     });
     let (url, mut body) = match route.provider.protocol {
@@ -842,6 +841,9 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
             } else if effort != Some("none") && !automatic {
                 if let Some(budget) = effort.and_then(|value| thinking_budget(value, max))
                     .or_else(|| effort.is_none().then_some(route.model.thinking_budget).flatten()) {
+                    let budget = if route.model.max_output_tokens.is_none() {
+                        budget.min(max.saturating_sub(1))
+                    } else { budget };
                     if budget < 1024 || budget >= max {
                         bail!("Anthropic thinking budget must be at least 1024 and below max output tokens");
                     }

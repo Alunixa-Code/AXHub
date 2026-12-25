@@ -12,25 +12,27 @@ export function useDictation(options) {
   const [showTranscript,toggleTranscript]=React.useReducer(value=>!value,true);
   const latest=React.useRef(options);latest.current=options;
   const active=React.useRef(null), waveformCanvasRef=React.useRef(null), alive=React.useRef(true);
+  const captureVersion=React.useRef(0);
   const phaseRef=React.useRef(phase);phaseRef.current=phase;
   const update=value=>{phaseRef.current=value;if(alive.current)setPhase(value)};
   const notify=key=>{
     const tr=translator(localeFor(document.documentElement.lang||navigator.language));
     window.alert(tr(key));
   };
-  const dispose=()=>{const current=active.current;active.current=null;
+  const dispose=()=>{captureVersion.current++;const current=active.current;active.current=null;
     if(current){current.cancelled=true;current.stream.getTracks().forEach(track=>track.stop());
       if(current.recorder.state!=='inactive')current.recorder.stop();}};
   React.useEffect(()=>{alive.current=true;return()=>{alive.current=false;dispose();}},[]);
   const startDictation=React.useCallback(async()=>{
-    if(active.current||!latest.current.enabled)return false;
+    if(active.current||phaseRef.current!=='idle'||!latest.current.enabled)return false;
     if(!globalThis.__axhubLocalDictation?.()){notify('voiceConfigure');return false;}
+    const version=++captureVersion.current;
     update('starting');
     let stream;
     try {
       if(!navigator.mediaDevices?.getUserMedia||!globalThis.MediaRecorder)throw Error('voicePermission');
       stream=await navigator.mediaDevices.getUserMedia({audio:true});
-      if(!alive.current){stream.getTracks().forEach(track=>track.stop());return false;}
+      if(!alive.current||version!==captureVersion.current){stream.getTracks().forEach(track=>track.stop());return false;}
       const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(type=>MediaRecorder.isTypeSupported(type));
       const recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
       const composer=globalThis.__axhubActiveComposer;
@@ -41,11 +43,19 @@ export function useDictation(options) {
       recorder.ondataavailable=event=>{if(event.data.size)current.chunks.push(event.data)};
       recorder.start(250);latest.current.onStartAccepted?.();latest.current.onCaptureReady?.();
       latest.current.onTranscriptStart?.();update('recording');return true;
-    } catch{stream?.getTracks().forEach(track=>track.stop());active.current=null;
+    } catch{stream?.getTracks().forEach(track=>track.stop());
+      if(!alive.current||version!==captureVersion.current)return false;
+      active.current=null;
       update('idle');notify('voicePermission');return false;}
   },[]);
   const stopDictation=React.useCallback(async(mode='insert')=>{
-    const current=active.current;if(!current)return;
+    const current=active.current;
+    if(!current){
+      if(mode==='abort'&&phaseRef.current==='starting'){
+        captureVersion.current++;latest.current.onTranscriptCancel?.();update('idle');
+      }
+      return;
+    }
     if(mode==='abort'){current.cancelled=true;current.stream.getTracks().forEach(track=>track.stop());
       if(current.recorder.state!=='inactive')current.recorder.stop();
       active.current=null;current.callbacks.onTranscriptCancel?.();update('idle');return;}
@@ -70,7 +80,8 @@ export function useDictation(options) {
       await (mode==='send'?current.callbacks.onTranscriptSend?.(result.text):current.callbacks.onTranscriptInsert?.(result.text));
     }catch(error){if(alive.current&&!current.cancelled){current.callbacks.onTranscriptCancel?.();
       notify(['voiceConfigure','voiceFailed'].includes(error.message)?error.message:'voiceFailed');}}
-    finally{current.stream.getTracks().forEach(track=>track.stop());if(active.current===current)active.current=null;update('idle');}
+    finally{current.stream.getTracks().forEach(track=>track.stop());
+      if(active.current===current){active.current=null;update('idle');}}
   },[]);
   const getIsDictationStarting=React.useCallback(()=>phaseRef.current==='starting',[]);
   const abortDictation=React.useCallback(()=>stopDictation('abort'),[stopDictation]);

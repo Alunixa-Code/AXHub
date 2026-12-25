@@ -65,6 +65,18 @@ fn blank_output_limit_omits_optional_fields_but_messages_has_a_safe_required_lim
     legacy.route.model.thinking_budget=Some(60000);
     let body=prepare(&legacy).unwrap().body;
     assert!(body["max_tokens"].as_u64().unwrap()>body["thinking"]["budget_tokens"].as_u64().unwrap());
+    legacy.route.model.thinking_budget=Some(128000);
+    let body=prepare(&legacy).unwrap().body;
+    assert_eq!(body["max_tokens"],64000);
+    assert_eq!(body["thinking"]["budget_tokens"],63999);
+    legacy.route.model.max_output_tokens=Some(8192);
+    assert!(prepare(&legacy).is_err(),"An explicitly incompatible limit must still fail validation");
+    let mut modern=request(NativeProtocol::AnthropicMessages);
+    modern.route.model.thinking_budget=Some(128000);
+    let body=prepare(&modern).unwrap().body;
+    assert_eq!(body["max_tokens"],128000,"Ignored legacy budgets must not raise an adaptive model's safe cap");
+    assert_eq!(body["thinking"]["type"],"adaptive");
+    assert!(body["thinking"].get("budget_tokens").is_none());
 }
 #[test]
 fn every_auxiliary_policy_follows_binding_or_uses_exact_custom_provider_and_fails_closed() {
