@@ -1,3 +1,13 @@
+# AXHub 0.1.34
+
+- Normalize all Anthropic tool schemas into deterministic object roots while retaining branch constraints and nested schemas.
+- Admit local turns using the composer's exact model and effort, and route auxiliary tasks through explicit per-task model policies.
+- Add native Developer settings for auxiliary models, with current-conversation defaults and independent provider credentials.
+- Restore native composer dictation through third-party OpenAI-compatible transcription without ChatGPT authentication.
+- Allow blank output-token limits, omitting optional protocol limits and supplying the mandatory Anthropic limit.
+
+---
+
 # AXHub 0.1.33
 
 - Keep explicit context windows and compaction percentages authoritative across session start, resume, live settings and model changes, without the upstream 90% clamp or rounding drift.

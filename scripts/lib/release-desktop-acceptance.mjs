@@ -410,6 +410,53 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await override.click();
   await p.waitForFunction(()=>axhubBridge.invoke('state').then(s=>!s.developer.compaction_protocol_override_enabled));
   proof.checks.compactionSettingAndSelect=true;
+  proof.auxiliaryPolicies=[];
+  for(const task of ['compaction','title','review','guardian','subagent','memory_extraction','memory_consolidation','transcription','prediction','other']){
+    const row=p.locator(`[data-auxiliary-task="${task}"]`),toggle=row.getByRole('switch');
+    assert.equal(await toggle.getAttribute('aria-checked'),'false');
+    await toggle.click();
+    await row.getByRole('button').click();
+    const menu=p.locator('[role=menu]:visible');
+    assert.equal(await menu.evaluate(e=>e.closest('[data-axhub-settings]')===null),true);
+    await menu.getByRole('menuitem',{name:'openai fixture · Zebra order',exact:true}).click();
+    await p.waitForFunction(task=>axhubBridge.invoke('state').then(s=>s.developer.auxiliary_models[task].enabled&&s.developer.auxiliary_models[task].model_id==='openai-fixture'),task);
+    const persisted=parse(fs.readFileSync(path.join(home,'axhub.config.toml'),'utf8')).axhub.developer.auxiliary_models[task];
+    assert.deepEqual(persisted,{enabled:true,model_id:'openai-fixture'});
+    await toggle.click();
+    await p.waitForFunction(task=>axhubBridge.invoke('state').then(s=>!s.developer.auxiliary_models[task].enabled),task);
+    proof.auxiliaryPolicies.push(task);
+  }
+  proof.checks.auxiliarySettings=true;
+  await back();
+  const microphone=p.getByRole('button',{name:/^(Dictate|听写|语音输入|语音听写)$/}).first();
+  await microphone.waitFor();assert.equal(await microphone.isEnabled(),true);
+  await p.evaluate(()=>{
+    const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    globalThis.__axhubOriginalMicrophone=original;
+    navigator.mediaDevices.getUserMedia=async()=>{
+      const context=new AudioContext(),destination=context.createMediaStreamDestination();
+      const oscillator=context.createOscillator();oscillator.connect(destination);oscillator.start();
+      globalThis.__axhubAudioFixture={context,oscillator};return destination.stream;
+    };
+  });
+  const requestsBefore=proof.wire.length;
+  proof.microphoneBefore=await microphone.evaluate(element=>({html:element.outerHTML,route:location.pathname}));
+  await microphone.click();
+  await delay(700);
+  proof.microphoneAfter=await p.evaluate(()=>({route:location.pathname,buttons:[...document.querySelectorAll('button')].filter(button=>button.getBoundingClientRect().width).map(button=>({label:button.getAttribute('aria-label'),text:button.textContent})).slice(-30)}));
+  save();
+  const stop=p.getByRole('button',{name:/Stop dictation|Finish dictation|停止听写|停止录音|完成听写/}).first();
+  await stop.waitFor({timeout:15000});await delay(800);await stop.click();
+  await p.locator('[contenteditable=true]:visible').first().filter({hasText:'AXHub dictation fixture'}).waitFor({timeout:20000});
+  const transcribed=proof.wire.slice(requestsBefore).find(request=>request.path.endsWith('/audio/transcriptions'));
+  assert(transcribed?.ok);assert.equal(transcribed.body.model,'claude-sonnet-5-5');
+  await p.evaluate(async()=>{
+    navigator.mediaDevices.getUserMedia=globalThis.__axhubOriginalMicrophone;
+    globalThis.__axhubAudioFixture.oscillator.stop();await globalThis.__axhubAudioFixture.context.close();
+  });
+  await p.locator('[contenteditable=true]:visible').first().fill('');
+  proof.checks.nativeDictation=true;save();
+  await nav();
   await p.locator('[data-axhub-settings]').getByRole('button',{name:'Models & kernels',exact:true}).click();
   await p.getByRole('button',{name:'Add model',exact:true}).click();
   const providerForm=p.locator('form[data-axhub-record-form]');
@@ -418,7 +465,27 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   assert.equal(await providers.locator('[role=menuitemradio],input[type=radio],.RadioItem-dTdpig').count(),0);
   await providers.getByRole('menuitem',{name:'openai',exact:true}).click();
   assert.equal(await providerForm.getByRole('button',{name:'openai',exact:true}).count(),1);
+  const cap=providerForm.locator('input[name=max_output_tokens]');
+  assert.equal(await cap.inputValue(),'');
+  assert.equal(await cap.getAttribute('placeholder'),'Leave blank for default');
+  for(const [name,value]of [['id','output-default-fixture'],['name','Output default fixture'],['model','fixture-output-default']])
+    await providerForm.locator(`input[name="${name}"]`).fill(value);
+  await cap.fill('24000');await cap.blur();
+  await providerForm.getByRole('button',{name:'Save changes',exact:true}).click();
+  await providerForm.waitFor({state:'detached'});
+  assert.equal((await invoke('state')).models.find(model=>model.id==='output-default-fixture').max_output_tokens,24000);
+  await p.getByRole('button',{name:'Edit',exact:true}).last().click();
+  await cap.fill('');await cap.blur();assert.equal(await cap.inputValue(),'');
+  await providerForm.getByRole('button',{name:'Save changes',exact:true}).click();
+  await providerForm.waitFor({state:'detached'});
+  assert.equal((await invoke('state')).models.find(model=>model.id==='output-default-fixture').max_output_tokens,undefined);
+  const savedOutput=parse(fs.readFileSync(path.join(home,'axhub.config.toml'),'utf8')).axhub.models.find(model=>model.id==='output-default-fixture');
+  assert.equal(savedOutput.max_output_tokens,undefined);
+  await p.getByRole('button',{name:'Edit',exact:true}).last().click();
+  assert.equal(await cap.inputValue(),'');
   await providerForm.getByRole('button',{name:'Cancel',exact:true}).click();
+  await invoke('remove-model',{id:'output-default-fixture'});
+  proof.checks.optionalOutputLimit=true;
   proof.checks.providerSelect=true;
   await back();
   await guardian('en',true);

@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 
 const NATIVE_META: &str = "axhub-native:";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct NativeRequest {
     pub route: Route,
     pub instructions: String,
@@ -746,7 +746,18 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
     let (tools, _) = tool_names(&request.tools);
     let mut headers = route.provider.headers.clone();
     headers.insert("content-type".into(), "application/json".into());
-    let max = route.model.max_output_tokens.unwrap_or(8192);
+    let max = route.model.max_output_tokens.unwrap_or_else(|| {
+        if route.provider.protocol == NativeProtocol::AnthropicMessages {
+            let default = match claude_version(model) {
+                (Some(4), Some(6)) if model.to_ascii_lowercase().contains("sonnet") => 64_000,
+                (Some(5..), _) | (Some(4), Some(6..=99)) => 128_000,
+                (Some(4), _) => 64_000,
+                (Some(3), Some(7)) => 64_000,
+                _ => 8_192,
+            };
+            default.max(route.model.thinking_budget.unwrap_or(0).saturating_add(1))
+        } else { 8192 }
+    });
     let (url, mut body) = match route.provider.protocol {
         NativeProtocol::Responses => {
             let mut body = json!({"model":model,"instructions":request.instructions,"input":responses_input(&request.input),"tools":request.tools,"stream":true,"store":false,"parallel_tool_calls":true,"max_output_tokens":max,"include":["reasoning.encrypted_content"]});
@@ -811,7 +822,7 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
             if !route.api_key.is_empty() {
                 headers.insert("x-api-key".into(), route.api_key.clone());
             }
-            let mut tools=tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"input_schema":t["parameters"]})).collect::<Vec<_>>();
+            let mut tools=tools.iter().map(|t|json!({"name":t["name"],"description":t["description"],"input_schema":crate::anthropic_schema::normalize(&t["parameters"])})).collect::<Vec<_>>();
             tools.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
             let mut body = json!({"model":model,"system":[{"type":"text","text":anthropic_system(request),"cache_control":{"type":"ephemeral"}}],"messages":anthropic_messages(request)?,"max_tokens":max,"stream":true});
             if !tools.is_empty() {
@@ -942,6 +953,17 @@ fn prepare_with_home(request: &NativeRequest, home: &std::path::Path) -> Result<
     }
     if request.tools.is_empty() && route.provider.protocol == NativeProtocol::Responses {
         body.as_object_mut().unwrap().remove("tools");
+    }
+    if route.model.max_output_tokens.is_none() {
+        match route.provider.protocol {
+            NativeProtocol::Responses => { body.as_object_mut().unwrap().remove("max_output_tokens"); }
+            NativeProtocol::ChatCompletions => {
+                body.as_object_mut().unwrap().remove("max_tokens");
+                body.as_object_mut().unwrap().remove("max_completion_tokens");
+            }
+            NativeProtocol::GeminiNative => { body["generationConfig"].as_object_mut().unwrap().remove("maxOutputTokens"); }
+            NativeProtocol::AnthropicMessages => {}
+        }
     }
     let body = if route.provider.protocol == NativeProtocol::AnthropicMessages {
         canonical_json(body)
@@ -2056,7 +2078,7 @@ mod tests {
         req.route.model.model = "openai/gpt-5.4".into();
         let body = prepare(&req).unwrap().body;
         assert!(body["max_tokens"].is_null());
-        assert_eq!(body["max_completion_tokens"], 8192);
+        assert!(body.get("max_completion_tokens").is_none());
         req.route.provider.protocol = NativeProtocol::GeminiNative;
         req.route.model.model = "gemini-2.5-pro".into();
         req.route.model.reasoning_effort = Some("none".into());
@@ -2097,7 +2119,7 @@ mod tests {
                 .any(|item| item["encrypted_content"] == "openai-opaque")
         );
         assert_eq!(body["include"][0], "reasoning.encrypted_content");
-        assert_eq!(body["max_output_tokens"], 8192);
+        assert!(body.get("max_output_tokens").is_none());
     }
     #[test]
     fn fragmented_chat_tools_and_reasoning_are_retained() {

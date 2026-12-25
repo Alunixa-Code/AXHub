@@ -657,3 +657,60 @@ async fn claude_five_adaptive_wire_body_has_exact_effort_and_no_budget() {
         }
     }
 }
+
+#[tokio::test]
+async fn anthropic_wire_normalizes_every_tool_root_and_keeps_consecutive_prefixes_identical() {
+    let frames="event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+    let schema=json!({"oneOf":[
+        {"properties":{"common":{"type":"string"},"left":{"type":"string"}},"required":["common","left"]},
+        {"properties":{"common":{"type":"string"},"right":{"type":"integer"}},"required":["common","right"]}
+    ],"not":{"properties":{"unused":{"type":"boolean"}}}});
+    let mut previous=None;
+    for index in 0..2{
+        let (mut request,server)=fixture(NativeProtocol::AnthropicMessages,frames).await;
+        request.route.model.model="claude-sonnet-5-6".into();
+        request.tools=vec![json!({"type":"function","name":"mcp__fixture","parameters":schema}),
+            json!({"type":"namespace","name":"functions","tools":[{"type":"function","name":"builtin","parameters":{"allOf":[schema]}}]})];
+        if index==1{request.input.push(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}));
+            request.input.push(json!({"type":"message","role":"user","content":[{"type":"input_text","text":"again"}]}));}
+        assert!(collect(request).await.iter().all(Result::is_ok));
+        let (headers,body)=server.await.unwrap();
+        assert!(headers.starts_with("POST /v1/messages "));
+        for tool in body["tools"].as_array().unwrap(){
+            let root=&tool["input_schema"];assert_eq!(root["type"],"object");assert!(root["properties"].is_object());
+            for key in ["oneOf","allOf","anyOf","not"]{assert!(root.get(key).is_none());}
+            assert_eq!(root["required"],json!(["common"]));
+        }
+        let serialized=serde_json::to_vec(&body["tools"]).unwrap();
+        if let Some(previous)=previous{assert_eq!(previous,serialized);}
+        previous=Some(serialized);
+    }
+}
+
+#[tokio::test]
+async fn blank_and_explicit_output_caps_are_verified_on_all_four_http_wires() {
+    for protocol in [NativeProtocol::Responses,NativeProtocol::ChatCompletions,NativeProtocol::AnthropicMessages,NativeProtocol::GeminiNative] {
+        let frames=match protocol {
+            NativeProtocol::Responses=>"data: {\"type\":\"response.completed\",\"response\":{\"id\":\"fixture\",\"status\":\"completed\"}}\n\n",
+            NativeProtocol::ChatCompletions=>"data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n",
+            NativeProtocol::AnthropicMessages=>"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+            NativeProtocol::GeminiNative=>"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]},\"finishReason\":\"STOP\"}]}\n\n",
+        };
+        for limit in [None,Some(24000)]{
+            let (mut request,server)=fixture(protocol,frames).await;
+            request.route.model.model="claude-sonnet-5-6".into();
+            request.route.model.max_output_tokens=limit;
+            assert!(collect(request).await.iter().all(Result::is_ok));
+            let (_,body)=server.await.unwrap();
+            let field=match protocol {
+                NativeProtocol::Responses=>body.get("max_output_tokens"),
+                NativeProtocol::ChatCompletions=>body.get("max_tokens"),
+                NativeProtocol::AnthropicMessages=>body.get("max_tokens"),
+                NativeProtocol::GeminiNative=>body["generationConfig"].get("maxOutputTokens"),
+            };
+            if let Some(limit)=limit{assert_eq!(field,Some(&json!(limit)));}
+            else if protocol==NativeProtocol::AnthropicMessages{assert!(field.unwrap().as_u64().unwrap()>8192);}
+            else{assert!(field.is_none());}
+        }
+    }
+}

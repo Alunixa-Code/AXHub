@@ -31,13 +31,20 @@ const save=()=>fs.writeFileSync(path.join(output,'packaged-live-proof.json'),JSO
 const key='fixture-desktop-acceptance-key';
 const server=http.createServer(async(req,res)=>{
   let raw='';for await(const chunk of req)raw+=chunk;
+  if(req.url.endsWith('/audio/transcriptions')){
+    const ok=req.headers.authorization===`Bearer ${key}`;
+    const model=raw.match(/name="model"\r\n\r\n([^\r]+)/)?.[1];
+    proof.wire.push({path:req.url,ok,body:{model}});
+    res.writeHead(ok?200:401,{'Content-Type':'application/json'}).end(JSON.stringify({text:'AXHub dictation fixture'}));return;
+  }
   let body;try{body=JSON.parse(raw)}catch{}
   if(req.method!=='POST'||!body){res.writeHead(404).end();return;}
   const ok=req.headers.authorization===`Bearer ${key}`||req.headers['x-api-key']===key;
   proof.wire.push({path:req.url,ok,body:Object.fromEntries(['model','reasoning','reasoning_effort','thinking','output_config','generationConfig','service_tier','speed','serviceTier']
     .filter(name=>body[name]!==undefined).map(name=>[name,body[name]]))});
   if(!ok){res.writeHead(401).end('{"error":{"message":"Missing fixture API key"}}');return;}
-  const text='AXHub verified reply';
+  const metadata=body.text?.format?.schema?.properties?.title;
+  const text=metadata?'{"title":"Fixture title","description":"Fixture description"}':'AXHub verified reply';
   if(req.url.endsWith('/responses/compact')){
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({id:'cmp_fixture',object:'response.compaction',
       output:[...body.input.filter(item=>item.type==='message'&&item.role==='user'),{type:'compaction',encrypted_content:`fixture-cipher-${proof.wire.length}`}]}));return;
@@ -118,6 +125,7 @@ try{
   while(!page&&Date.now()<rendererDeadline){page=context.pages().find(page=>page.url().startsWith('app://'));if(!page)await delay(100);}
   assert(page,'The native renderer must be created');
   page.setDefaultTimeout(20000);await page.bringToFront();
+  page.on('dialog',dialog=>{(proof.dialogs??=[]).push(dialog.message());void dialog.dismiss();});
   page.on('pageerror',error=>proof.errors.push(error.message));
   await page.locator('[contenteditable=true]').first().waitFor({timeout:60000});
   const skip=page.getByRole('button',{name:/without administrator access|没有管理员访问权限/});

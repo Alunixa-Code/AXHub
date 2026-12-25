@@ -72,7 +72,7 @@ async function startControl(store, emitActivity = () => {}) {
         ? store.mediaRuntime(url.searchParams.get('kind') ?? '', url.searchParams.get('model') ?? '')
         : url.pathname === '/imagegen'
         ? store.imageGenerationRuntime()
-        : store.runtime(url.searchParams.get('thread') ?? '', url.searchParams.get('model') ?? '');
+        : store.runtime(url.searchParams.get('thread') ?? '', url.searchParams.get('model') ?? '',url.searchParams.get('task') ?? '');
       response.end(JSON.stringify(result));
     } catch {
       response.writeHead(409); response.end('{"error":"model_not_configured"}');

@@ -60,11 +60,11 @@ export function modelErrors(values, providers) {
     const context = Number(values.context_window);
     if (!Number.isSafeInteger(context) || context < 1) errors.context_window = 'invalidContextWindow';
   }
-  const max = Number(values.max_output_tokens || 8192);
-  if (!Number.isInteger(max) || max < 256 || max > 256000) errors.max_output_tokens = 'invalidTokens';
+  const max = values.max_output_tokens === '' || values.max_output_tokens == null ? null : Number(values.max_output_tokens);
+  if (max !== null && (!Number.isInteger(max) || max <= 0 || max > 256000)) errors.max_output_tokens = 'invalidTokens';
   if (values.thinking_budget !== '' && values.thinking_budget != null) {
     const budget = Number(values.thinking_budget);
-    if (!Number.isInteger(budget) || budget < 0 || budget > 128000 || budget >= max) errors.thinking_budget = 'invalidBudget';
+    if (!Number.isInteger(budget) || budget < 0 || budget > 128000 || max !== null && budget >= max) errors.thinking_budget = 'invalidBudget';
   }
   return errors;
 }

@@ -11,13 +11,14 @@ static CONTROL_ROUTE: OnceLock<(String, String)> = OnceLock::new();
 static INTERNAL_ROUTES: OnceLock<RwLock<BTreeMap<String, String>>> = OnceLock::new();
 
 pub fn runtime_parent(thread: &str) -> String {
-    INTERNAL_ROUTES
-        .get_or_init(Default::default)
-        .read()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(thread)
-        .cloned()
-        .unwrap_or_else(|| thread.to_owned())
+    let routes=INTERNAL_ROUTES.get_or_init(Default::default).read().unwrap_or_else(|error| error.into_inner());
+    let mut current=thread.to_owned();
+    let mut seen=std::collections::BTreeSet::new();
+    while seen.insert(current.clone()) {
+        let Some(parent)=routes.get(&current) else { break };
+        current=parent.clone();
+    }
+    current
 }
 
 pub fn inherit_runtime_route(parent: &str, child: &str) {
@@ -113,8 +114,9 @@ pub fn workspace(thread: &str) -> PathBuf {
 }
 
 pub fn configured_kernel(thread: &str, requested_model: &str) -> Kernel {
+    let parent=runtime_parent(thread);
     read_config()
-        .and_then(|c| select(&c.axhub, thread, requested_model).ok())
+        .and_then(|c| select_task(&c.axhub, &parent, requested_model,&crate::auxiliary::current()).ok())
         .map(|r| r.model.kernel)
         .unwrap_or_default()
 }
@@ -175,10 +177,20 @@ pub struct Model {
     pub claude_persistent_adaptive: bool,
     /// Applied only inside the compaction task scope, never to regular turns.
     pub compaction_protocol_override: Option<NativeProtocol>,
+    #[serde(deserialize_with = "deserialize_output_limit")]
     pub max_output_tokens: Option<u32>,
     pub custom_prompt: Option<String>,
     #[serde(deserialize_with = "deserialize_context_window")]
     pub context_window: Option<i64>,
+}
+
+fn deserialize_output_limit<'de,D:serde::Deserializer<'de>>(deserializer:D)
+    -> std::result::Result<Option<u32>,D::Error> {
+    let value=Option::<u32>::deserialize(deserializer)?;
+    if value.is_some_and(|value|value==0||value>256_000) {
+        return Err(serde::de::Error::custom("max_output_tokens must be a positive integer or omitted"));
+    }
+    Ok(value)
 }
 
 fn deserialize_context_window<'de, D: serde::Deserializer<'de>>(
@@ -254,8 +266,8 @@ pub fn configured_context_limits(
     requested_model: &str,
     fallback_window: Option<i64>,
 ) -> Option<ContextLimits> {
-    let parent = INTERNAL_ROUTES.get().and_then(|routes| routes.read().ok()?.get(thread).cloned());
-    let thread = parent.as_deref().unwrap_or(thread);
+    let parent=runtime_parent(thread);
+    let thread=parent.as_str();
     let text = std::fs::read_to_string(config_path()).ok()?;
     context_limits_from_config(&text, thread, requested_model, fallback_window)
 }
@@ -315,6 +327,7 @@ pub struct HubConfig {
 pub struct DeveloperSettings {
     pub compaction_protocol_override_enabled: bool,
     pub compaction_protocol_override: NativeProtocol,
+    pub auxiliary_models: crate::auxiliary::ModelPolicies,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -523,6 +536,13 @@ fn merge_thread_routes(config: &mut HubConfig, path: &std::path::Path) {
 
 pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result<Route> {
     let selection = config.sessions.get(thread);
+    if selection.is_none() && !requested_model.is_empty() && requested_model!="axhub-setup"
+        && requested_model!="axhub-imagegen"
+        && !config.models.iter().any(|model|model.id==requested_model||model.model==requested_model)
+        && !config.media_generation.models.iter().any(|model|model.id==requested_model||model.model==requested_model)
+    {
+        bail!("The requested model is not configured; select a model before sending");
+    }
     let selected_id = selection
         .map(|value| value.model_id.as_str())
         .unwrap_or(requested_model);
@@ -668,13 +688,9 @@ pub fn select(config: &HubConfig, thread: &str, requested_model: &str) -> Result
 }
 
 pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
-    let parent = INTERNAL_ROUTES
-        .get_or_init(Default::default)
-        .read()
-        .unwrap_or_else(|error| error.into_inner())
-        .get(thread)
-        .cloned();
-    let thread = parent.as_deref().unwrap_or(thread);
+    let parent = runtime_parent(thread);
+    let thread = parent.as_str();
+    let task = crate::auxiliary::current();
     let environment_route = || -> Result<(String, String)> {
         let endpoint = std::env::var("AXHUB_CONTROL_URL")
             .ok()
@@ -697,7 +713,7 @@ pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
             .redirect(reqwest::redirect::Policy::none())
             .build()?
             .get(format!("{}/runtime", url.trim_end_matches('/')))
-            .query(&[("thread", thread), ("model", requested_model)])
+            .query(&[("thread", thread), ("model", requested_model), ("task", task.as_str())])
             .bearer_auth(token)
             .send()
             .await?;
@@ -720,7 +736,24 @@ pub async fn resolve(thread: &str, requested_model: &str) -> Result<Route> {
         });
     }
     let config = read_config().context("Invalid or missing axhub.config.toml")?;
-    select(&config.axhub, thread, requested_model)
+    select_task(&config.axhub, thread, requested_model, &task)
+}
+
+pub fn select_task(config: &HubConfig, thread: &str, requested_model: &str, task: &str) -> Result<Route> {
+    if !task.is_empty() && !crate::auxiliary::TASKS.contains(&task) {
+        bail!("Unknown auxiliary task");
+    }
+    if let Some(policy)=config.developer.auxiliary_models.get(task).filter(|policy| policy.enabled) {
+        if policy.model_id.is_empty() { bail!("Choose a configured auxiliary model"); }
+        let mut explicit=config.clone();
+        explicit.sessions.remove(thread);
+        // A missing/deleted custom entry must never fall back to a paid default.
+        if !explicit.models.iter().any(|model| model.id==policy.model_id) {
+            bail!("The auxiliary model is no longer configured");
+        }
+        return select(&explicit, thread, &policy.model_id);
+    }
+    select(config, thread, requested_model)
 }
 
 pub async fn image_generation() -> Result<ImageGenerationConfig> {

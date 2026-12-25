@@ -16,7 +16,7 @@ tokio::task_local! {
 /// This scope covers server Compact and the host's summarizer fallback, including
 /// automatic compaction. Tokio task locals isolate concurrent ordinary turns.
 pub async fn scope<T>(future: impl std::future::Future<Output = T>) -> T {
-    COMPACTING.scope(true, future).await
+    crate::auxiliary::scope("compaction", COMPACTING.scope(true, future)).await
 }
 
 pub fn route(mut route: crate::Route) -> crate::Route {

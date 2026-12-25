@@ -24,7 +24,14 @@ export function patchSplitDesktopRequests(source) {
     if(e==="turn/start"){
       if(await globalThis.__axhubEnsureModel?.()===false)
         throw Error(globalThis.__axhubSetupMessage?.()??"Add a provider and model in Settings → AXHub before sending a message.");
-      await bridge.invoke("claim-draft",{thread_id:t.threadId,model_id:t.model??t.collaborationMode?.settings?.model});
+      const composer=globalThis.__axhubActiveComposer;
+      const native=composer&&(composer.threadId===t.threadId||composer.threadId==="")?composer:globalThis.__axhubNativeModels?.get(t.threadId);
+      const model=native?.model??t.model??t.collaborationMode?.settings?.model;
+      const effort=native?.effort??t.effort??t.collaborationMode?.settings?.reasoning_effort??"auto";
+      const pending=globalThis.__axhubRouteWrites?.get(t.threadId)??globalThis.__axhubRouteWrites?.get("");
+      if(pending){const result=await pending;if(result.error)throw Error(result.error);}
+      await bridge.invoke("claim-draft",{thread_id:t.threadId,model_id:model,effort});
+      t={...t,model,effort,...(t.collaborationMode?{collaborationMode:{...t.collaborationMode,settings:{...t.collaborationMode.settings,model,reasoning_effort:effort}}}:{})};
     }
     activity?.("axhub/turn-sent",activityParams);
     let result;
@@ -178,6 +185,34 @@ export function patchSplitGuardianPolicy(source) {
   return source;
 }
 
+export function patchSplitDictation(source) {
+  let changed=false;
+  const services='setAppServices:function(e){f=e}';
+  if(source.includes(services)){
+    source=source.replace(services,'setAppServices:function(e){f=globalThis.axhubBridge?(globalThis.__axhubInstallMetadataServices?.(e)??e):e;if(globalThis.axhubBridge)globalThis.__axhubDesktopServices=f}');
+    changed=true;
+  }
+  if(source.includes('/* AXHub native dictation */'))return source;
+  if(source.includes('dictation.chatgpt')&&source.includes('dictation.composer')){
+    const gate=/return ([\w$]+)\.isLoading\?null:\1\.isCapable(?=\}\}\))/;
+    if(gate.test(source)){
+      source=source.replace(gate,match=>'/* AXHub native dictation */return globalThis.axhubBridge&&globalThis.__axhubLocalDictation?.()?true:'+match.slice('return '.length));
+      changed=true;
+    }
+  }
+  if(source.includes('jN:()=>')&&source.includes('getIsDictationStarting')){
+    const match=source.match(/jN:\(\)=>([\w$]+)[},]/);
+    if(match){
+      const anchor=`function ${match[1]}(e){`;
+      if(!source.includes(anchor))throw Error('Native dictation hook moved');
+      source=source.replace(anchor,anchor+'/* AXHub native dictation */if(globalThis.axhubBridge&&globalThis.__axhubUseDictation)return globalThis.__axhubUseDictation(e);');
+      changed=true;
+    }
+  }
+  if(changed)parse(source,{ecmaVersion:'latest',sourceType:'module'});
+  return source;
+}
+
 // These are the pinned 26.1209 Rspack modules, not the obsolete Vite exports.
 export function patchSplitDesktop({ main, assets, record }) {
   const edit = (file, id, transform) => {
@@ -321,9 +356,9 @@ export function patchSplitDesktop({ main, assets, record }) {
       'if(ta&&!(globalThis.axhubBridge&&l9==="local")){let e=new Intl.Collator(lQ.locale,{numeric:!0,sensitivity:"base"}),l={stripGptPrefix:!lJ};oN.sort((n,t)=>e.compare((0,eC.K)(n.model.displayName,l),(0,eC.K)(t.model.displayName,l)))}');
     source=once(source,'if(!G||"ultra"!==l||"ultra"===V)return i(o);',
       'if(globalThis.axhubBridge&&P==="local"||!G||"ultra"!==l||"ultra"===V)return i(o);');
-    source = once(source, 'k=function(e,l,n,t){let o=', 'k=async function(e,l,n,t){if(globalThis.axhubBridge&&P==="local"&&e!==B)await globalThis.axhubBridge.invoke("select",{thread_id:C??"",model_id:e,kernel:null});let o=');
+    source = once(source, 'k=function(e,l,n,t){let o=', 'k=async function(e,l,n,t){if(globalThis.axhubBridge&&P==="local"){if(e!==B||l!==V){let write=globalThis.axhubBridge.invoke("select",{thread_id:C??"",model_id:e,effort:l??"auto",kernel:null}).then(()=>({ok:true}),error=>({error:error.message}));globalThis.__axhubRouteWrites??=new Map;globalThis.__axhubRouteWrites.set(C??"",write);if(e!==B){let result=await write;if(result.error)throw Error(result.error)}}globalThis.__axhubNativeModels??=new Map;let previous=globalThis.__axhubNativeModels.get(C??"");globalThis.__axhubNativeModels.set(C??"",{...previous,model:e,effort:l??"auto"});globalThis.__axhubActiveComposer={threadId:C??"",model:e,effort:l??"auto"}}let o=');
     source = once(source, 'let Z=k;return I[33]',
-      'let Z=k;if(globalThis.axhubBridge&&P==="local"){globalThis.__axhubNativeModels??=new Map;globalThis.__axhubNativeModels.set(C??"",{model:B,select:e=>Z(e,V,()=>{})})}return I[33]');
+      'let Z=k;if(globalThis.axhubBridge&&P==="local"){globalThis.__axhubNativeModels??=new Map;globalThis.__axhubNativeModels.set(C??"",{model:B,effort:V??"auto",select:e=>Z(e,V,()=>{})});globalThis.__axhubActiveComposer={threadId:C??"",model:B,effort:V??"auto"}}return I[33]');
     return once(source, 'let o=await _(e,l,t);return o&&e!==B',
       'let o=await _(e,l,t);if(o&&globalThis.axhubBridge&&P==="local")window.dispatchEvent(new Event("axhub:model-selected"));return o&&e!==B');
   });
@@ -333,7 +368,7 @@ export function patchSplitDesktop({ main, assets, record }) {
   chunk('31059.61f719d37f.js', 'split-renderer-module-readiness', source => {
     source = once(source, 'let{initializeApp:e}=await Promise.all(',
       'let{initializeApp:e}=await (globalThis.__axhubRendererChunksReady=Promise.all(');
-    return once(source, '.then(()=>t("US4D"));return e()})()', '.then(()=>t("US4D")));return e()})()');
+    return once(source, '.then(()=>t("US4D"));return e()})()', '.then(()=>t("US4D")));await globalThis.__axhubBeforeAppReady;return e()})()');
   });
 }
 
@@ -352,6 +387,8 @@ function Select({options,value,onChange,renderLabel,disabled,...props}){
 }
 const createRoot=element=>require('f45R').createRoot(element);
 function navigateSettings(){require('TL6G').O1.dispatchHostMessage({type:'navigate-to-route',path:'/settings/axhub'});}
+globalThis.__axhubDesktopServices=require('GaA7').appServices;
+globalThis.__axhubSetDesktopServices=require('GaA7').setAppServices;
 globalThis[Symbol.for('org.axhub.desktop.hostModule')]={React,Menu,Dialog};
 export {React,h,Section,Group,Block,Row,Button,Input,Textarea,Select,Switch,Dialog,DialogContent,DialogPortal,DialogTitle,DialogDescription,DialogClose,createRoot,navigateSettings};
 `;

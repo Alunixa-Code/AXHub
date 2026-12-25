@@ -8,7 +8,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import * as asar from '@electron/asar';
 import { patchDiffRoute, patchDiffLimits } from './lib/diff-patches.mjs';
 import { resolveDesktopBaseline, upstreamMain as originalEntrypoint } from './lib/desktop-baseline.mjs';
-import { patchSplitDesktop, splitNativeUi, patchSplitEffortLabels, patchSplitSpeedPolicy, patchSplitGuardianPolicy } from './lib/split-desktop-patches.mjs';
+import { patchSplitDesktop, splitNativeUi, patchSplitEffortLabels, patchSplitSpeedPolicy, patchSplitGuardianPolicy, patchSplitDictation } from './lib/split-desktop-patches.mjs';
 import {
   patchNativeModels, patchBrandStrings, patchSidebarBrand, patchLegacyEffortSchema,
   patchUnifiedSearchPlaceholder, patchGzippedSearchLocale, patchNativeAboutAndMenu,
@@ -344,7 +344,7 @@ for(const dir of [assets,main,path.join(unpacked,'native-menu-locales')]){
     if(!/\.(js|json|html)$/.test(name)||name.startsWith('axhub-'))continue;
     const source=fs.readFileSync(file,'utf8');
     let branded=splitArchives&&dir===assets&&name.endsWith('.js')
-      ?patchSplitGuardianPolicy(patchSplitSpeedPolicy(patchSplitEffortLabels(source))):source;
+      ?patchSplitDictation(patchSplitGuardianPolicy(patchSplitSpeedPolicy(patchSplitEffortLabels(source)))):source;
     if(splitArchives&&dir===assets&&name.endsWith('.js'))
       branded=patchUnifiedSearchPlaceholder(branded);
     const patched=patchBrandStrings(branded,name.endsWith('.json'));
@@ -356,9 +356,12 @@ if(splitArchives){
   fs.writeFileSync(path.join(assets,'axhub-native-ui.js'),splitNativeUi);
   fs.writeFileSync(path.join(assets,'axhub-split-bootstrap.js'),`import * as language from './language-preferences.js';
 globalThis.__axhubLanguage=language;
+let axhubReady;
+globalThis.__axhubBeforeAppReady=new Promise(resolve=>axhubReady=resolve);
 await import('./axhub-native-ui.js');
 globalThis.__axhubReasoningLanguage=(await import('./reasoning-language-setting.js')).ReasoningLanguageSetting;
 await import('./axhub-entry.js');
+axhubReady();
 `);
   let document=fs.readFileSync(htmlPath,'utf8');
   document=unique(document,'/assets/348410.b9b1b0bef0.js','/assets/axhub-split-bootstrap.js');
@@ -366,7 +369,7 @@ await import('./axhub-entry.js');
   record(htmlPath,'split-renderer-bootstrap',document);
 }
 fs.mkdirSync(path.join(unpacked,'desktop'),{recursive:true});
-for(const file of ['bootstrap.cjs','app-server-host.cjs','runtime-log.cjs','winsock-diagnostics.cjs','startup-check.cjs','unix-smoke.cjs','builtin-providers.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','shared-history.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
+for(const file of ['bootstrap.cjs','app-server-host.cjs','runtime-log.cjs','winsock-diagnostics.cjs','startup-check.cjs','unix-smoke.cjs','builtin-providers.cjs','diff-benchmark.cjs','control.cjs','local-media.cjs','encryption.cjs','services.cjs','store.cjs','auxiliary.cjs','transcription.cjs','metadata.cjs','shared-history.cjs','projects.cjs','provider-client.cjs','imagegen-client.cjs','windows-integration.cjs','usage.cjs','github-updater.cjs','model-template.json'])fs.copyFileSync(path.join(root,'desktop',file),path.join(unpacked,'desktop',file));
 fs.cpSync(path.join(root,'desktop/assets/sponsor'),path.join(assets,'axhub-sponsor'),{recursive:true});
 fs.cpSync(path.join(root,'desktop/assets'),path.join(unpacked,'desktop/assets'),{recursive:true});
 fs.cpSync(path.join(root,'backend/native/assets/analyze-confirm-develop'),path.join(unpacked,'desktop/assets/builtin-workflows/analyze-confirm-develop'),{recursive:true});

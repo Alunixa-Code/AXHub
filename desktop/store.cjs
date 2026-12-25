@@ -1,4 +1,5 @@
 'use strict';
+const {TASKS, normalizeTasks} = require('./auxiliary.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -174,7 +175,9 @@ class HubStore {
       compaction_protocol_override_enabled: this.data.developer?.compaction_protocol_override_enabled === true,
       compaction_protocol_override: ['google','anthropic','responses','chat'].includes(this.data.developer?.compaction_protocol_override)
         ? this.data.developer.compaction_protocol_override : 'responses',
+      auxiliary_models: normalizeTasks(this.data.developer?.auxiliary_models),
     };
+    this.admittedTurns = new Map();
     this.draftThreads = new Set();
     for (const model of this.data.models) delete model.reasoning_effort;
     for (const provider of this.data.providers) provider.base_url = endpoint(provider.base_url, provider.protocol);
@@ -651,11 +654,12 @@ class HubStore {
     return this.state();
   }
   saveDeveloperSettings(input = {}) {
-    check(Object.keys(input).length === 2 &&
+    check(Object.keys(input).every(key=>['compaction_protocol_override_enabled','compaction_protocol_override','auxiliary_models'].includes(key)) &&
+      Object.hasOwn(input,'compaction_protocol_override_enabled') && Object.hasOwn(input,'compaction_protocol_override') &&
       typeof input.compaction_protocol_override_enabled === 'boolean' &&
       ['google','anthropic','responses','chat'].includes(input.compaction_protocol_override), 'Invalid developer setting');
     const previous = this.data.developer;
-    this.data.developer = { ...input };
+    this.data.developer = { ...input, auxiliary_models: normalizeTasks(input.auxiliary_models ?? previous.auxiliary_models, this.selectableModels()) };
     try { this.save({ catalog: false }); }
     catch (error) { this.data.developer = previous; throw error; }
     return this.state();
@@ -814,8 +818,10 @@ class HubStore {
       model.thinking_budget = Number(input.thinking_budget);
       check(Number.isInteger(model.thinking_budget) && model.thinking_budget >= 0 && model.thinking_budget <= 128000, 'Invalid thinking budget');
     }
-    model.max_output_tokens = Number(input.max_output_tokens || 8192);
-    check(Number.isInteger(model.max_output_tokens) && model.max_output_tokens >= 256 && model.max_output_tokens <= 256000, 'Invalid output-token limit');
+    if (input.max_output_tokens !== '' && input.max_output_tokens != null) {
+      model.max_output_tokens = Number(input.max_output_tokens);
+      check(Number.isInteger(model.max_output_tokens) && model.max_output_tokens > 0 && model.max_output_tokens <= 256000, 'Invalid output-token limit');
+    } else delete model.max_output_tokens;
     if (model.kernel === 'custom') model.custom_prompt = text(input.custom_prompt ?? '', 'custom prompt', 256000);
     if (index < 0) this.data.models.push(model); else this.data.models[index] = model;
     if (!this.data.default_model || input.default) {
@@ -837,13 +843,17 @@ class HubStore {
     if (thread && input.model_id == null) {
       // An explicit reset must override old private history hints after restart.
       this.setThreadRoute(thread, { model_id: '', inherit: true });
+      this.admittedTurns.delete(thread);
       return this.state();
     }
     check(this.selectableModels().some(m => m.id === input.model_id), 'Choose a configured model');
     check(input.kernel == null || KERNELS.includes(input.kernel), 'Unknown kernel');
+    check(input.effort == null || ['auto','none','minimal','low','medium','high','xhigh','max','ultra','persistent'].includes(input.effort), 'Invalid reasoning effort');
     if (thread) {
       const selected = this.selectableModels().find(model => model.id === input.model_id);
       this.setThreadRoute(thread, { model_id: input.model_id, provider_id: selected.provider_id, ...(input.kernel ? { kernel: input.kernel } : {}) });
+      const admitted=this.admittedTurns.get(thread);
+      if(admitted)this.admittedTurns.set(thread,{model_id:selected.id,effort:input.effort??admitted.effort});
       return this.state();
     }
     else {
@@ -859,13 +869,18 @@ class HubStore {
   }
   claimDraft(input) {
     const thread = text(input.thread_id, 'thread', 128);
+    check(/^[a-fA-F0-9-]{32,64}$/.test(thread), 'Invalid thread ID');
     const requested = this.selectableModels().find(model => model.id === input.model_id || model.model === input.model_id);
     const previous = this.data.sessions[thread];
-    // Explicit media selections take effect for existing as well as new turns.
-    const old = this.selectableModels().find(model => model.id === previous?.model_id);
-    if (requested && requested.id !== previous?.model_id &&
-        (requested.image_generation || requested.video_generation || old?.image_generation || old?.video_generation))
-      this.select({ thread_id: thread, model_id: requested.id });
+    check(input.model_id == null || requested, 'The selected model is not configured; choose a model before sending');
+    const chosen = requested ?? this.selectableModels().find(model=>model.id===(previous?.model_id||this.data.default_model));
+    check(chosen, 'Choose a configured model before sending');
+    const effort = input.effort ?? null;
+    check(effort===null || ['auto','none','minimal','low','medium','high','xhigh','max','ultra','persistent'].includes(effort), 'Invalid reasoning effort');
+    if (requested && requested.id !== previous?.model_id)
+      this.select({ thread_id: thread, model_id: requested.id,
+        kernel:!previous&&this.draftThreads.has(thread)?this.data.default_kernel??null:null });
+    this.admittedTurns.set(thread,{model_id:chosen.id,effort});
     if (!this.draftThreads.has(thread)) return;
     if (!this.data.sessions[thread] && this.data.default_kernel) {
       const model = this.data.models.find(model => model.id === input.model_id || model.model === input.model_id);
@@ -882,7 +897,8 @@ class HubStore {
     }
     return { scope, file, content: fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '' };
   }
-  runtime(thread, requestedModel) {
+  runtime(thread, requestedModel, task = '') {
+    check(task === '' || TASKS.includes(task), 'Unknown auxiliary task');
     const selection = this.data.sessions[thread];
     let restoredModel = '';
     if (!selection && /^[a-fA-F0-9-]{32,64}$/.test(thread)) {
@@ -893,9 +909,17 @@ class HubStore {
     }
     const models = this.selectableModels();
     const known = value => models.some(m => m.id === value || m.model === value);
-    const selected = selection?.model_id || (known(restoredModel) ? restoredModel : known(requestedModel) ? requestedModel : this.data.default_model);
+    const policy = task ? this.data.developer.auxiliary_models[task] : null;
+    check(!requestedModel || requestedModel==='axhub-setup' || known(requestedModel) ||
+      policy?.enabled || selection?.model_id || this.admittedTurns.has(thread) || known(restoredModel),
+      'The requested model is not configured; select a model before sending');
+    const admitted = this.admittedTurns.get(thread);
+    const selected = policy?.enabled ? policy.model_id :
+      (task ? selection?.model_id || admitted?.model_id : admitted?.model_id || selection?.model_id) ||
+      (known(requestedModel) ? requestedModel : known(restoredModel) ? restoredModel : this.data.default_model);
     const model = models.find(m => m.id === selected || m.model === selected);
     check(model, 'Add a provider and model in AXHub settings');
+    check(!task || !model.image_generation&&!model.video_generation, 'Choose a text or transcription model for this auxiliary task');
     const image = this.data.image_generation;
     if(model.image_generation||model.video_generation) {
       const kind=model.video_generation?'video':'image';
@@ -920,8 +944,8 @@ class HubStore {
       auto_compact_percent: 0,
     } : this.data.providers.find(p => p.id === model.provider_id);
     check(provider, 'The selected provider no longer exists');
-    const kernel = model.image_generation ? 'codex' : selection?.kernel || (!thread && this.data.default_kernel) || model.kernel;
-    if (thread && !selection) {
+    const kernel = model.image_generation ? 'codex' : policy?.enabled ? model.kernel : selection?.kernel || (!thread && this.data.default_kernel) || model.kernel;
+    if (thread && !selection && !task) {
       this.setThreadRoute(thread, { model_id: model.id, provider_id: provider.id, kernel });
     }
     const api_key = model.image_generation
@@ -933,6 +957,7 @@ class HubStore {
     check(!managedGateway || this.gatewayReady, 'The embedded gateway is not ready; wait for its authenticated health check before sending.');
     check(api_key || !this.lockedVault || !managedGateway, this.credentialWarning);
     return { provider, model: { ...model, kernel,
+      reasoning_effort: admitted?.effort ?? null,
       claude_persistent_adaptive: this.data.claude.replace_persistent_with_adaptive,
       compaction_protocol_override: this.data.developer.compaction_protocol_override_enabled
         ? ({google:'gemini_native',anthropic:'anthropic_messages',responses:'responses',chat:'chat_completions'})[this.data.developer.compaction_protocol_override] : null },

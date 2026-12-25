@@ -242,6 +242,8 @@ function installIPC() {
         case 'select': store.select(request.data); value = state(); notify(); break;
         case 'register-draft': store.rememberDraft(request.data); value = null; break;
         case 'claim-draft': store.claimDraft(request.data); value = null; break;
+        case 'transcribe-audio': value = await require('./transcription.cjs').transcribe(store,request.data); break;
+        case 'generate-metadata': value = await require('./metadata.cjs').generateMetadata(store,process.env.CODEX_CLI_PATH,request.data); break;
         case 'read-instructions': value = store.instructions(request.data.scope); break;
         case 'save-instructions': value = store.instructions(request.data.scope, request.data.content); notify(); break;
         case 'read-proxy-config': value = store.proxyConfig(); break;

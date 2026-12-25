@@ -984,3 +984,30 @@ Object.assign(dictionaries['zh-CN'],{
   compactionProtocolOn:'压缩上下文使用 {protocol} 协议',
   compactionProtocolHint:'仅上下文压缩使用所选协议，保留当前服务商地址和凭据；普通对话继续使用默认协议。',
 });
+const auxiliaryEnglish={
+  invalidTokens:'Use a positive integer up to 256,000, or leave blank.',
+  outputDefault:'Leave blank for default',auxiliaryModels:'Auxiliary task models',
+  auxiliaryHint:'Off follows the current conversation model. On uses the selected model and its provider.',
+  auxiliaryFollow:'Follow the current conversation model',auxiliaryCustom:'Use a custom model',chooseModel:'Choose a model',
+  task_compaction:'Context compaction',task_title:'Conversation titles',task_review:'Code review',
+  task_guardian:'Guardian approval',task_subagent:'Subagents',task_memory_extraction:'Memory extraction',
+  task_memory_consolidation:'Memory consolidation',task_transcription:'Voice transcription',
+  task_prediction:'Predictions and completion',task_other:'Other auxiliary requests',
+  voiceConfigure:'Voice transcription is unavailable. Configure a compatible model in Settings → AXHub → Developer settings.',
+  voicePermission:'Microphone access was denied or no microphone is available. Allow microphone access in system settings and try again.',
+  voiceFailed:'Unable to transcribe audio. Check the transcription model and provider in Settings → AXHub → Developer settings.',
+  voiceRecording:'Recording…',voiceTranscribing:'Transcribing…',
+};
+for(const locale of Object.keys(dictionaries))Object.assign(dictionaries[locale],auxiliaryEnglish);
+Object.assign(dictionaries['zh-CN'],{
+  invalidTokens:'请输入不超过 256,000 的正整数，或留空使用默认。',
+  outputDefault:'留空使用默认',auxiliaryModels:'辅助任务模型',auxiliaryHint:'关闭时跟随当前对话模型，功能继续运行；开启时使用指定模型及其服务商。',
+  auxiliaryFollow:'跟随当前对话模型',auxiliaryCustom:'使用自定义模型',chooseModel:'选择模型',
+  task_compaction:'上下文压缩',task_title:'会话标题生成',task_review:'代码审查',task_guardian:'替我审批 / 安全守护',
+  task_subagent:'子代理',task_memory_extraction:'记忆提取',task_memory_consolidation:'记忆整理',
+  task_transcription:'语音转文字',task_prediction:'预测与补全',task_other:'其他辅助请求',
+  voiceConfigure:'语音转文字不可用，请前往「设置 → AXHub → 开发者设置」选择支持转写的模型及服务商。',
+  voicePermission:'未获得麦克风权限或没有可用麦克风，请在系统设置中允许麦克风访问后重试。',
+  voiceFailed:'音频转写失败，请检查「设置 → AXHub → 开发者设置」中的转写模型及服务商。',
+  voiceRecording:'正在录音…',voiceTranscribing:'正在转写…',
+});

@@ -12,7 +12,8 @@ export function mountComposerRoute() {
   const mediaRoot = createRoot(mediaControls);
   let mediaKey, modelSignature;
   let composerHost;
-  const thread = () => activeLocalThread(document.documentElement.dataset.axhubThread, location);
+  const thread = () => globalThis.__axhubActiveComposer?.threadId ??
+    activeLocalThread(document.documentElement.dataset.axhubThread, location);
   const tr = key => translator(localeFor(document.documentElement.lang || navigator.language))(key);
   const displayModels = rows => {
     const models = state?.selectable_models ?? [];

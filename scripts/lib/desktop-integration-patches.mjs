@@ -57,7 +57,9 @@ export function patchNativeDraftBindings(source) {
   );
   return replace(source,
     'return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)',
-    'if(globalThis.axhubBridge&&this.hostId===`local`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:a.thread.id});return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)');
+    'if(globalThis.axhubBridge&&this.hostId===`local`)await globalThis.axhubBridge.invoke(`register-draft`,{thread_id:a.thread.id});return i?.finish(),a}catch(e){throw i?.finish(e),e}}emitRequestStartedEvent(e)')
+    .replaceAll('model_id:t.model??t.collaborationMode?.settings?.model}',
+      'model_id:t.model??t.collaborationMode?.settings?.model,effort:t.effort??t.collaborationMode?.settings?.reasoning_effort}');
 }
 
 export function patchNativeActivity(source) {

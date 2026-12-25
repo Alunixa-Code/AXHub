@@ -12,6 +12,7 @@ const lock = JSON.parse(fs.readFileSync(path.join(root,'upstream.lock.json'),'ut
 const actual = execFileSync('git',['-C',upstream,'rev-parse','HEAD'],{encoding:'utf8'}).trim();
 if(actual!==lock.codex.commit) throw new Error('Codex source revision does not match upstream.lock.json');
 const changes=[];
+const patchedSources=new Map();
 function writeChanged(file, content) {
   const data=Buffer.isBuffer(content)?content:Buffer.from(content);
   if(!fs.existsSync(file)||!fs.readFileSync(file).equals(data)) {
@@ -22,9 +23,10 @@ function writeChanged(file, content) {
 function patch(file,transform) {
   const relative=`codex-rs/${file}`;
   const original=execFileSync('git',['-C',upstream,'show',`HEAD:${relative}`],{encoding:'utf8',maxBuffer:16*1024*1024});
-  const updated=transform(original);
+  const updated=transform(patchedSources.get(file)??original);
   if(updated===original) throw new Error(`Patch produced no change: ${file}`);
   writeChanged(path.join(base,file),updated);
+  patchedSources.set(file,updated);
   changes.push({file,sourceSha256:createHash('sha256').update(original).digest('hex'),patchedSha256:createHash('sha256').update(updated).digest('hex')});
 }
 function once(s,from,to) {
@@ -95,12 +97,22 @@ for(const [source,dest] of [['axhub.rs','core/src/axhub.rs'],['axhub_compact.rs'
   writeChanged(path.join(base,dest),fs.readFileSync(path.join(root,'backend/overlay',source)));
 }
 patch('core/Cargo.toml',s=>once(s,'[dependencies]','[dependencies]\naxhub-native = { path = "../axhub-native" }'));
-patch('core/src/lib.rs',s=>once(s,'mod client;','mod client;\nmod axhub;\nmod axhub_compact;'));
-patch('core/src/client.rs',s=>once(s,'        let wire_api = self.client.state.provider.info().wire_api;',`        if std::env::var_os("AXHUB_MODE").is_some() {
+patch('core/src/lib.rs',s=>once(s,'mod client;','mod client;\nmod axhub;\nmod axhub_compact;\npub use axhub::{stream_auxiliary,inherit_auxiliary_route};'));
+patch('core/src/client.rs',s=>{
+  s=once(s,'        if raw_memories.is_empty() {',`        if std::env::var_os("AXHUB_MODE").is_some() {
+            return crate::axhub::summarize_memories(&self.state.thread_id.to_string(), &model_info.slug, raw_memories).await;
+        }
+        if raw_memories.is_empty() {`);
+  return once(s,'        let wire_api = self.client.state.provider.info().wire_api;',`        if std::env::var_os("AXHUB_MODE").is_some() {
+            let thread_id = self.client.state.thread_id.to_string();
             let stream = crate::axhub::stream(
-                &self.client.state.thread_id.to_string(), &model_info.slug, prompt,
+                &thread_id, &model_info.slug, prompt,
                 sampling.reasoning_effort, sampling.service_tier,
-            ).await?;
+            );
+            let task = crate::axhub::request_task(&self.client.state.session_source, responses_metadata);
+            let stream = if axhub_native::auxiliary::current().is_empty() {
+                axhub_native::auxiliary::scope(task, stream).await?
+            } else { stream.await? };
             return Ok(OpenedModelResponse {
                 stream,
                 wait_for_output: false,
@@ -111,7 +123,72 @@ patch('core/src/client.rs',s=>once(s,'        let wire_api = self.client.state.p
                 continuation: None,
             });
         }
-        let wire_api = self.client.state.provider.info().wire_api;`));
+        let wire_api = self.client.state.provider.info().wire_api;`);
+});
+patch('core/src/session/session.rs',s=>once(s,'        if let Some(prediction) =',`        if std::env::var_os("AXHUB_MODE").is_some()
+            && let Some(parent) = session_configuration.parent_thread_id
+                .or(session_configuration.forked_from_thread_id)
+                .or_else(|| session_configuration.session_source.parent_thread_id())
+        {
+            axhub_native::config::inherit_runtime_route(&parent.to_string(), &thread_id.to_string());
+        }
+        if let Some(prediction) =`));
+patch('memories/write/src/runtime.rs',s=>once(s,
+  '        let agent = SpawnedConsolidationAgent { thread_id, thread };',
+  `        if std::env::var_os("AXHUB_MODE").is_some() {
+            codex_core::inherit_auxiliary_route(&self.thread_id.to_string(), &thread_id.to_string());
+        }
+        let agent = SpawnedConsolidationAgent { thread_id, thread };`));
+patch('ext/guardian-v3/src/housekeeper_transport.rs',s=>once(s,
+  '        let mut setup = resolve_request(',
+  `        if std::env::var_os("AXHUB_MODE").is_some() {
+            return Ok(PendingResponse {
+                stream: codex_core::stream_auxiliary(&parent.startup_metadata().thread_id.to_string(), "guardian", request).await?,
+            });
+        }
+        let mut setup = resolve_request(`));
+patch('ext/guardian-v2/src/async_scorer/sampler/connection_pool.rs',s=>{
+  s=once(s,'enum Connection {','enum Connection {\n    Axhub,');
+  s=once(s,'    pub(super) fn replenish(self: &Arc<Self>) -> Option<JoinHandle<()>> {',
+    '    pub(super) fn replenish(self: &Arc<Self>) -> Option<JoinHandle<()>> {\n        if std::env::var_os("AXHUB_MODE").is_some() { return None; }');
+  s=once(s,'        let admitted = Instant::now();',`        if std::env::var_os("AXHUB_MODE").is_some() {
+            return Ok(ConnectionLease {
+                thread_id: self.config.thread_id.clone(), request_kind: RequestMode::GuardianClassifier,
+                auth_owner: None, connection: Connection::Axhub, pool: Arc::clone(self), _permit: permit,
+            });
+        }
+        let admitted = Instant::now();`);
+  s=once(s,'                Connection::Http(_) => "http",','                Connection::Http(_) => "http",\n                Connection::Axhub => "axhub",');
+  return once(s,'        match &self.connection {',`        if std::env::var_os("AXHUB_MODE").is_some() {
+            return codex_core::stream_auxiliary(&self.pool.config.thread_id, "guardian", request.clone()).await;
+        }
+        match &self.connection {
+            Connection::Axhub => Err(ApiError::InvalidRequest { message: "AXHub routing is no longer active".into() }),`);
+});
+patch('core/src/context/audio_transcript_provider.rs',s=>once(s,
+  "pub struct AudioTranscriptContext<'a> {",
+  "pub struct AudioTranscriptContext<'a> {\n    pub thread_id: String,"));
+patch('core/src/session/audio_transcript_capture.rs',s=>{
+  s=once(s,'    provider: &AudioTranscriptProvider,\n    turn: &TurnContext,',
+    '    provider: &AudioTranscriptProvider,\n    thread_id: &str,\n    turn: &TurnContext,');
+  s=once(s,'            config: &turn.config,','            thread_id: thread_id.to_owned(),\n            config: &turn.config,');
+  s=once(s,'prepare(&provider, turn, &envelope.item, &cancellation)',
+    'prepare(&provider, &self.thread_id.to_string(), turn, &envelope.item, &cancellation)');
+  return once(s,'prepare(provider, turn, &envelope.item, cancellation)',
+    'prepare(provider, &self.thread_id.to_string(), turn, &envelope.item, cancellation)');
+});
+patch('app-server/src/extensions/audio_transcripts.rs',s=>once(s,
+  "async fn prepare(context: AudioTranscriptContext<'_>) -> Option<AudioTranscriber> {",
+  `async fn prepare(context: AudioTranscriptContext<'_>) -> Option<AudioTranscriber> {
+    if std::env::var_os("AXHUB_MODE").is_some() {
+        let thread = context.thread_id;
+        let model = context.config.model.clone().unwrap_or_default();
+        return Some(Box::new(move |recordings, transcripts| Box::pin(async move {
+            for (PreparedAudio { mime, bytes }, slot) in recordings.into_iter().zip(transcripts) {
+                *slot = axhub_native::transcription::transcribe(&thread, &model, mime, &bytes).await.ok().map(Arc::from);
+            }
+        })));
+    }`));
 patch('core/src/session/mod.rs',s=>patchContextStepCapture(once(s,'    let service_tier = configured_service_tier?;',
   '    let service_tier = configured_service_tier?;\n    if std::env::var_os("AXHUB_MODE").is_some() && matches!(service_tier.as_str(), "priority" | "ultrafast" | "default") {\n        return Some(service_tier);\n    }')));
 patch('protocol/src/openai_models.rs', patchCatalogContextLimit);
@@ -326,6 +403,12 @@ patch('cli/src/main.rs',s=>once(
   'fn main() -> anyhow::Result<()> {',
   `fn main() -> anyhow::Result<()> {
     axhub_native::config::take_control_from_environment()?;
+    if std::env::var_os("AXHUB_MODE").is_some()
+        && std::env::args().nth(1).as_deref() == Some("--axhub-auxiliary-json")
+    {
+        return tokio::runtime::Builder::new_current_thread().enable_all().build()?
+            .block_on(axhub_native::auxiliary::run_cli());
+    }
     if std::env::var_os("AXHUB_MODE").is_some()
         && std::env::args().nth(1).as_deref() == Some("--axhub-repair-shared-history")
     {

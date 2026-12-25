@@ -323,7 +323,7 @@ function ModelOrder({state,tr,run}) {
 function RecordForm({ item, kind, state, tr, run, done }) {
   const model = kind === 'models';
   const [draft, setDraft] = useState(() => ({
-    ...(model ? { id: '', name: '', model: '', provider_id: '', kernel: 'codex', max_output_tokens: 8192, context_window: 272000 } :
+    ...(model ? { id: '', name: '', model: '', provider_id: '', kernel: 'codex', max_output_tokens: '', context_window: 272000 } :
       { id: '', name: '', base_url: 'https://api.example.com/v1', protocol: 'responses', auto_compact_percent: '' }),
     ...item, api_key: '', headers: JSON.stringify(item?.headers ?? {}, null, 2),
     default: Boolean(item && item.id === state.default_model) || !state.default_model,
@@ -391,7 +391,7 @@ function RecordForm({ item, kind, state, tr, run, done }) {
         h(Row, { key: 'provider', label: tr('provider'), description: errors.provider_id ? note(tr(errors.provider_id), true) : undefined,
           control: choice([['', tr('chooseProvider')], ...state.providers.map(item => [item.id, item.name])], draft.provider_id, value => set('provider_id', value), pending) }),
         h(Row, { key: 'kernel', label: tr('kernel'), control: choice(kernels, draft.kernel, value => set('kernel', value), pending) }),
-        field('thinking_budget', 'thinkingBudget', 'number'), field('max_output_tokens', 'outputTokens', 'number'),
+        field('thinking_budget', 'thinkingBudget', 'number'), field('max_output_tokens', 'outputTokens', 'number', {placeholder:tr('outputDefault'),min:1}),
         field('context_window', 'contextWindow', 'number', { min: 1, max: Number.MAX_SAFE_INTEGER, step: 1, description: tr('contextWindowHint') }),
         ...(draft.kernel === 'custom' ? [field('custom_prompt', 'customPrompt', 'textarea')] : []),
         h(Row, { key: 'default', label: tr('makeDefault'), control: accessibility => h(Switch, { ...accessibility, checked: draft.default, onChange: value => set('default', value), disabled: pending }) }),
@@ -568,7 +568,16 @@ function DeveloperSettings({state,tr,run}) {
   return h(Group,null,h(Group.Header,{title:tr('developer'),subtitle:tr('compactionProtocolHint')}),
     h(Block,null,h(Row,{label,control:accessibility=>h('div',{className:'flex items-center gap-2','data-compaction-protocol':true},
       h(Switch,{...accessibility,checked:enabled,onChange:value=>save({compaction_protocol_override_enabled:value}).catch(()=>{})}),
-      enabled?choice(options,settings.compaction_protocol_override,value=>save({compaction_protocol_override:value})):null)})));
+      enabled?choice(options,settings.compaction_protocol_override,value=>save({compaction_protocol_override:value})):null)})),
+    h(Group.Header,{title:tr('auxiliaryModels'),subtitle:tr('auxiliaryHint')}),
+    h(Block,null,...Object.entries(settings.auxiliary_models??{}).map(([task,policy])=>
+      h(Row,{key:task,label:tr(`task_${task}`),description:policy.enabled?tr('auxiliaryCustom'):tr('auxiliaryFollow'),
+        control:accessibility=>h('div',{className:'flex items-center gap-2','data-auxiliary-task':task},
+          h(Switch,{...accessibility,checked:policy.enabled,onChange:enabled=>save({auxiliary_models:{
+            ...settings.auxiliary_models,[task]:{...policy,enabled},
+          }}).catch(()=>{})}),
+          policy.enabled?choice([['',tr('chooseModel')],...(state.selectable_models??[]).map(model=>[model.id,model.name])],
+            policy.model_id,model_id=>save({auxiliary_models:{...settings.auxiliary_models,[task]:{...policy,model_id}}})):null)}))));
 }
 
 export function AxhubSettings() {

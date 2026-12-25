@@ -10,3 +10,6 @@ pub mod workflow;
 pub use config::{Kernel, NativeProtocol, Route};
 pub use protocols::{NativeEvent, NativeRequest};
 pub mod activity;
+pub mod anthropic_schema;
+pub mod auxiliary;
+pub mod transcription;
