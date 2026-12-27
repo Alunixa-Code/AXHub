@@ -998,6 +998,7 @@ pub struct Decoder {
     cache_creation_tokens: i64,
     uncached_tokens: i64,
     terminal: bool,
+    chat_finished: bool,
     active_kind: Option<&'static str>,
     active_id: String,
     segment: u32,
@@ -1020,6 +1021,7 @@ impl Decoder {
             cache_creation_tokens: 0,
             uncached_tokens: 0,
             terminal: false,
+            chat_finished: false,
             active_kind: None,
             active_id: String::new(),
             segment: 0,
@@ -1136,6 +1138,22 @@ impl Decoder {
         events.push(NativeEvent::ItemAdded(item));
         events
     }
+    // Empty siblings and transport metadata are not semantic transitions.
+    // In particular, begin("reasoning") would finish an active text message.
+    fn text_delta(&mut self, kind: &'static str, text: &str) -> Vec<NativeEvent> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        let mut events = self.begin(kind);
+        if kind == "reasoning" {
+            self.reasoning.push_str(text);
+            events.push(NativeEvent::Thinking(text.to_owned()));
+        } else {
+            self.text.push_str(text);
+            events.push(NativeEvent::Text(text.to_owned()));
+        }
+        events
+    }
     fn finish(&mut self) -> Result<Vec<NativeEvent>> {
         if self.terminal {
             return Ok(Vec::new());
@@ -1156,6 +1174,9 @@ impl Decoder {
         Ok(events)
     }
     pub fn feed(&mut self, event: &str, data: &str) -> Result<Vec<NativeEvent>> {
+        if self.terminal {
+            return Ok(Vec::new());
+        }
         if data == "[DONE]" {
             return self.finish();
         }
@@ -1198,21 +1219,25 @@ impl Decoder {
                     "response.output_item.added" => {
                         events.push(NativeEvent::ItemAdded(responses_item(&value["item"])))
                     }
-                    "response.output_text.delta" | "response.refusal.delta" => events.push(
-                        NativeEvent::Text(value["delta"].as_str().unwrap_or("").to_owned()),
-                    ),
+                    "response.output_text.delta" | "response.refusal.delta" => {
+                        if let Some(text) = value["delta"].as_str().filter(|text| !text.is_empty()) {
+                            events.push(NativeEvent::Text(text.to_owned()));
+                        }
+                    }
                     "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
-                        events.push(NativeEvent::Thinking(
-                            value["delta"].as_str().unwrap_or("").to_owned(),
-                        ))
+                        if let Some(text) = value["delta"].as_str().filter(|text| !text.is_empty()) {
+                            events.push(NativeEvent::Thinking(text.to_owned()));
+                        }
                     }
                     "response.function_call_arguments.delta"
                     | "response.custom_tool_call_input.delta" => {
-                        events.push(NativeEvent::ToolDelta {
-                            id: value["item_id"].as_str().unwrap_or("").to_owned(),
-                            call_id: value["call_id"].as_str().map(str::to_owned),
-                            delta: value["delta"].as_str().unwrap_or("").to_owned(),
-                        })
+                        if let Some(delta) = value["delta"].as_str().filter(|delta| !delta.is_empty()) {
+                            events.push(NativeEvent::ToolDelta {
+                                id: value["item_id"].as_str().unwrap_or("").to_owned(),
+                                call_id: value["call_id"].as_str().map(str::to_owned),
+                                delta: delta.to_owned(),
+                            })
+                        }
                     }
                     "response.output_item.done" => {
                         events.push(NativeEvent::Item(responses_item(&value["item"])))
@@ -1242,15 +1267,18 @@ impl Decoder {
                 }
             }
             NativeProtocol::ChatCompletions => {
-                if let Some(id) = value["id"].as_str() {
+                if let Some(id) = value["id"].as_str().filter(|id| !id.is_empty() && self.segment == 0) {
                     self.id = id.to_owned();
                 }
                 if !value["usage"].is_null() {
-                    self.input_tokens = value["usage"]["prompt_tokens"].as_i64().unwrap_or(0);
-                    self.output_tokens = value["usage"]["completion_tokens"].as_i64().unwrap_or(0);
+                    self.input_tokens = value["usage"]["prompt_tokens"].as_i64().unwrap_or(self.input_tokens);
+                    self.output_tokens = value["usage"]["completion_tokens"].as_i64().unwrap_or(self.output_tokens);
                     self.cached_tokens = value["usage"]["prompt_tokens_details"]["cached_tokens"]
                         .as_i64()
-                        .unwrap_or(0);
+                        .unwrap_or(self.cached_tokens);
+                }
+                if self.chat_finished {
+                    return Ok(events);
                 }
                 for choice in value["choices"]
                     .as_array()
@@ -1261,22 +1289,24 @@ impl Decoder {
                     let d = &choice["delta"];
                     if let Some(text) = d["reasoning_content"]
                         .as_str()
-                        .or_else(|| d["reasoning"].as_str())
+                        .filter(|text| !text.is_empty())
+                        .or_else(|| d["reasoning"].as_str().filter(|text| !text.is_empty()))
                     {
-                        events.extend(self.begin("reasoning"));
-                        self.reasoning.push_str(text);
-                        events.push(NativeEvent::Thinking(text.to_owned()));
+                        events.extend(self.text_delta("reasoning", text));
                     }
                     if let Some(text) = d["content"]
                         .as_str()
                         .filter(|s| !s.is_empty())
                         .or_else(|| d["refusal"].as_str().filter(|s| !s.is_empty()))
                     {
-                        events.extend(self.begin("message"));
-                        self.text.push_str(text);
-                        events.push(NativeEvent::Text(text.to_owned()));
+                        events.extend(self.text_delta("message", text));
                     }
-                    for tool in d["tool_calls"].as_array().into_iter().flatten() {
+                    for tool in d["tool_calls"].as_array().into_iter().flatten().filter(|tool| {
+                        ["/id", "/function/name", "/function/arguments"].iter().any(|path| {
+                            tool.pointer(path).and_then(Value::as_str).is_some_and(|text| !text.is_empty())
+                        })
+                    }) {
+                        events.extend(self.close_active());
                         let index = tool["index"].as_u64().unwrap_or(0) as usize;
                         let call = self.calls.entry(index).or_default();
                         if let Some(id) = tool["id"].as_str() {
@@ -1285,7 +1315,7 @@ impl Decoder {
                         if let Some(name) = tool["function"]["name"].as_str() {
                             call.name.push_str(name);
                         }
-                        if let Some(args) = tool["function"]["arguments"].as_str() {
+                        if let Some(args) = tool["function"]["arguments"].as_str().filter(|args| !args.is_empty()) {
                             call.args.push_str(args);
                             events.push(NativeEvent::ToolDelta {
                                 id: call.id.clone(),
@@ -1301,7 +1331,10 @@ impl Decoder {
                                 sanitize_error_detail(&choice.to_string(), &self.secrets)
                             );
                         }
-                        // Usage may arrive in a later chunk; terminal requires [DONE].
+                        // Finish the semantic segment now; usage may still arrive
+                        // before [DONE], which completes the response only once.
+                        events.extend(self.close_active());
+                        self.chat_finished = true;
                     }
                 }
             }
@@ -1318,6 +1351,7 @@ impl Decoder {
                     "content_block_start" => {
                         let block = value["content_block"].clone();
                         if block["type"] == "tool_use" {
+                            events.extend(self.close_active());
                             let mut call = Call {
                                 id: block["id"].as_str().unwrap_or("").to_owned(),
                                 name: block["name"].as_str().unwrap_or("").to_owned(),
@@ -1328,16 +1362,18 @@ impl Decoder {
                             }
                             self.calls.insert(index, call);
                         }
-                        if matches!(
-                            block["type"].as_str(),
-                            Some("thinking" | "redacted_thinking")
-                        ) {
+                        if block["type"] == "redacted_thinking"
+                            && block["data"].as_str().is_some_and(|data| !data.is_empty())
+                        {
                             events.extend(self.begin("reasoning"));
                         }
-                        if let Some(text) = block["text"].as_str().filter(|s| !s.is_empty()) {
-                            events.extend(self.begin("message"));
-                            self.text.push_str(text);
-                            events.push(NativeEvent::Text(text.to_owned()));
+                        if block["type"] == "thinking" {
+                            if let Some(text) = block["thinking"].as_str() {
+                                events.extend(self.text_delta("reasoning", text));
+                            }
+                        }
+                        if let Some(text) = block["text"].as_str() {
+                            events.extend(self.text_delta("message", text));
                         }
                         self.blocks.insert(index, block);
                     }
@@ -1346,14 +1382,14 @@ impl Decoder {
                         match d["type"].as_str().unwrap_or("") {
                             "text_delta" => {
                                 let t = d["text"].as_str().unwrap_or("");
-                                events.extend(self.begin("message"));
-                                self.text.push_str(t);
-                                events.push(NativeEvent::Text(t.into()));
+                                events.extend(self.text_delta("message", t));
                             }
                             "thinking_delta" => {
                                 let t = d["thinking"].as_str().unwrap_or("");
-                                events.extend(self.begin("reasoning"));
-                                self.reasoning.push_str(t);
+                                if t.is_empty() {
+                                    return Ok(events);
+                                }
+                                events.extend(self.text_delta("reasoning", t));
                                 let block = self
                                     .blocks
                                     .entry(index)
@@ -1361,7 +1397,6 @@ impl Decoder {
                                 let text =
                                     format!("{}{}", block["thinking"].as_str().unwrap_or(""), t);
                                 block["thinking"] = json!(text);
-                                events.push(NativeEvent::Thinking(t.into()));
                             }
                             "signature_delta" => {
                                 let block = self
@@ -1375,8 +1410,11 @@ impl Decoder {
                                 ));
                             }
                             "input_json_delta" => {
-                                let call = self.calls.entry(index).or_default();
                                 let t = d["partial_json"].as_str().unwrap_or("");
+                                if t.is_empty() {
+                                    return Ok(events);
+                                }
+                                let call = self.calls.entry(index).or_default();
                                 call.args.push_str(t);
                                 events.push(NativeEvent::ToolDelta {
                                     id: call.id.clone(),
@@ -1393,14 +1431,9 @@ impl Decoder {
                                 call.args = "{}".into();
                             }
                         }
-                        if self.blocks.get(&index).is_some_and(|b| {
-                            matches!(
-                                b["type"].as_str(),
-                                Some("thinking" | "redacted_thinking" | "text")
-                            )
-                        }) {
-                            events.extend(self.close_active());
-                        }
+                        // A provider content-block boundary is not necessarily
+                        // a UI message boundary. Keep adjacent text blocks joined;
+                        // reasoning/signatures close at the next real transition.
                     }
                     "message_delta" => {
                         self.anthropic_usage(&value["usage"]);
@@ -1431,7 +1464,7 @@ impl Decoder {
                 }
             }
             NativeProtocol::GeminiNative => {
-                if let Some(id) = value["responseId"].as_str() {
+                if let Some(id) = value["responseId"].as_str().filter(|id| !id.is_empty() && self.segment == 0) {
                     self.id = id.to_owned();
                 }
                 if !value["usageMetadata"].is_null() {
@@ -1459,20 +1492,17 @@ impl Decoder {
                         .into_iter()
                         .flatten()
                     {
-                        if let Some(text) = part["text"].as_str() {
+                        if let Some(text) = part["text"].as_str().filter(|text| !text.is_empty()) {
                             if part["thought"] == true {
-                                events.extend(self.begin("reasoning"));
-                                self.reasoning.push_str(text);
-                                events.push(NativeEvent::Thinking(text.into()));
+                                events.extend(self.text_delta("reasoning", text));
                                 let index = self.blocks.len();
                                 self.blocks.insert(index, part.clone());
                             } else {
-                                events.extend(self.begin("message"));
-                                self.text.push_str(text);
-                                events.push(NativeEvent::Text(text.into()));
+                                events.extend(self.text_delta("message", text));
                             }
                         }
-                        if !part["functionCall"].is_null() {
+                        if part["functionCall"].as_object().is_some_and(|call| !call.is_empty()) {
+                            events.extend(self.close_active());
                             let index = self.calls.len();
                             self.calls.insert(
                                 index,
@@ -1512,6 +1542,12 @@ impl Decoder {
     }
     pub fn is_terminal(&self) -> bool {
         self.terminal
+    }
+    pub fn end_of_stream(&mut self) -> Result<Vec<NativeEvent>> {
+        if self.terminal || self.protocol == NativeProtocol::ChatCompletions && self.chat_finished {
+            return self.finish();
+        }
+        bail!("Provider disconnected before its terminal event")
     }
 }
 
@@ -1708,7 +1744,12 @@ async fn stream_inner(
             return Ok(());
         }
     }
-    bail!("Provider disconnected before its terminal event")
+    for item in decoder.end_of_stream()? {
+        if tx.send(Ok(item)).await.is_err() {
+            break;
+        }
+    }
+    Ok(())
 }
 
 fn retry_adaptive_thinking(request: &NativeRequest, body: &mut Value, status: u16, detail: &str) -> bool {
@@ -2127,9 +2168,9 @@ mod tests {
     fn fragmented_chat_tools_and_reasoning_are_retained() {
         let req = request(NativeProtocol::ChatCompletions);
         let mut decoder = Decoder::new(&req);
-        decoder.feed("",r#"{"id":"r1","choices":[{"index":0,"delta":{"reasoning_content":"plan","tool_calls":[{"index":0,"id":"c1","function":{"name":"Read","arguments":"{\"file_"}}]}}]}"#).unwrap();
-        decoder.feed("",r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"path\":\"a.txt\"}"}}]},"finish_reason":"tool_calls"}]}"#).unwrap();
-        let events = decoder.feed("", "[DONE]").unwrap();
+        let mut events=decoder.feed("",r#"{"id":"r1","choices":[{"index":0,"delta":{"reasoning_content":"plan","tool_calls":[{"index":0,"id":"c1","function":{"name":"Read","arguments":"{\"file_"}}]}}]}"#).unwrap();
+        events.extend(decoder.feed("",r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"path\":\"a.txt\"}"}}]},"finish_reason":"tool_calls"}]}"#).unwrap());
+        events.extend(decoder.feed("", "[DONE]").unwrap());
         assert!(events.iter().any(|e|matches!(e,NativeEvent::Item(i)if i["name"]=="Read"&&i["arguments"]==r#"{"file_path":"a.txt"}"#)));
         let reasoning = events
             .iter()

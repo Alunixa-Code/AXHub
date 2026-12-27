@@ -1,3 +1,12 @@
+# AXHub 0.1.35
+
+- Fix Chat Completions replies splitting into separate messages for every token when relays include empty reasoning siblings.
+- Ignore empty text, reasoning and tool-input deltas across the four native protocols, and preserve contiguous Anthropic text across content-block boundaries.
+- Keep synthetic message identity stable when relay chunk IDs change, close segments at real reasoning/tool transitions, and retain trailing Chat usage through its terminal marker or a confirmed finish followed by EOF.
+- Add Chinese/punctuation stream-coalescing regressions for all four protocols, DeepSeek empty/null sibling variants, truncated streams and native packaged rendering.
+
+---
+
 # AXHub 0.1.34
 
 - Normalize all Anthropic tool schemas into deterministic object roots while retaining branch constraints and nested schemas.
