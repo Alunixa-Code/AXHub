@@ -90,6 +90,7 @@ export async function verifySessionCommands(binary,directory){
       scenario=null;
       const target=await start('target',{sandbox:'workspace-write',approvalPolicy:'on-request'});
       await turn(target,'TARGET_HISTORY_SEED',{effort:'high'});
+      const saved=await rpc.call('thread/resume',{threadId:target.id});
       if(state!=='active'){
         await rpc.stop();await startRpc();
         assert(!(await rpc.call('thread/loaded/list')).data.includes(target.id),'Target must truly be unloaded');
@@ -120,6 +121,10 @@ export async function verifySessionCommands(binary,directory){
         &&JSON.stringify(w.body.input).includes('CROSS_SESSION_WAKEUP'));
       assert(delivered.length,`Target must execute the delivered input on its own route (${state})`);
       assert(delivered.every(w=>w.body.reasoning?.effort==='high'),`Target must retain its own effort (${state})`);
+      const restored=await rpc.call('thread/resume',{threadId:target.id});
+      for(const field of ['model','modelProvider','reasoningEffort','serviceTier','approvalPolicy',
+        'approvalsReviewer','sandbox','cwd','runtimeWorkspaceRoots'])
+        assert.deepEqual(restored[field],saved[field],`Target settings changed: ${field} (${state})`);
       proof.sessions.push({state,target:target.id,send:completedSend,wait,effort:'high'});
     }
     scenario=null;
@@ -152,6 +157,10 @@ export async function verifySessionCommands(binary,directory){
       proof.commands.push({mode,escalated,execution});
     }
     return proof;
+  }catch(error){
+    proof.failure=error.stack;
+    fs.writeFileSync(path.join(directory,'failure-proof.json'),JSON.stringify(proof,null,2));
+    throw error;
   }finally{
     releaseTarget?.();await rpc?.stop().catch(()=>{});await control?.close().catch(()=>{});
     server.closeAllConnections();await new Promise(resolve=>server.close(resolve));

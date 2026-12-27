@@ -74,7 +74,7 @@ impl LocalAgentControl {
                 .then(|| saved.permission_profile.clone());
         }
         let caller_config = caller.get_config().await;
-        let mut config = ConfigBuilder::default().codex_home(caller_config.codex_home.clone())
+        let mut config = ConfigBuilder::default().codex_home(caller_config.codex_home.to_path_buf())
             .harness_overrides(overrides).build().await?;
         config.model_reasoning_effort = settings.as_ref().and_then(|s| s.reasoning_effort)
             .or(stored.reasoning_effort);
