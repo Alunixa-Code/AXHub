@@ -49,7 +49,7 @@ patchWindowsSandbox({patch, files: [
   'setup_provisioning.rs', 'setup_provisioning/read_acl_mutex.rs',
   'setup_provisioning/firewall.rs', 'setup_provisioning/setup_runtime_bin.rs',
   'uninstall_windows.rs', 'uninstall_windows/principals.rs', 'uninstall_windows/firewall.rs',
-  'cap.rs', 'desktop.rs', 'bin/command_runner/win.rs', 'bin/command_runner/win/cwd_junction.rs',
+  'cap.rs', 'desktop.rs', 'desktop_tests.rs', 'bin/command_runner/win.rs', 'bin/command_runner/win/cwd_junction.rs',
   'elevated_impl.rs', 'elevated/ipc_framed.rs', 'setup_error.rs', 'spawn_prep.rs', 'logging.rs',
   'no_reparse_dir_tests.rs', 'setup_provisioning/acl_tests.rs', 'unified_exec/tests.rs', 'helper_materialization.rs',
   'wfp.rs', 'wfp/filter_specs.rs',

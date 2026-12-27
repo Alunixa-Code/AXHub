@@ -17,6 +17,12 @@ impl LocalAgentControl {
             return Ok(None);
         }
         let state = self.runtime.upgrade()?;
+        let Ok(caller_thread) = state.get_thread(caller.thread_id).await else {
+            return Ok(None);
+        };
+        if caller_thread.session_source.is_non_root_agent() {
+            return Ok(None);
+        }
         if let Ok(thread) = state.get_thread(target).await {
             if !axhub_native::session_resume::independent_roots(
                 &caller.thread_id.to_string(), &self.session_id().to_string(),
