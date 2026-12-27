@@ -99,9 +99,9 @@ function fixtureStream(kind,text,ordinal) {
 }
 
 export class Rpc {
-  constructor(binary,env,workspace,stderrFile) {
+  constructor(binary,env,workspace,stderrFile,approvalResponder=null,startupOverrides=[]) {
     // These local fixtures must not start the curated marketplace's git sync.
-    this.child=spawn(binary,['app-server','--listen','stdio://','-c','features.plugins=false'],{cwd:workspace,env,windowsHide:true,stdio:['pipe','pipe','pipe']});
+    this.child=spawn(binary,['app-server','--listen','stdio://','-c','features.plugins=false',...startupOverrides],{cwd:workspace,env,windowsHide:true,stdio:['pipe','pipe','pipe']});
     this.seq=0;
     this.pending=new Map();
     this.events=[];
@@ -114,8 +114,8 @@ export class Rpc {
       try{msg=JSON.parse(line);}catch{return;}
       if(msg.method) {
         this.events.push(msg);
-        // Do not answer approval prompts with an approval during verification.
-        if(msg.id!==undefined)this.send({id:msg.id,error:{code:-32601,message:'Verifier does not execute unplanned requests'}});
+        // Refuse requests unless an isolated fixture supplies an explicit responder.
+        if(msg.id!==undefined)this.send(approvalResponder?.(msg)??{id:msg.id,error:{code:-32601,message:'Verifier does not execute unplanned requests'}});
       } else {
         const task=this.pending.get(msg.id);
         if(task) {

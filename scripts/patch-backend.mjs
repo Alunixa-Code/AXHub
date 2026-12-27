@@ -42,6 +42,35 @@ function copyChanged(source, destination) {
   }
 }
 copyChanged(path.join(root,'backend/native'),path.join(base,'axhub-native'));
+writeChanged(path.join(base,'core/src/agent/control/axhub_sessions.rs'),
+  fs.readFileSync(path.join(root,'backend/overlay/axhub_sessions.rs')));
+patch('core/src/agent/control.rs',s=>once(s,'mod api;','mod api;\nmod axhub_sessions;'));
+patch('core/src/tools/handlers/multi_agents/send_input.rs',s=>{
+  s=once(s,'        let receiver_agent = local_agent_control.get_agent_metadata(receiver_thread_id);',
+    `        let desktop_thread = local_agent_control.axhub_desktop_thread(&session, receiver_thread_id)
+            .await.map_err(|err| collab_agent_error(receiver_thread_id, err))?;
+        let receiver_agent = local_agent_control.get_agent_metadata(receiver_thread_id);`);
+  s=once(s,'        let residency_pin = if receiver_agent.is_some() {',
+    '        let residency_pin = if desktop_thread.is_none() && receiver_agent.is_some() {');
+  return once(s,`        let thread = local_agent_control
+            .owned_live_thread(receiver_thread_id)
+            .await
+            .map_err(|err| collab_agent_error(receiver_thread_id, err))?;`,
+    `        let thread = match desktop_thread {
+            Some(thread) => thread,
+            None => local_agent_control.owned_live_thread(receiver_thread_id).await
+                .map_err(|err| collab_agent_error(receiver_thread_id, err))?,
+        };`);
+});
+patch('core/src/tools/handlers/multi_agents/wait.rs',s=>once(s,
+  `            let thread = local_agent_control
+                .owned_live_thread(*receiver_thread_id)
+                .await;`,
+  `            let thread = match local_agent_control.axhub_desktop_thread(&session, *receiver_thread_id).await {
+                Ok(Some(thread)) => Ok(thread),
+                Ok(None) => local_agent_control.owned_live_thread(*receiver_thread_id).await,
+                Err(err) => Err(err),
+            };`));
 // Third-party mode has no ChatGPT account. Preserve explicitly managed config servers.
 patch('cloud-config/src/bundle_loader.rs',s=>{
   for(const name of ['managed_config_bundle_loader_for_storage','managed_config_bundle_loader_for_auth',

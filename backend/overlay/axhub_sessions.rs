@@ -1,0 +1,92 @@
+//! Desktop root-to-root messaging uses the shared local store, never agent-tree adoption.
+use super::*;
+use crate::config::{ConfigBuilder, ConfigOverrides};
+use crate::session::session::Session;
+use codex_history::RolloutItem;
+use codex_protocol::protocol::ThreadSettingsSnapshot;
+
+impl LocalAgentControl {
+    pub(crate) async fn axhub_desktop_thread(
+        &self,
+        caller: &Session,
+        target: ThreadId,
+    ) -> CodexResult<Option<Arc<CodexThread>>> {
+        if std::env::var_os("AXHUB_MODE").is_none()
+            || caller.thread_id.to_string() != self.session_id().to_string()
+        {
+            return Ok(None);
+        }
+        let state = self.runtime.upgrade()?;
+        if let Ok(thread) = state.get_thread(target).await {
+            if !axhub_native::session_resume::independent_roots(
+                &caller.thread_id.to_string(), &self.session_id().to_string(),
+                &target.to_string(), &thread.session.session_id().to_string(),
+            ) || thread.session_source.is_non_root_agent() {
+                return Ok(None);
+            }
+            let caller_config = caller.get_config().await;
+            if thread.session.get_config().await.codex_home != caller_config.codex_home {
+                return Err(CodexErr::ThreadNotFound(target));
+            }
+            return Ok(Some(thread));
+        }
+        let stored = state.read_stored_thread(ReadThreadParams {
+            thread_id: target, include_archived: true, include_history: false,
+        }).await?;
+        if stored.parent_thread_id.is_some() || stored.attached_to_thread_id.is_some()
+            || stored.source.is_non_root_agent() || stored.source.is_internal()
+        {
+            return Ok(None);
+        }
+        let owner = self.resolve_agent_session_id(target, None).await?;
+        if !owner.is_some_and(|owner| axhub_native::session_resume::independent_roots(
+            &caller.thread_id.to_string(), &self.session_id().to_string(),
+            &target.to_string(), &owner.to_string(),
+        )) {
+            return Ok(None);
+        }
+        let history = crate::agent::history::load_agent_model_context(
+            &state, target, stored.history_mode,
+        ).await?;
+        let json = history.items.iter().filter(|item| matches!(item,
+            RolloutItem::EventMsg { event: EventMsg::ThreadSettingsApplied(_), .. }
+        )).map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>().map_err(|err| CodexErr::Fatal(err.to_string()))?;
+        let settings = axhub_native::session_resume::owned_settings(&target.to_string(), &json)
+            .map(|value| serde_json::from_value::<ThreadSettingsSnapshot>(value.clone()))
+            .transpose().map_err(|err| CodexErr::Fatal(format!("invalid saved thread settings: {err}")))?;
+        let mut overrides = ConfigOverrides {
+            model: stored.model.clone(),
+            cwd: Some(stored.cwd.clone()),
+            approval_policy: Some(stored.approval_mode),
+            persisted_permission_profile: Some(stored.permission_profile.clone()),
+            ..Default::default()
+        };
+        if let Some(saved) = &settings {
+            overrides.model = Some(saved.model.clone());
+            overrides.cwd = Some(saved.cwd.to_path_buf());
+            overrides.workspace_roots = saved.runtime_workspace_roots.clone();
+            overrides.service_tier = Some(saved.service_tier.clone());
+            overrides.approval_policy = Some(saved.approval_policy);
+            overrides.approvals_reviewer = Some(saved.requested_approvals_reviewer.unwrap_or(saved.approvals_reviewer));
+            overrides.persisted_permission_profile_id = saved.active_permission_profile.as_ref().map(|p| p.id.clone());
+            overrides.persisted_permission_profile = overrides.persisted_permission_profile_id.is_none()
+                .then(|| saved.permission_profile.clone());
+        }
+        let caller_config = caller.get_config().await;
+        let mut config = ConfigBuilder::default().codex_home(caller_config.codex_home.clone())
+            .harness_overrides(overrides).build().await?;
+        config.model_reasoning_effort = settings.as_ref().and_then(|s| s.reasoning_effort)
+            .or(stored.reasoning_effort);
+        // A new root keeps its own registry, policies, model and lifecycle. Never adopt it into A.
+        let control = LocalAgentControl::new(
+            Arc::downgrade(&state), crate::thread_manager::default_thread_id_generator(),
+            config.rollout_budget.clone(),
+        ).with_session_id(target.into(),
+            config.effective_agent_max_threads(MultiAgentVersion::V2).unwrap_or(usize::MAX));
+        let (agent, _) = Box::pin(control.resume_agent(config, target, stored.source)).await?;
+        let thread = state.get_thread(agent.thread_id).await?;
+        // resume_agent already notifies the desktop to attach its normal event listener.
+        Ok(Some(thread))
+    }
+}

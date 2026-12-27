@@ -12,6 +12,11 @@ if(stage.patchedWebviewArchiveSha256){
   if(hash!==stage.patchedWebviewArchiveSha256)throw Error('Split renderer checksum mismatch');
 }
 if(stage.platform!==process.platform||stage.arch!==process.arch)throw Error('Native stage architecture mismatch');
+if(process.platform==='win32')for(const name of ['codex-command-runner.exe','codex-windows-sandbox-setup.exe']){
+  const input=path.join('.build/bin',name),output=path.join(stage.resources,'bin',name);
+  if(!fs.existsSync(output)||await sha256(input)!==await sha256(output))
+    throw Error(`Packaged Windows sandbox helper is missing or stale: ${name}`);
+}
 if(process.platform!=='win32'){
   const foreign=asar.listPackage(path.join(stage.resources,'app.asar')).filter(name=>/\.(?:exe|dll)$/i.test(name));
   if(stage.patchedWebviewArchiveSha256&&asar.listPackage(path.join(stage.resources,'webview.asar')).some(name=>/\.(?:exe|dll)$/i.test(name)))

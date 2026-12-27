@@ -1,3 +1,13 @@
+# AXHub 0.1.36
+
+- Fix unified settings search crashing when rendering the AXHub section icon; keep compressed translations aligned and brand recovery screens as AXHub.
+- Restore messaging and waiting between existing local desktop root conversations, lazily resuming saved targets with their own model, effort and approval settings.
+- Preserve agent-tree ownership checks for child/internal agents instead of adopting unrelated sessions.
+- Build, fingerprint and package the matching Windows sandbox command runner and setup helper so approved commands can start without a missing executable.
+- Add native RPC, PowerShell, locale integrity and packaged search regressions.
+
+---
+
 # AXHub 0.1.35
 
 - Fix Chat Completions replies splitting into separate messages for every token when relays include empty reasoning siblings.

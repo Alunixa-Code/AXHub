@@ -14,15 +14,20 @@ export function patchUnifiedSearchPlaceholder(source) {
 }
 
 export function patchGzippedSearchLocale(bytes, keys) {
-  const index = keys.indexOf('codex.commandMenu.unifiedSearchPlaceholder');
-  if (index < 0) return null;
+  const relevant=key=>key==='codex.commandMenu.unifiedSearchPlaceholder'
+    ||key.startsWith('appServerCrash.')||key.startsWith('errorBoundary.')||key.startsWith('errorPage.');
+  if(!keys.some(relevant))return null;
   const messages = JSON.parse(gunzipSync(bytes).toString('utf8'));
-  if (!Array.isArray(messages) || index >= messages.length || typeof messages[index] !== 'string')
-    throw new Error('Unified search locale index is invalid');
-  const updated = messages[index].replaceAll('ChatGPT', 'AXHub');
-  if (updated === messages[index]) return null;
-  messages[index] = updated;
-  return gzipSync(JSON.stringify(messages));
+  if (!Array.isArray(messages) || messages.length !== keys.length)
+    throw new Error('Renderer locale index is invalid');
+  let changed=false;
+  for(const [index,key] of keys.entries()){
+    if(!relevant(key))continue;
+    if(typeof messages[index]!=='string')throw new Error(`Renderer locale entry is invalid: ${key}`);
+    const updated=messages[index].replaceAll('ChatGPT','AXHub');
+    if(updated!==messages[index]){messages[index]=updated;changed=true;}
+  }
+  return changed?gzipSync(JSON.stringify(messages)):null;
 }
 
 export function patchNativeAboutAndMenu(source) {
@@ -152,6 +157,8 @@ export function patchNativeModels(source) {
 }
 function brand(value) {
   value = value.replace(/\bChatGPT Work\b/g,'AXHub Work');
+  if (/ChatGPT.{0,24}(?:problem|wrong|error|issue|遇到|问题)|(?:problem|wrong|error).{0,24}ChatGPT/i.test(value))
+    value=value.replaceAll('ChatGPT','AXHub');
   if (/approval|approv|批准|审查|審查|承認|승인|aprob|autoriser|autorisation|genehmig|bestätig/i.test(value)) value = value.replace(/ChatGPT/g, 'AXHub');
   if (!value.includes('Codex') || /Codex\s+(?:Kernel|Built-in)|\b(?:kernel|harness)\b/i.test(value)) return value;
   if (/^(?:https?:\/\/|codex:\/\/|\.codex|CODEX_|\/[\w.]|[A-Z]:\\|--[a-z])/.test(value) || /^Codex\.(?:exe|app|json|toml)$/i.test(value)) return value;

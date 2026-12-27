@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {backendFingerprint,sha256} from './lib/build-inputs.mjs';
 
 const root=process.cwd(),directory=path.resolve('.build/bin');
-const names=['codex','CLIProxyAPI',...(process.platform==='win32'?['axhub-vault']:[])]
+const names=['codex','CLIProxyAPI',...(process.platform==='win32'?['axhub-vault','codex-command-runner','codex-windows-sandbox-setup']:[])]
   .map(name=>name+(process.platform==='win32'?'.exe':''));
 const fingerprint=backendFingerprint(root);
 const file=path.join(directory,'native-backend.json');

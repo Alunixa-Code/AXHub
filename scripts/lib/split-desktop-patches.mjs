@@ -301,9 +301,12 @@ export function patchSplitDesktop({ main, assets, record }) {
     'container:u??U,children:', 'container:globalThis.axhubBridge?document.body:u??U,children:'));
   chunk('408819.b3c27fae58.js', 'split-native-settings-label', source => once(source,
     'function g(e,t=!1,n=!1){', 'function g(e,t=!1,n=!1){if(e==="axhub")return{id:"settings.section.axhub",defaultMessage:"AXHub"};'));
-  chunk('545487.b340e25ff0.js', 'split-local-settings-capabilities', source => once(source,
-    'nm=f.HX.map(e=>{if(!eR',
-    `nm=f.HX.map(e=>{if(globalThis.axhubBridge&&eR&&${JSON.stringify(localSettings)}.includes(e.slug))return{section:e,visible:!0,pending:!1,error:!1};if(!eR`));
+  chunk('545487.b340e25ff0.js', 'split-local-settings-capabilities', source => {
+    source=once(source,'function eG(e,t){return"appshots"===e',
+      'function eG(e,t){if(globalThis.axhubBridge&&e==="axhub")e="mcp-settings";return"appshots"===e');
+    return once(source,'nm=f.HX.map(e=>{if(!eR',
+      `nm=f.HX.map(e=>{if(globalThis.axhubBridge&&eR&&${JSON.stringify(localSettings)}.includes(e.slug))return{section:e,visible:!0,pending:!1,error:!1};if(!eR`);
+  });
   chunk('610328.76ea21ce4f.js', 'split-native-settings-navigation-icon', source => {
     source = once(source,
       'eX=["general-settings","notifications"',

@@ -8,6 +8,7 @@ import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 import {Rpc} from './verify-backend.mjs';
+import {verifySessionCommands} from './verify-session-commands.mjs';
 import {acceptReleaseDesktop} from './lib/release-desktop-acceptance.mjs';
 import {coalescingFrames,encodeSse,streamChunks,streamText} from '../tests/fixtures/stream-coalescing.mjs';
 
@@ -30,6 +31,7 @@ for(const name of ['app.asar','webview.asar','bin/codex.exe'])
   proof.payload[name]=createHash('sha256').update(fs.readFileSync(path.join(resources,name))).digest('hex');
 const save=()=>fs.writeFileSync(path.join(output,'packaged-live-proof.json'),JSON.stringify(proof,null,2));
 const key='fixture-desktop-acceptance-key';
+let uiScenario=null,uiTargetId;
 const server=http.createServer(async(req,res)=>{
   let raw='';for await(const chunk of req)raw+=chunk;
   if(req.url.endsWith('/audio/transcriptions')){
@@ -47,6 +49,37 @@ const server=http.createServer(async(req,res)=>{
   const metadata=body.text?.format?.schema?.properties?.title||
     body.output_config?.format?.schema?.properties?.title||
     body.response_format?.json_schema?.schema?.properties?.title;
+  const reviewing=Boolean(body.text?.format?.schema?.properties?.outcome);
+  if(uiScenario&&!metadata&&!reviewing&&body.model==='axhub-fixture-openai'
+    &&JSON.stringify(body.input).includes('AXHUB_SESSION_COMMAND_FIXTURE')){
+    const flatten=tools=>tools.flatMap(t=>t.type==='namespace'?flatten(t.tools??[]).map(c=>({...c,namespace:t.name})):t);
+    const tools=flatten([...(body.tools??[]),...(body.input??[]).filter(i=>i.type==='tool_search_output').flatMap(i=>i.tools??[])]);
+    const outputs=(body.input??[]).filter(i=>i.type==='function_call_output');
+    uiScenario.outputs=outputs;
+    const name=['send_input','wait_agent','exec_command'][uiScenario.step];
+    let item;
+    if(name){
+      const tool=tools.find(t=>t.name===name);
+      if(!tool)item={type:'tool_search_call',id:`search_${name}`,call_id:`search_${name}`,
+        execution:'client',arguments:{query:name,limit:8}};
+      else{
+        const args=name==='send_input'?{target:uiTargetId,message:'Packaged session wakeup',interrupt:false}
+          :name==='wait_agent'?{targets:[uiTargetId],timeout_ms:10000}
+          :{cmd:String.raw`$values = @('中文', 'single '' quote', '"double"'); $values | ForEach-Object { Write-Output $_ }; if (Test-Path -LiteralPath .) { Write-Output 'PACKAGED_COMMAND_OK' }`,
+            login:false,tty:false,yield_time_ms:10000};
+        item={type:'function_call',id:`ui_${name}`,call_id:`ui_${name}`,name,arguments:JSON.stringify(args),
+          ...(tool.namespace?{namespace:tool.namespace}:{})};
+        uiScenario.step++;
+      }
+    }else item={type:'message',id:'ui_done',role:'assistant',
+      content:[{type:'output_text',text:'AXHub session and command verified'}]};
+    res.writeHead(200,{'Content-Type':'text/event-stream'});
+    for(const value of [{type:'response.created',response:{id:'ui_response'}},
+      {type:'response.output_item.done',item,output_index:0},
+      {type:'response.completed',response:{id:'ui_response',status:'completed',usage:{input_tokens:8,output_tokens:4}}}])
+      res.write(`data: ${JSON.stringify(value)}\n\n`);
+    res.end();return;
+  }
   if(body.model==='deepseek-v4.1-flash'&&!metadata){
     assert(req.url.endsWith('/chat/completions'),'DeepSeek acceptance must use Chat Completions');
     res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
@@ -56,7 +89,9 @@ const server=http.createServer(async(req,res)=>{
     }
     res.end();return;
   }
-  const text=metadata?'{"title":"Fixture title","description":"Fixture description"}':'AXHub verified reply';
+  const text=reviewing?JSON.stringify({outcome:'allow',risk_level:'low',user_authorization:'high',
+    rationale:'Explicit read-only packaged fixture'})
+    :metadata?'{"title":"Fixture title","description":"Fixture description"}':'AXHub verified reply';
   if(req.url.endsWith('/responses/compact')){
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({id:'cmp_fixture',object:'response.compaction',
       output:[...body.input.filter(item=>item.type==='message'&&item.role==='user'),{type:'compaction',encrypted_content:`fixture-cipher-${proof.wire.length}`}]}));return;
@@ -114,12 +149,20 @@ Object.assign(env,{HOME:directory,USERPROFILE:directory,AXHUB_HOME:home,CODEX_HO
   TEMP:path.join(directory,'temp'),TMP:path.join(directory,'temp'),APPDATA:path.join(directory,'AppData/Roaming'),LOCALAPPDATA:path.join(directory,'AppData/Local'),AXHUB_DISABLE_USAGE:'1'});
 let browser,page,child,control,seed,stderr='';
 try{
+  if(!process.argv.includes('--stream-only')){
+    const diagnostics=path.join(directory,'session-command-verification');
+    const result=await verifySessionCommands(backend,diagnostics);
+    fs.writeFileSync(path.join(diagnostics,'proof.json'),JSON.stringify(result,null,2));
+    proof.checks.packagedSessionStates=result.sessions.length===3;
+    proof.checks.packagedPowerShellApprovalModes=result.commands.length===5;
+  }
   control=await startControl(store);
   seed=new Rpc(backend,{...env,AXHUB_MODE:'1',AXHUB_CONFIG:store.file,AXHUB_CONTROL_URL:control.url,AXHUB_CONTROL_TOKEN:control.token},
     path.join(directory,'workspace'),path.join(directory,'seed.stderr.log'));
   await seed.init();
-  for(const name of ['Lobehub','Other fixture']){
+  for(const name of ['Lobehub','Other fixture','Session wakeup fixture']){
     const {thread}=await seed.call('thread/start',{cwd:path.join(directory,'workspace'),model:'openai-fixture',ephemeral:false,sandbox:'danger-full-access',approvalPolicy:'never'});
+    if(name==='Session wakeup fixture')uiTargetId=thread.id;
     await seed.call('thread/name/set',{threadId:thread.id,name});
     const {turn}=await seed.call('turn/start',{threadId:thread.id,input:[{type:'text',text:`${name} fixture`,textElements:[]}],effort:'medium'});
     await seed.wait('turn/completed',p=>p.turn.id===turn.id);
@@ -141,12 +184,34 @@ try{
   page.setDefaultTimeout(20000);await page.bringToFront();
   page.on('dialog',dialog=>{(proof.dialogs??=[]).push(dialog.message());void dialog.dismiss();});
   page.on('pageerror',error=>proof.errors.push(error.message));
+  page.on('console',message=>{
+    if(message.type()==='error')proof.errors.push(message.text());
+  });
   await page.locator('[contenteditable=true]').first().waitFor({timeout:60000});
   const skip=page.getByRole('button',{name:/without administrator access|没有管理员访问权限/});
   if(await skip.first().waitFor({timeout:8000}).then(()=>true,()=>false))await skip.first().click();
   const icon=`data:image/png;base64,${fs.readFileSync(path.join(root,'desktop/assets/axhub.png')).toString('base64')}`;
   if(!process.argv.includes('--stream-only'))
     await acceptReleaseDesktop({page,proof,home,save,output,version,icon});
+  if(!process.argv.includes('--stream-only')){
+    await page.locator('button[aria-haspopup]:visible').filter({hasText:/openai fixture|claude fixture|Order \d{2}/}).first().click();
+    if(await page.locator('[data-model-picker-view]').getAttribute('data-model-picker-view')!=='advanced')
+      await page.locator('[data-model-picker-view-toggle]:visible').first().click();
+    await page.locator('[data-active=true] [role=menuitemradio]').filter({hasText:'openai fixture · Zebra order'}).click();
+    await page.keyboard.press('Escape');
+    uiScenario={step:0,outputs:[]};
+    const editor=page.locator('[contenteditable=true]:visible').first();
+    await editor.fill('AXHUB_SESSION_COMMAND_FIXTURE');await editor.press('Enter');
+    await page.getByText('AXHub session and command verified',{exact:true}).waitFor({timeout:45000});
+    const outputs=uiScenario.outputs;
+    assert.equal(outputs.length,3,'Native UI must execute all three tool calls');
+    assert(!JSON.stringify(outputs).includes('not found'));
+    assert(!JSON.stringify(outputs).includes('not_found'));
+    assert(outputs.find(i=>i.call_id==='ui_exec_command')?.output.includes('PACKAGED_COMMAND_OK'));
+    proof.checks.nativeUiSessionMessaging=true;
+    proof.checks.nativeUiPowerShell=true;
+    uiScenario=null;
+  }
   await page.locator('button[aria-haspopup]:visible').filter({hasText:/openai fixture|claude fixture|Order \d{2}/}).first().click();
   if(await page.locator('[data-model-picker-view]').getAttribute('data-model-picker-view')!=='advanced'){
     const toggle=page.locator('[data-model-picker-view-toggle]:visible').first();

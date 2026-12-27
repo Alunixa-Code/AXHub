@@ -34,6 +34,15 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
   assert(nav.includes('eX=["axhub","general-settings"'),'AXHub settings must appear at the top of navigation ordering');
   assert(nav.includes('slugs:["axhub","general-settings","appearance"'),'AXHub must be grouped with prominent application settings');
   const settings=asset('925098.35be929f0b.js');
+  const iconSource=asset('545487.b340e25ff0.js');
+  const iconStart=iconSource.indexOf('function eG(e,t){if(globalThis.axhubBridge&&e==="axhub")');
+  assert(iconStart>=0,'The shared icon resolver must register AXHub for every search result consumer');
+  const iconNode=parseExpressionAt(iconSource,iconStart,{ecmaVersion:'latest'});
+  const fixtureIcon={component:'native-settings-icon',commandAsset:'native-settings-asset'};
+  const resolveIcon=vm.runInNewContext(`(${iconSource.slice(iconNode.start,iconNode.end)})`,
+    {axhubBridge:{},eq:{'mcp-settings':fixtureIcon}});
+  assert.equal(resolveIcon('axhub','windows'),fixtureIcon);
+  assert.equal(resolveIcon('mcp-settings','windows'),fixtureIcon);
   assert(settings.includes('AxhubBackground'),'Split Appearance must render AXHub background controls');
   assert(settings.includes('ChatGPT Work')===false,'Split product-mode branding must not expose ChatGPT Work');
   assert(settings.includes('defaultMessage:"AXHub"'),'Split product-mode branding must name AXHub');
@@ -137,6 +146,9 @@ test('26.1209 split renderer preserves AXHub surfaces, branding, effort tiers an
   const keysBuffer=asar.extractFile(locales,keysFile.replace(/^\\/,''));
   const keys=JSON.parse(zlib.gunzipSync(keysBuffer).toString('utf8'));
   assert.equal(messages[keys.indexOf('composer.placeholder.workWithCodex')],'和 AXHub 一起工作');
+  assert.equal(messages.length,keys.length,'Compressed locale values must stay aligned to their key table');
+  assert.equal(messages[keys.indexOf('appServerCrash.recoveryTitle')],'AXHub 遇到了问题');
+  assert(!messages[keys.indexOf('appServerCrash.recoveryDescription')].includes('ChatGPT'));
   for(const key of ['composer.permissionsDropdown.guardianApproval.optionLabel','composer.permissionsDropdown.guardianApproval.triggerLabel'])
     assert.equal(messages[keys.indexOf(key)],'替我审批');
 });

@@ -13,3 +13,4 @@ pub mod activity;
 pub mod anthropic_schema;
 pub mod auxiliary;
 pub mod transcription;
+pub mod session_resume;

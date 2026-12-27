@@ -110,7 +110,9 @@ async function stageApp() {
   const backend = path.join(root, '.build/bin', `codex${suffix}`);
   const proxy = path.join(root, '.build/bin', `CLIProxyAPI${suffix}`);
   const vault = platform === 'win32' ? path.join(root,'.build/bin/axhub-vault.exe') : null;
-  const binaries = [backend,proxy,...(vault ? [vault] : [])];
+  const sandboxHelpers = platform === 'win32'
+    ? ['codex-command-runner.exe','codex-windows-sandbox-setup.exe'].map(name=>path.join(root,'.build/bin',name)) : [];
+  const binaries = [backend,proxy,...(vault ? [vault] : []),...sandboxHelpers];
   for (const file of binaries) verifyNative(file);
   const stageParent = path.join(artifactsDir, 'stage');
   fs.mkdirSync(stageParent, { recursive: true });

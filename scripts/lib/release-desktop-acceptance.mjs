@@ -580,7 +580,12 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
     await p.getByRole('button',{name:/^(Search|搜索)$/}).click();
     const search=locale==='zh-CN'?'搜索 AXHub':'Search AXHub';
     assert.equal(await p.locator('input[role=combobox]:visible').getAttribute('placeholder'),search);
+    await p.locator('input[role=combobox]:visible').fill('AXHub');
+    await p.getByRole('option').filter({hasText:'AXHub'}).first().waitFor();
+    assert(!/ChatGPT 遇到了问题|ran into a problem|出了点问题/.test(await p.locator('body').innerText()));
+    assert.deepEqual(proof.errors,[]);
     await p.keyboard.press('Escape');
+    await p.locator('input[role=combobox]:visible').waitFor({state:'hidden'});
     await p.locator('#application-menu-trigger-file-menu').click();
     const file=await p.locator('[role=menu]:visible').innerText();
     assert(!forbidden.test(file),file);assert(file.includes(locale==='zh-CN'?'退出 AXHub':'Quit AXHub')&&file.includes('Ctrl+Q'));
