@@ -82,8 +82,13 @@ impl LocalAgentControl {
             overrides.approval_policy = Some(saved.approval_policy);
             overrides.approvals_reviewer = Some(saved.requested_approvals_reviewer.unwrap_or(saved.approvals_reviewer));
             overrides.persisted_permission_profile_id = saved.active_permission_profile.as_ref().map(|p| p.id.clone());
-            overrides.persisted_permission_profile = overrides.persisted_permission_profile_id.is_none()
+            // This is the addressed root's own snapshot, not the sender's grants.
+            // Resolve it through ConfigBuilder so current managed constraints still apply.
+            // The generic persisted-profile fallback discards concrete protected reads
+            // such as .git and otherwise silently turns workspace-write into read-only.
+            overrides.permission_profile = overrides.persisted_permission_profile_id.is_none()
                 .then(|| saved.permission_profile.clone());
+            overrides.persisted_permission_profile = None;
         }
         if let Some(tier) = runtime.get("service_tier") {
             overrides.service_tier = Some(serde_json::from_value(tier.clone())

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { patchContextWindowBudget, patchContextWindowModel, patchContextStepCapture, patchCatalogContextLimit } from './lib/context-budget-patches.mjs';
 import { patchSharedHistory, patchSharedResume } from './lib/shared-history-patches.mjs';
+import { patchWindowsSandbox } from './lib/windows-sandbox-patches.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const upstream = path.join(root,'.references/codex');
@@ -42,6 +43,17 @@ function copyChanged(source, destination) {
   }
 }
 copyChanged(path.join(root,'backend/native'),path.join(base,'axhub-native'));
+patchWindowsSandbox({patch, files: [
+  'setup.rs', 'winutil.rs', 'installation_record.rs', 'runtime_ownership.rs',
+  'setup_mutex.rs', 'provisioning_protocol.rs', 'service_identity.rs', 'service_diagnostics.rs',
+  'setup_provisioning.rs', 'setup_provisioning/read_acl_mutex.rs',
+  'setup_provisioning/firewall.rs', 'setup_provisioning/setup_runtime_bin.rs',
+  'uninstall_windows.rs', 'uninstall_windows/principals.rs', 'uninstall_windows/firewall.rs',
+  'cap.rs', 'desktop.rs', 'bin/command_runner/win.rs', 'bin/command_runner/win/cwd_junction.rs',
+  'elevated_impl.rs', 'elevated/ipc_framed.rs', 'setup_error.rs', 'spawn_prep.rs', 'logging.rs',
+  'no_reparse_dir_tests.rs', 'setup_provisioning/acl_tests.rs', 'unified_exec/tests.rs', 'helper_materialization.rs',
+  'wfp.rs', 'wfp/filter_specs.rs',
+]});
 writeChanged(path.join(base,'core/src/agent/control/axhub_sessions.rs'),
   fs.readFileSync(path.join(root,'backend/overlay/axhub_sessions.rs')));
 patch('core/src/agent/control.rs',s=>once(s,'mod api;','mod api;\nmod axhub_sessions;'));

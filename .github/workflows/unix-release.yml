@@ -107,7 +107,7 @@ jobs:
             .build/v8
             ~/.cargo/registry
             ~/.cargo/git
-          key: unix-native-${{ matrix.platform }}-${{ matrix.arch }}-${{ hashFiles('backend/**', 'scripts/patch-backend.mjs', 'scripts/lib/shared-history-patches.mjs', 'scripts/lib/context-budget-patches.mjs', 'upstream.lock.json') }}
+          key: unix-native-${{ matrix.platform }}-${{ matrix.arch }}-${{ hashFiles('backend/**', 'scripts/patch-backend.mjs', 'scripts/lib/shared-history-patches.mjs', 'scripts/lib/context-budget-patches.mjs', 'scripts/lib/windows-sandbox-patches.mjs', 'upstream.lock.json') }}
           restore-keys: unix-native-${{ matrix.platform }}-${{ matrix.arch }}-
       - name: Build Rust backend and loopback gateway
         if: inputs.backend_run == ''

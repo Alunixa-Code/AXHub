@@ -12,7 +12,8 @@ export async function sha256(file) {
 export function backendFingerprint(root, revision) {
   const scopes=['backend/native','backend/overlay','backend/vault','backend/proxy','scripts/patch-backend.mjs',
     'scripts/build-backend.ps1','scripts/build-native.mjs','scripts/prepare-v8.ps1','scripts/build-proxy.ps1','scripts/proxy-overlay.mjs',
-    'scripts/lib/proxy-patch.mjs','scripts/lib/context-budget-patches.mjs','scripts/lib/shared-history-patches.mjs','upstream.lock.json'];
+    'scripts/lib/proxy-patch.mjs','scripts/lib/context-budget-patches.mjs','scripts/lib/shared-history-patches.mjs',
+    'scripts/lib/windows-sandbox-patches.mjs','upstream.lock.json'];
   const names=execFileSync('git',revision?['ls-tree','-r','--name-only','-z',revision,'--',...scopes]:['ls-files','-z','--',...scopes],{cwd:root}).toString().split('\0').filter(Boolean).sort();
   const digest=createHash('sha256');
   for(const name of names) {

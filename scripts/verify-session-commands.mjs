@@ -89,7 +89,7 @@ export async function verifySessionCommands(binary,directory){
     for(const state of ['active','on-disk','resumed']){
       scenario=null;
       const target=await start('target',{sandbox:'workspace-write',approvalPolicy:'on-request'});
-      await rpc.call('thread/settings/update',{threadId:target.id,effort:'high'});
+      await rpc.call('thread/settings/update',{threadId:target.id,effort:'high',serviceTier:'ultrafast'});
       await turn(target,'TARGET_HISTORY_SEED');
       const saved=await rpc.call('thread/resume',{threadId:target.id});
       if(state!=='active'){
@@ -119,6 +119,7 @@ export async function verifySessionCommands(binary,directory){
       const delivered=deliveries();
       assert(delivered.length,`Target must execute the delivered input on its own route (${state})`);
       assert(delivered.every(w=>w.body.reasoning?.effort==='high'),`Target must retain its own effort (${state})`);
+      assert(delivered.every(w=>w.body.service_tier==='ultrafast'),`Target must retain its own speed (${state})`);
       scenario={tool:'wait_agent',target:target.id};
       const waited=await turn(source,'WAIT_FIXTURE');
       const wait=collab(waited,'wait');

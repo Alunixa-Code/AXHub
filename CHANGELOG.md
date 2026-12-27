@@ -4,6 +4,7 @@
 - Restore messaging and waiting between existing local desktop root conversations, lazily resuming saved targets with their own model, effort and approval settings.
 - Preserve agent-tree ownership checks for child/internal agents instead of adopting unrelated sessions.
 - Build, fingerprint and package the matching Windows sandbox command runner and setup helper so approved commands can start without a missing executable.
+- Isolate AXHub sandbox accounts, credentials, locks and network rules so installed Codex Core ownership cannot block setup or be overwritten.
 - Add native RPC, PowerShell, locale integrity and packaged search regressions.
 
 ---
