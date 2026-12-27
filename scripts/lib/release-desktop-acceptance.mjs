@@ -257,10 +257,13 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   const persistent=p.locator('[data-reasoning-slider][role=menuitemcheckbox]').first();
   const keyboard=p.locator('[data-reasoning-slider][role=menuitem]').first();
   const stepEffort=async key=>{
+    // Native rerenders can move focus to the slider thumb between updates.
+    await keyboard.focus();
+    assert(await keyboard.evaluate(element=>element===document.activeElement));
     const current=Number(await slider.getAttribute('aria-valuenow'));
     const maximum=Number(await slider.getAttribute('aria-valuemax'));
     const expected=Math.max(0,Math.min(maximum,current+(key==='ArrowLeft'?-1:1)));
-    await p.keyboard.press(key);
+    await keyboard.press(key);
     await p.waitForFunction(value=>document.querySelector('[data-model-picker-power-slider] [role=slider]')?.getAttribute('aria-valuenow')===String(value),expected);
   };
   assert.equal(await persistent.count(),1);
