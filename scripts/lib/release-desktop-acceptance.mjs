@@ -256,6 +256,13 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   assert.equal(await p.locator('[data-model-picker-power-slider] .Section-eHlrUZ[data-variant=orbit]').count(),1);
   const persistent=p.locator('[data-reasoning-slider][role=menuitemcheckbox]').first();
   const keyboard=p.locator('[data-reasoning-slider][role=menuitem]').first();
+  const stepEffort=async key=>{
+    const current=Number(await slider.getAttribute('aria-valuenow'));
+    const maximum=Number(await slider.getAttribute('aria-valuemax'));
+    const expected=Math.max(0,Math.min(maximum,current+(key==='ArrowLeft'?-1:1)));
+    await p.keyboard.press(key);
+    await p.waitForFunction(value=>document.querySelector('[data-model-picker-power-slider] [role=slider]')?.getAttribute('aria-valuenow')===String(value),expected);
+  };
   assert.equal(await persistent.count(),1);
   assert.equal(await persistent.isEnabled(),true);
   proof.sliderAccent=await p.locator('[data-model-picker-power-slider] .Range-CJS9gM').evaluateAll(nodes=>nodes.map(e=>{
@@ -266,12 +273,12 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   assert(proof.sliderAccent.length&&proof.sliderAccent.every(c=>c.fill===c.expected&&c.fill!=='rgb(2, 133, 255)'));
   proof.checks.effortAccent=true;
   await keyboard.focus();
-  for(let i=0;i<10;i++)await p.keyboard.press('ArrowLeft');
+  for(let i=0;i<10;i++)await stepEffort('ArrowLeft');
   proof.tiers=[];
   for(let i=0;i<9;i++){
     await p.waitForFunction(value=>document.querySelector('[data-model-picker-power-slider] [role=slider]')?.getAttribute('aria-valuenow')===String(value),i);
     proof.tiers.push(await slider.getAttribute('aria-valuetext')??String(i));
-    if(i<8)await p.keyboard.press('ArrowRight');
+    if(i<8)await stepEffort('ArrowRight');
   }
   await persistent.click();
   await p.waitForFunction(()=>document.querySelector('[data-reasoning-slider][role=menuitemcheckbox]')?.getAttribute('aria-checked')==='true');
@@ -289,14 +296,14 @@ export async function acceptReleaseDesktop({page:p,proof,home,save,output,versio
   await persistent.click();
   await p.keyboard.press('Escape');
   await openEffort();await keyboard.focus();
-  for(let i=0;i<10;i++)await p.keyboard.press('ArrowLeft');
+  for(let i=0;i<10;i++)await stepEffort('ArrowLeft');
   await p.keyboard.press('Escape');
   assert(!(await send('Verify Auto omits the outbound reasoning field.')).reasoning);
   proof.checks.nineEfforts=true;
 
   await openEffort();
   await keyboard.focus();
-  for(let i=0;i<8;i++)await p.keyboard.press('ArrowRight');
+  for(let i=0;i<8;i++)await stepEffort('ArrowRight');
   const ultraFill=p.locator('[data-model-picker-power-slider][data-axhub-ultra="true"] .Range-CJS9gM');
   await ultraFill.waitFor({state:'attached'});
   const ultraEffect=await ultraFill.evaluate(element=>({
