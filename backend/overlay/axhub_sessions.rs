@@ -21,7 +21,7 @@ impl LocalAgentControl {
             if !axhub_native::session_resume::independent_roots(
                 &caller.thread_id.to_string(), &self.session_id().to_string(),
                 &target.to_string(), &thread.session.session_id().to_string(),
-            ) || thread.session_source.is_non_root_agent() {
+            ) || thread.session_source.is_non_root_agent() || thread.session_source.is_internal() {
                 return Ok(None);
             }
             let caller_config = caller.get_config().await;

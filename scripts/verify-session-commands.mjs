@@ -76,9 +76,9 @@ export async function verifySessionCommands(binary,directory){
   };
   const start=async(model,params={})=>(await rpc.call('thread/start',{cwd:workspace,model,ephemeral:false,
     sandbox:'danger-full-access',approvalPolicy:'never',config:{features:{multi_agent:true}},...params})).thread;
-  const turn=async(thread,text)=>{
+  const turn=async(thread,text,params={})=>{
     const after=rpc.events.length;
-    const result=await rpc.call('turn/start',{threadId:thread.id,input:[{type:'text',text,textElements:[]}]});
+    const result=await rpc.call('turn/start',{threadId:thread.id,input:[{type:'text',text,textElements:[]}],...params});
     await rpc.wait('turn/completed',p=>p.turn.id===result.turn.id,after);
     return rpc.events.slice(after);
   };
@@ -88,8 +88,8 @@ export async function verifySessionCommands(binary,directory){
     control=await startControl(store);await startRpc();
     for(const state of ['active','on-disk','resumed']){
       scenario=null;
-      const target=await start('target');
-      await turn(target,'TARGET_HISTORY_SEED');
+      const target=await start('target',{sandbox:'workspace-write',approvalPolicy:'on-request'});
+      await turn(target,'TARGET_HISTORY_SEED',{effort:'high'});
       if(state!=='active'){
         await rpc.stop();await startRpc();
         assert(!(await rpc.call('thread/loaded/list')).data.includes(target.id),'Target must truly be unloaded');
@@ -103,6 +103,7 @@ export async function verifySessionCommands(binary,directory){
         for(let i=0;i<200&&!scenario.started;i++)await delay(25);
         assert(scenario.started,'Target must be active while send_input is called');
       }
+      const deliveryStart=proof.wire.length;
       const sent=await turn(source,'SEND_FIXTURE');
       const send=collab(sent,'sendInput');
       // App-server serializes the native enum as sendInput.
@@ -115,9 +116,11 @@ export async function verifySessionCommands(binary,directory){
       assert.equal(wait?.status,'completed','Cross-session wait must find the target');
       assert(Object.hasOwn(wait.agentsStates,target.id),'Wait must report the addressed target');
       assert(!/not.?found/i.test(JSON.stringify(wait.agentsStates)));
-      proof.sessions.push({state,target:target.id,send:completedSend,wait});
-      assert(proof.wire.some(w=>w.body.model==='fixture-target'
-        &&JSON.stringify(w.body.input).includes('CROSS_SESSION_WAKEUP')),'Target must execute the delivered input on its own route');
+      const delivered=proof.wire.slice(deliveryStart).filter(w=>w.body.model==='fixture-target'
+        &&JSON.stringify(w.body.input).includes('CROSS_SESSION_WAKEUP'));
+      assert(delivered.length,`Target must execute the delivered input on its own route (${state})`);
+      assert(delivered.every(w=>w.body.reasoning?.effort==='high'),`Target must retain its own effort (${state})`);
+      proof.sessions.push({state,target:target.id,send:completedSend,wait,effort:'high'});
     }
     scenario=null;
     const missingSource=await start('source');
@@ -134,12 +137,18 @@ export async function verifySessionCommands(binary,directory){
       const source=await start('source',mode==='full'?{}:{sandbox:'workspace-write',approvalPolicy:'on-request',
         approvalsReviewer:mode==='guardian'?'auto_review':'user',config:{features:{guardian_approval:true}}});
       scenario={tool:'exec_command',escalated,tty:mode==='guardian'&&!escalated};
+      const approvalStart=proof.approvals.length,wireStart=proof.wire.length;
       const events=await turn(source,`POWERSHELL_FIXTURE ${mode}`);
       const execution=events.find(e=>e.method==='item/completed'&&e.params.item.type==='commandExecution')?.params.item;
       assert(execution,`Missing command result (${mode})`);
       assert.equal(execution.exitCode,0,execution.aggregatedOutput);
       for(const text of ['COMMAND_OK','中文管道','第二个 文件.txt',`single ' quote and "double"`])
         assert(execution.aggregatedOutput.includes(text),`Missing exact output ${text} (${mode})`);
+      if(escalated&&mode==='request')
+        assert(proof.approvals.slice(approvalStart).some(a=>a.allowed),'Request mode must use the user approval RPC');
+      if(escalated&&mode==='guardian')
+        assert(proof.wire.slice(wireStart).some(w=>w.body.text?.format?.schema?.properties?.outcome),
+          'Guardian mode must execute its auto-review request');
       proof.commands.push({mode,escalated,execution});
     }
     return proof;
