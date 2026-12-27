@@ -89,7 +89,8 @@ export async function verifySessionCommands(binary,directory){
     for(const state of ['active','on-disk','resumed']){
       scenario=null;
       const target=await start('target',{sandbox:'workspace-write',approvalPolicy:'on-request'});
-      await turn(target,'TARGET_HISTORY_SEED',{effort:'high'});
+      await rpc.call('thread/settings/update',{threadId:target.id,effort:'high'});
+      await turn(target,'TARGET_HISTORY_SEED');
       const saved=await rpc.call('thread/resume',{threadId:target.id});
       if(state!=='active'){
         await rpc.stop();await startRpc();

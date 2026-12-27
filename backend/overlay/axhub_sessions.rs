@@ -55,15 +55,27 @@ impl LocalAgentControl {
         let settings = axhub_native::session_resume::owned_settings(&target.to_string(), &json)
             .map(|value| serde_json::from_value::<ThreadSettingsSnapshot>(value.clone()))
             .transpose().map_err(|err| CodexErr::Fatal(format!("invalid saved thread settings: {err}")))?;
+        let caller_config = caller.get_config().await;
+        // Paginated history exposes the portable shared projection. The private
+        // routing snapshot is authoritative, as it is for desktop thread/resume.
+        let private = axhub_native::shared_history::read_state(
+            caller_config.codex_home.as_path(), &target.to_string(),
+        ).map_err(|err| CodexErr::Fatal(format!("invalid saved AXHub routing: {err}")))?;
+        let runtime = &private["runtime"];
+        let model_hint = runtime["model"].as_str()
+            .or_else(|| settings.as_ref().map(|saved| saved.model.as_str()))
+            .or(stored.model.as_deref()).unwrap_or("");
+        let route = axhub_native::config::resolve(&target.to_string(), model_hint).await
+            .map_err(|err| CodexErr::InvalidRequest(err.to_string()))?;
         let mut overrides = ConfigOverrides {
-            model: stored.model.clone(),
+            model: Some(route.model.id),
+            model_provider: Some("axhub".to_owned()),
             cwd: Some(stored.cwd.clone()),
             approval_policy: Some(stored.approval_mode),
             persisted_permission_profile: Some(stored.permission_profile.clone()),
             ..Default::default()
         };
         if let Some(saved) = &settings {
-            overrides.model = Some(saved.model.clone());
             overrides.cwd = Some(saved.cwd.to_path_buf());
             overrides.workspace_roots = saved.runtime_workspace_roots.clone();
             overrides.service_tier = Some(saved.service_tier.clone());
@@ -73,11 +85,17 @@ impl LocalAgentControl {
             overrides.persisted_permission_profile = overrides.persisted_permission_profile_id.is_none()
                 .then(|| saved.permission_profile.clone());
         }
-        let caller_config = caller.get_config().await;
+        if let Some(tier) = runtime.get("service_tier") {
+            overrides.service_tier = Some(serde_json::from_value(tier.clone())
+                .map_err(|err| CodexErr::Fatal(format!("invalid saved service tier: {err}")))?);
+        }
         let mut config = ConfigBuilder::default().codex_home(caller_config.codex_home.to_path_buf())
             .harness_overrides(overrides).build().await?;
-        config.model_reasoning_effort = settings.and_then(|s| s.reasoning_effort)
-            .or(stored.reasoning_effort);
+        config.model_reasoning_effort = match runtime.get("reasoning_effort").or_else(|| runtime.get("effort")) {
+            Some(effort) => serde_json::from_value(effort.clone())
+                .map_err(|err| CodexErr::Fatal(format!("invalid saved reasoning effort: {err}")))?,
+            None => settings.and_then(|s| s.reasoning_effort).or(stored.reasoning_effort),
+        };
         // A new root keeps its own registry, policies, model and lifecycle. Never adopt it into A.
         let control = LocalAgentControl::new(
             Arc::downgrade(&state), crate::thread_manager::default_thread_id_generator(),
