@@ -76,7 +76,7 @@ impl LocalAgentControl {
         let caller_config = caller.get_config().await;
         let mut config = ConfigBuilder::default().codex_home(caller_config.codex_home.to_path_buf())
             .harness_overrides(overrides).build().await?;
-        config.model_reasoning_effort = settings.as_ref().and_then(|s| s.reasoning_effort)
+        config.model_reasoning_effort = settings.and_then(|s| s.reasoning_effort)
             .or(stored.reasoning_effort);
         // A new root keeps its own registry, policies, model and lifecycle. Never adopt it into A.
         let control = LocalAgentControl::new(

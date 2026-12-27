@@ -111,16 +111,19 @@ export async function verifySessionCommands(binary,directory){
       const completedSend=send??collab(sent,'send_input');
       assert.equal(completedSend?.status,'completed','Cross-session send must complete');
       releaseTarget?.();releaseTarget=null;
+      const deliveries=()=>proof.wire.slice(deliveryStart).filter(w=>w.body.model==='fixture-target'
+        &&JSON.stringify(w.body.input).includes('CROSS_SESSION_WAKEUP'));
+      const deliveryDeadline=Date.now()+10000;
+      while(!deliveries().length&&Date.now()<deliveryDeadline)await delay(25);
+      const delivered=deliveries();
+      assert(delivered.length,`Target must execute the delivered input on its own route (${state})`);
+      assert(delivered.every(w=>w.body.reasoning?.effort==='high'),`Target must retain its own effort (${state})`);
       scenario={tool:'wait_agent',target:target.id};
       const waited=await turn(source,'WAIT_FIXTURE');
       const wait=collab(waited,'wait');
       assert.equal(wait?.status,'completed','Cross-session wait must find the target');
       assert(Object.hasOwn(wait.agentsStates,target.id),'Wait must report the addressed target');
       assert(!/not.?found/i.test(JSON.stringify(wait.agentsStates)));
-      const delivered=proof.wire.slice(deliveryStart).filter(w=>w.body.model==='fixture-target'
-        &&JSON.stringify(w.body.input).includes('CROSS_SESSION_WAKEUP'));
-      assert(delivered.length,`Target must execute the delivered input on its own route (${state})`);
-      assert(delivered.every(w=>w.body.reasoning?.effort==='high'),`Target must retain its own effort (${state})`);
       const restored=await rpc.call('thread/resume',{threadId:target.id});
       for(const field of ['model','modelProvider','reasoningEffort','serviceTier','approvalPolicy',
         'approvalsReviewer','sandbox','cwd','runtimeWorkspaceRoots'])
