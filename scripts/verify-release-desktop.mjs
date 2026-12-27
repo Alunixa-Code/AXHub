@@ -9,6 +9,7 @@ import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 import {Rpc} from './verify-backend.mjs';
 import {acceptReleaseDesktop} from './lib/release-desktop-acceptance.mjs';
+import {coalescingFrames,encodeSse,streamChunks,streamText} from '../tests/fixtures/stream-coalescing.mjs';
 
 if(process.platform!=='win32')throw Error('This acceptance entry point requires the native Windows desktop');
 const root=path.resolve(import.meta.dirname,'..');
@@ -46,6 +47,15 @@ const server=http.createServer(async(req,res)=>{
   const metadata=body.text?.format?.schema?.properties?.title||
     body.output_config?.format?.schema?.properties?.title||
     body.response_format?.json_schema?.schema?.properties?.title;
+  if(body.model==='deepseek-v4.1-flash'&&!metadata){
+    assert(req.url.endsWith('/chat/completions'),'DeepSeek acceptance must use Chat Completions');
+    res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
+    for(const frame of coalescingFrames('chat_completions')){
+      res.write(encodeSse(frame));
+      await delay(12);
+    }
+    res.end();return;
+  }
   const text=metadata?'{"title":"Fixture title","description":"Fixture description"}':'AXHub verified reply';
   if(req.url.endsWith('/responses/compact')){
     res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({id:'cmp_fixture',object:'response.compaction',
@@ -81,9 +91,11 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const store=new HubStore(home,{isEncryptionAvailable:()=>false});
 store.data.proxy.enabled=false;
 for(const [id,protocol,model,kernel]of [['openai','responses','axhub-fixture-openai','codex'],
-  ['claude','anthropic_messages','claude-sonnet-5-5','claude']]){
+  ['claude','anthropic_messages','claude-sonnet-5-5','claude'],
+  ['deepseek','chat_completions','deepseek-v4.1-flash','codex']]){
   store.saveProvider({id,name:id,protocol,base_url:`http://127.0.0.1:${server.address().port}/v1`,api_key:key});
-  store.saveModel({id:`${id}-fixture`,name:id==='openai'?'openai fixture · Zebra order':'claude fixture · Middle order',
+  store.saveModel({id:`${id}-fixture`,name:id==='openai'?'openai fixture · Zebra order':
+    id==='claude'?'claude fixture · Middle order':'deepseek fixture · Stream continuity',
     provider_id:id,model,kernel});
 }
 const orderIds=Array.from({length:10},(_,index)=>`order-${String(index+1).padStart(2,'0')}`);
@@ -133,9 +145,35 @@ try{
   const skip=page.getByRole('button',{name:/without administrator access|没有管理员访问权限/});
   if(await skip.first().waitFor({timeout:8000}).then(()=>true,()=>false))await skip.first().click();
   const icon=`data:image/png;base64,${fs.readFileSync(path.join(root,'desktop/assets/axhub.png')).toString('base64')}`;
-  await acceptReleaseDesktop({page,proof,home,save,output,version,icon});
+  if(!process.argv.includes('--stream-only'))
+    await acceptReleaseDesktop({page,proof,home,save,output,version,icon});
+  await page.locator('button[aria-haspopup]:visible').filter({hasText:/openai fixture|claude fixture|Order \d{2}/}).first().click();
+  if(await page.locator('[data-model-picker-view]').getAttribute('data-model-picker-view')!=='advanced'){
+    const toggle=page.locator('[data-model-picker-view-toggle]:visible').first();
+    await toggle.focus();await page.keyboard.press('Enter');
+  }
+  await page.locator('[data-model-picker-view="advanced"]').waitFor();
+  await page.locator('[data-active=true] [role=menuitemradio]').filter({hasText:'deepseek fixture · Stream continuity'}).click();
+  await page.keyboard.press('Escape');
+  const count=proof.wire.length;
+  const editor=page.locator('[contenteditable=true]:visible').first();
+  await editor.fill('Verify continuous DeepSeek streaming.');await editor.press('Enter');
+  const streamDeadline=Date.now()+30000;
+  while(proof.wire.length<=count&&Date.now()<streamDeadline)await delay(50);
+  assert(proof.wire.length>count,'DeepSeek turn must reach the mock Chat endpoint');
+  await page.getByText(streamText,{exact:true}).waitFor({timeout:30000});
+  await page.getByRole('button',{name:/Send$|^发送$/}).waitFor({timeout:30000});
+  const paragraphs=await page.locator('p').allTextContents();
+  assert.equal(paragraphs.filter(text=>text===streamText).length,1,'Ten deltas must render inside exactly one paragraph');
+  assert.deepEqual(paragraphs.filter(text=>streamChunks.includes(text.trim())),[],'No per-token paragraph fragments');
+  assert(proof.wire.slice(count).some(wire=>wire.path.endsWith('/chat/completions')&&wire.body.model==='deepseek-v4.1-flash'));
+  proof.streamContinuity={protocol:'chat_completions',model:'deepseek-v4.1-flash',chunks:10,paragraphs:1,fragments:0};
+  proof.checks.deepseekStreamSingleParagraph=true;
+  assert.deepEqual(proof.errors,[]);
+  proof.ok=Object.values(proof.checks).every(Boolean);save();
   console.log(JSON.stringify({ok:proof.ok,checks:proof.checks,wireRequests:proof.wire.length,payload:proof.payload}));
 }catch(error){
+  proof.ok=false;
   proof.failure=error.stack;
   proof.lastBody=await page?.locator('body').innerText().catch(()=>null);
   await page?.screenshot({path:path.join(output,'packaged-live-failure.png')}).catch(()=>{});

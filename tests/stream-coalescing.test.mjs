@@ -93,6 +93,11 @@ test('actual app-server coalesces noisy Chinese SSE into one message across all 
     const deltas = events.filter(event => event.method === 'item/agentMessage/delta');
     assert.equal(new Set(deltas.map(event => event.params.itemId)).size, 1);
     assert.equal(deltas.map(event => event.params.delta).join(''), streamText);
+    if (protocol !== 'responses') {
+      const reasoning = events.filter(event => event.method === 'item/completed' && event.params.item?.type === 'reasoning');
+      assert.equal(reasoning.length, 1, `${protocol}: one real, collapsible reasoning item`);
+      assert(JSON.stringify(reasoning[0].params.item).includes('先检查'));
+    }
     assert.equal(captured.at(-1).protocol, protocol);
     if (protocol === 'chat_completions') assert.equal(captured.at(-1).model, 'deepseek-v4.1-flash');
   });
